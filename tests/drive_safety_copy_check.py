@@ -1999,11 +1999,12 @@ import backup
 backup.CHUNK = 1024
 backup.Progress.BEAT_EVERY = float(os.environ["DS_BEAT"])
 seen = []
+now = [None]                # the file being read back right now, while the copy says "still reading"
 real = backup.Progress._write
 def write(self, done, final, every):
     real(self, done, final, every)
     try:
-        seen.append(json.loads(self.path.read_text(encoding="utf-8")))
+        seen.append(dict(json.loads(self.path.read_text(encoding="utf-8")), reading=now[0]))
     except (OSError, ValueError, AttributeError):
         pass
 backup.Progress._write = write
@@ -2015,7 +2016,13 @@ def sha(path, *a, **k):
         def beat():
             time.sleep(0.05); b()
         k["beat"] = beat
-    return real_sha(path, *a, **k)
+    elif slow and b is not None:
+        time.sleep(float(os.environ.get("DS_SLOW_REST") or 0))      # a slow computer: every other file is slow too
+    now[0] = os.path.basename(str(path)) if b is not None else None
+    try:
+        return real_sha(path, *a, **k)
+    finally:
+        now[0] = None
 backup.sha256_of = sha
 sys.argv = ["backup.py"] + sys.argv[1:]
 code = 0
@@ -2029,6 +2036,13 @@ sys.exit(code)
 '''
 
 
+def while_reading(seen, name):
+    """What the progress file said while `name` itself was being read back. One that says just what it said before is a
+    write that was skipped (a PC refuses it while a virus checker has the file open), not something new."""
+    return [x for i, x in enumerate(seen) if x["reading"] == name
+            and (i == 0 or (x["beat"], x["at"]) != (seen[i - 1]["beat"], seen[i - 1]["at"]))]
+
+
 def t4(work):
     print("\nT4   (this area's half) reading one large file back counts as progress")
     w = World(work, "t4")
@@ -2037,19 +2051,22 @@ def t4(work):
     log, prog = w.base / "seen.json", w.base / "progress.json"
     args = ["--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05"]
     env = {"DS_BEAT": "0.2", "DS_LOG": str(log), "DS_SLOW": big.name, "STUDIO_BACKUP_PROGRESS": str(prog)}
-    code, out = w.drive_code("beat", BEAT_DRIVER, *args, env=env)
+    # The other files are slow as well (0.25 s each, over the beat's 0.2), as on GitHub's Windows machine on Dec 24: each
+    # may then have a beat of its own, the one read AFTER the big file too, so the big file's are asked for by its name.
+    code, out = w.drive_code("beat", BEAT_DRIVER, *args, env=dict(env, DS_SLOW_REST="0.25"))
     seen = read(log) if log.exists() else []
     beats = [x.get("beat") or 0 for x in seen]
-    still = [x for x in seen if x["done"] == max((y["done"] for y in seen if y["done"] < 7), default=0)]
+    still = while_reading(seen, big.name)
     check("while one file is read back the beat goes up, and none of the numbers the page shows moves",
           code == 0 and max(beats, default=0) >= 3 and beats == sorted(beats) and len({x.get("beat") for x in still}) >= 3
-          and len({(x["done"], x["total"], x["n"], x["copied"], x["secs"], x["last"]) for x in still}) == 1, (code, beats, out[-300:]))
+          and len({(x["done"], x["total"], x["n"], x["copied"], x["secs"], x["last"]) for x in still}) == 1,
+          (code, [(x["reading"], x["done"], x["n"], x["beat"]) for x in seen], out[-300:]))
     # carried on after a cut-off, the file is read again: that counts too
     m = read(w.day / "_studio" / "manifest.json")
     m.pop("finished")
     (w.day / "_studio" / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
     code, out = w.drive_code("beat", BEAT_DRIVER, *args, env=env)
-    check("and while a cut-off backup reads it again", code == 0 and max([x.get("beat") or 0 for x in read(log)], default=0) >= 3, out[-300:])
+    check("and while a cut-off backup reads it again", code == 0 and len({x["beat"] for x in while_reading(read(log), big.name)}) >= 3, out[-300:])
     w = World(work, "t4-plain")
     code, out = w.drive_code("beat", BEAT_DRIVER, "--source", w.card, "--dest", w.dest, "--name", "test card", "--date", "2026-06-05",
                              env={"DS_BEAT": "0", "DS_LOG": str(log)})
