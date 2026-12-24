@@ -52,6 +52,7 @@ Reads text only; nothing is run, started or written. What it checks:
 
 Every line says PASS or FAIL; exit 1 only when something FAILED.
 """
+import os
 import re
 import sys
 from pathlib import Path
@@ -2698,7 +2699,7 @@ def check_drive_safety():
     bad = [f for f, w in flags.items() if not any(f in ln and w in ln for ln in asked)]
     case("... and a flag that changes something stands beside the yes it needs", not bad, bad)
     n = len(read(SM / "parts" / "stops.md").split()) if stops else 0
-    case("... the part stays short (700 words at most)", 0 < n <= 700, n)
+    case("... the part stays short (1,000 words at most; 700 before the review's new stops)", 0 < n <= 1000, n)
     # every script and flag named by the new text exists in that script
     named = {"stops.md": ("night.py --check", "night.py --again", "night.py --set-aside-differing", "join_shoots.py --finish", "studio_file.py --mine", "studio_file.py --drive",
                           "studio_file.py found", "studio_file.py adopt", "edit_queue.py --place", "posts.py --another", "posts.py --home", "rename_shoot.py --standing", "reel_page.py set-aside"),
@@ -2736,8 +2737,104 @@ def check_drive_safety():
              "Should your photos go on Untitled?" in read(ROOT / "docs" / g) and "marked Protect in the camera" in read(ROOT / "docs" / g))
 
 
+def check_drive_safety_review():
+    """The whole-build review of the drive safety build: O2 (the card question answered from a report), O3 (a way on that was
+    refused), and what the Assistant does at each stop the review's fixes brought."""
+    print("\nDrive safety, the review: one answer to the card question, ways on that work, and the newest stops")
+    flat = lambda p: re.sub(r"\s+", " ", read(p))  # noqa: E731
+    part = lambda n: flat(SM / "parts" / n)  # noqa: E731
+    stops, hello, backup = part("stops.md"), part("hello.md"), part("backup.md")
+    rows = [ln for ln in read(SM / "parts" / "stops.md").splitlines() if ln.startswith("|")]
+    row = lambda words: next((ln for ln in rows if words in ln.split("|")[1]), "")  # noqa: E731
+    # O2
+    everywhere = sorted((ROOT / "plugins").rglob("*.md")) + sorted((ROOT / "docs").glob("SETUP-GUIDE*.md"))
+    bad = [rel(p) for p in everywhere if re.search(r"go by the report|safe to format[^.]{0,60}(ask|see|read|check) the report|after the report says it is safe", flat(p))]
+    case("O2: nothing tells the Assistant to answer the card question from a report", not bad, bad)
+    asks = [p for p in sorted(SM.rglob("*.md")) if p.name != "stops.md" and re.search(r"is my card safe to format", flat(p))]
+    bad = [rel(p) for p in asks if any("parts/stops.md" not in flat(p)[m.end():m.end() + 160] for m in re.finditer(r"is my card safe to format", flat(p)))]
+    case("O2: every place that takes the question sends it to parts/stops.md (hello.md, backup.md and the core among them)",
+         not bad and {"hello.md", "backup.md", "SKILL.md"} <= {p.name for p in asks}, (bad, [p.name for p in asks]))
+    case("O2: ... a yes never stands beside a Keep the card line", 'with no "Keep the card" line after it: yes' in stops)
+    # O3
+    ask, camera = row('"Should your photos go on ...?"'), row("camera folder (DCIM) at its top")
+    case("O3: 'Should your photos go on ...?' is answered with the command its Yes: line prints, defaults --drive for a drive called Untitled",
+         "`Yes:` line prints" in ask and 'studio_file.py defaults --drive "<drive>"' in ask and "On their yes" in ask and "--mine" not in ask, ask)
+    case("O3: a camera folder at a drive's top has a row of its own: set --mine, only when they say it is their own drive",
+         ask != camera and 'studio_file.py set --mine "<drive>"' in camera and "Only when they say it is their own drive, never a card" in camera, camera)
+    _untitled_drive(ask)
+    # the newest stops: (what the row is found by, the yes or the care it needs, the command)
+    for words, care, command in (("no longer on your drive", "If they took them out themselves, nothing is wrong", "keep the card"),
+                                 ("no longer match what came off the card", "on their yes", "--again"),
+                                 ("Your Assistant folder isn't there right now", "on their yes", "posts.py setup --home"),
+                                 ('"The record of ... is damaged"', "only on a yes", 'kit.py mend "<kit>"'),
+                                 ("the posting queue", "only on a yes", "posting_queue.py set-aside"),
+                                 ("LOST TRACK", "On their yes", 'vault.py add "<the folder it names>"')):
+        ln = row(words)
+        case(f"stops.md: {words}: {command}, and the yes or the care it needs", care in ln and command in ln, ln)
+    case("... a fresh post kit record and a new posting queue are said to lose what they lose, before the yes",
+         "Say what a fresh one won't know" in row('"The record of ... is damaged"') and "the line-up and its dates go, the post kits stay" in row("the posting queue"))
+    case("hello.md: a posting queue that can't be read is one line after the hello, and never in place of it",
+         '"posting_queue" line beside any stage' in hello and "The hello still comes." in hello)
+    case("backup.md: a second copy still owed is made by the same command, with nothing copied from the card again",
+         "A NOTE that the second copy isn't made or finished: the same command without `--check` makes it; the card is not copied again." in backup
+         and "finishes one that was cut off" in part("second-copy.md"))
+    case("backup.md: Eject my card is never worked around", "never eject around a refusal" in backup and "no longer where the backup put them" in backup)
+    case("library.md sends LOST TRACK to parts/stops.md", '"LOST TRACK" from `vault.py show` or `relist`: `parts/stops.md`' in part("library.md"))
+    case("where-things-live.md names damage-found.json and the note of the Assistant folder's drive, and calls no record the word on a card",
+         "`damage-found.json`" in part("where-things-live.md") and "`posts.drive`" in part("where-things-live.md") and "says whether the card is safe to format" not in part("where-things-live.md"))
+    # and each of them is really in the scripts. (Each script is asked only once it holds that part of the review's fixes.)
+    for script, sign, needs in (("settle.py", "def keep_card", ("no longer on your drive", "no longer where the backup put")),
+                                ("kit.py", "class RecordUnread", ('"mend"', 'The record of \\"{kit}\\" is damaged')),
+                                ("posting_queue.py", "def queue_trouble", ('"set-aside"', "can't be read right now", "could not be read", "there is no earlier save")),
+                                ("home.py", "queue_trouble", ('out["posting_queue"]',)),
+                                ("vault.py", "def _say_lost", ("LOST TRACK",)), ("vault_points.py", "def lost_ids", ("lost track of where this one is",)),
+                                ("night.py", "def second_owed", ("the second copy of this backup is not made",)),
+                                ("studio_file.py", "def keep_home_facts", ("home_lost", 'p["drive"]'))):
+        src = read(SCRIPTS / script)
+        if sign not in src:
+            print(f"  (skipped: {script} does not hold this part of the review's fixes yet: {sign})")
+            continue
+        joined = re.sub(r'"[ \t]*\n\s*f?"', "", src)
+        missing = [x for x in needs if x not in joined]
+        case(f"... and {script} really says or takes it", not missing, missing)
+
+
+def _untitled_drive(ask):
+    """O3, run: a pretend card and one pretend drive called Untitled. The question comes, the row's own command answers it, and
+    the same check then passes. Everything in a scratch folder."""
+    import json
+    import subprocess
+    import tempfile
+    found = re.search(r"`studio_file\.py ([^`]*)`", ask)
+    with tempfile.TemporaryDirectory(prefix="hf-words-") as tmp:
+        base = Path(tmp).resolve()
+        card, drive, mac = base / "vol" / "EOS_DIGITAL", base / "vol" / "Untitled", base / "mac"
+        for d in (card / "DCIM" / "100CANON", drive, mac / "Pictures", base / "home"):
+            d.mkdir(parents=True)
+        (card / "DCIM" / "100CANON" / "IMG_0001.CR2").write_bytes(b"II*\0" + b"a pretend photo" * 200)
+        gb = 1024 ** 3
+        rows = [{"path": str(p), "name": n, "total": t * gb, "free": t * gb // 2, "system": s, "removable": r, "id": i}
+                for p, n, t, s, r, i in ((mac, "Macintosh HD", 500, True, False, None), (card, "EOS_DIGITAL", 64, False, True, "C1"),
+                                         (drive, "Untitled", 4000, False, False, "U1"))]
+        (base / "drives.json").write_text(json.dumps(rows), encoding="utf-8")
+        env = dict(os.environ, STUDIO_HOME=str(base / "home"), STUDIO_DRIVES_FOR_TESTS=str(base / "drives.json"), STUDIO_FOLDERS_FOR_TESTS=str(mac),
+                   STUDIO_NO_WINDOWS_FOR_TESTS="1", PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
+
+        def run(*a):
+            r = subprocess.run([sys.executable, str(SCRIPTS / a[0]), *map(str, a[1:])], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               env=env, timeout=120)
+            return r.returncode, r.stdout + r.stderr
+
+        code, out = run("night.py", "--check", "--source", card)
+        case("O3, run: a lone drive called Untitled gets the one question", code == 5 and "Should your photos go on Untitled" in out, out[-600:])
+        code, out = run("studio_file.py", *[str(drive) if w == '"<drive>"' else w for w in (found.group(1).split() if found else [])])
+        case("O3, run: the row's own command takes their yes", bool(found) and code == 0 and "STOP" not in out, out[-400:])
+        code, out = run("night.py", "--check", "--source", card)
+        case("O3, run: ... and the question does not come back", "Should your photos go on" not in out and (code == 0 or "Pillow" in out), out[-600:])
+
+
 def main():
-    for fn in (check_drive_safety, check_v12_review_fixes, check_v34_review_fixes, check_home_v34, check_words_v36, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_posting, check_whole_build, check_talking,
+    for fn in (check_drive_safety, check_drive_safety_review, check_v12_review_fixes, check_v34_review_fixes, check_home_v34, check_words_v36, check_search, check_table, check_descriptions, check_curating, check_reel_skill, check_doors, check_posting, check_whole_build, check_talking,
                check_stories_v26, check_carousel_v27, check_several_reels, check_photographer_picks, check_trim_and_select, check_songs_v25, check_queue_v25, check_trash_helper,
                check_watch_direct_broll, check_instructions_v27_lane_a, check_posted_and_path_v27, check_backup_zero, check_second_copy, check_backup_options, check_vault_core, check_vault_page, check_vault_points, check_vault_search, check_vault_reel_clips, check_vault_reel_photos, check_vault_everything, check_create_tiles, check_v30_finish, check_chat_no_reminders, check_nov23_engine, check_backup_box_nov23, check_nov23_whole, check_v35_post_kits_page):
         try:

@@ -120,4 +120,4 @@ At the end of a backup, a kit, a reel, or a queue change, `python3 <scripts>/hom
 
 ## Things you never do
 
-Format or offer to format the card (the photographer does that, after the report says it is safe). Delete anything, including "junk." Look through photos one at a time. Post, send or upload. Decide a product question for them.
+Format or offer to format the card (the photographer does that; whether it is safe: `parts/stops.md`). Delete anything, including "junk." Look through photos one at a time. Post, send or upload. Decide a product question for them.
