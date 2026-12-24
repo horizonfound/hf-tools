@@ -92,6 +92,12 @@ OUR_WORDS = {
     "drive_question": "5. ONE QUESTION before this backup: is this drive theirs. Nothing is copied and nothing is saved yet.",
     "not_noted": ("   (I couldn't add this card to the list of cards already backed up just now, so another day I may copy "
                   "it again. The backup itself carries on.)"),
+    # B4 (review, Dec 24): a list worked out from the copied photos, damaged before anything was sorted
+    "list_again": "(One of this backup's own lists, {what}, could not be used, so I'm making it again from the copied photos. The old one is kept beside it.)",
+    # B2 (review, Dec 24): a finished backup, and the second copy asked for with it that was never made or never finished
+    "second_owed": " The second copy is still to be made.",
+    "second_owed_check": ("NOTE: the second copy of this backup is not made, or not finished. Run the same command without --check "
+                          "and it is; the card is not copied again."),
     "their_folder": 'You already have a folder called {folder} with files in it. Give this backup another name.',
     "their_folder_auto": '(You already have a folder called "{folder}" with files in it, so this backup is called "{name}".)',
     "set_aside_at": "What was moved out of the way is kept here: {place}",
@@ -435,7 +441,7 @@ def photos_gone(root, studio):
     try:
         import second_copy as rules
         got = rules.not_in_place(root, studio)
-    except Exception:  # noqa: BLE001
+    except (Exception, SystemExit):  # noqa: BLE001  (SystemExit, B5: where.locate's "no records" when the list itself is gone)
         return None
     if got is None:
         return None
@@ -736,15 +742,19 @@ def settle_ended_badly(code, session):
     sys.exit(1)
 
 
-def finish_settle(studio):
+def finish_settle(studio, second=None, asked=False):
     """A backup whose records had already moved into <their place>/.studio when putting it away stopped (the power
     went, or it ended "done with problems"): only that is left to finish, and nothing is copied. Without this the
-    whole card was copied again into a new folder and index.py then stopped on a missing index (found Nov 6)."""
+    whole card was copied again into a new folder and index.py then stopped on a missing index (found Nov 6).
+    second: the drive named for a second copy (--second), made here as at the end of any other backup (B2)."""
     code = run("settle.py", studio)
     if code not in (0, 6):
         settle_ended_badly(code, studio)
     run("first_look.py", studio)
     run("report_page.py", studio)
+    if second:
+        say("7b. The second copy")
+        second_copy_after(studio, second, asked=asked)
     if not put_on_your_backups(studio):
         say(f"Report: {studio / 'report.html'}")
         sys.exit(1)
@@ -846,14 +856,15 @@ def folder_for(source, dest, date, name, auto, again=False):
                 joining = join_in_hand(st)
                 if joining and not again:      # T34: its photos are between two places; never counted as gone
                     return session, None, cand, OUR_WORDS["join"]
-                got = (0, 1) if joining else photos_gone(locate(st)[0], st)
+                root = st.parent.parent     # (what where.locate answers for it; B5: it can't when the list of files is gone)
+                got = (0, 1) if joining else photos_gone(root, st)
                 if got is None:
                     why, cant_tell = "unreadable", True
                 elif got[0]:
                     gone, total = got
                     # this card's own finished backup, but its photos are not all on the drive any more: the card
                     # is backed up again, under the next free name (or stops, when they gave the name themselves)
-                    why = (f"A finished backup called \"{cand}\" is on the drive, but {gone_words(gone, total, locate(st)[0])}. "
+                    why = (f"A finished backup called \"{cand}\" is on the drive, but {gone_words(gone, total, root)}. "
                            f"Give this card its own name, like \"{cand} 2\", and run it again to copy it afresh.")
                 elif again and auto:
                     # "copy it again", no name given: this card's own finished backup is a name that is taken
@@ -935,6 +946,28 @@ def second_copy_after(session, second, asked=False):
         say(f"   (the second copy could not be tried: {e.__class__.__name__}. One copy for now)")
 
 
+def second_owed(studio, second):
+    """B2 (review, Dec 24): a finished backup, and a second copy asked for in the same command (--second): is that copy still
+    to be made, or to be finished (it was cut off)? False when it is made: then nothing is said or done, as ever. A copy
+    that can't be told about is asked of second_copy.py itself, which looks at everything before it writes."""
+    if not second:
+        return False
+    try:
+        import second_copy as rules
+        return rules.status(studio)["state"] != "done"
+    except (Exception, SystemExit):  # noqa: BLE001
+        return True
+
+
+def second_now(studio, second, asked, check):
+    """That copy, made or carried on now. With --check, only said."""
+    if check:
+        say(OUR_WORDS["second_owed_check"])
+        return
+    say("7b. The second copy")
+    second_copy_after(studio, second, asked=asked)
+
+
 # T23: the last step puts the backup's shoots on Your backups (edit_queue.py register). What it answers with when
 # another program is changing the list and it waited its turn in vain: not a failed backup, only a step still owed.
 QUEUE_BUSY = 3
@@ -1008,8 +1041,18 @@ def shoots_missing(studio):
 
 def catch_up(studio, check):
     """A look at a finished backup adds its shoots to Your backups when they were missed (T23). With nothing missed
-    it does nothing and prints nothing. Never under --check, which only looks."""
-    if check or not shoots_missing(studio):
+    it does nothing and prints nothing. Never under --check, which only looks. The same for what a settle that was cut
+    off in its last moment never told (the post kits, the editing queue): its log says so, and the settle does it."""
+    if check:
+        return
+    log = record_file.look(Path(studio) / "settle-log.json", wait=0)[1] or {}
+    if any(isinstance(log.get(k), dict) and log[k].get("state") == "retry" for k in ("kits_follow", "queue_follow")):
+        try:
+            subprocess.run([sys.executable, str(HERE / "settle.py"), str(studio)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=600, **backup_lock.for_a_step())
+        except (OSError, subprocess.SubprocessError):
+            pass            # (the note stays, and the next look tries again)
+    if not shoots_missing(studio):
         return
     try:
         code = subprocess.run([sys.executable, str(HERE / "edit_queue.py"), "register", "--night", str(studio)],
@@ -1021,6 +1064,37 @@ def catch_up(studio, check):
         code = 0
     _still_owed(studio, code != 0)
     say(OUR_WORDS["listed_now" if code == 0 else "still_not_listed"])
+
+
+def nothing_moved_yet(studio):
+    """Has the sorter never begun on this backup? It writes its log before it moves the first photo."""
+    log = Path(studio) / "sort-log.json"
+    return not log.exists() and not record_file.prev_path(log).exists()
+
+
+def make_again(studio, name):
+    """Set one damaged list aside under a dated name (never deleted), so the step that makes it makes it again. True
+    when it was. When it can't be, it stays, and the backup stops on it in plain words as it did."""
+    try:
+        aside = record_file.set_aside(Path(studio) / name)
+    except OSError:
+        aside = None
+    if aside:
+        say(OUR_WORDS["list_again"].format(what=name))
+    return bool(aside)
+
+
+def mend_lists(studio, by_time):
+    """B4 (review, Dec 24): the index, the groups and (split by time) the shoots are only worked out from the copied and
+    checked photos. Before anything is sorted, one that is damaged is made again; before, it stopped the backup for good. One
+    that is only in use this instant is left alone; and once the sorter has begun, the lists say where photos went, so
+    nothing here touches them and the backup stops in plain words."""
+    if not nothing_moved_yet(studio):
+        return
+    for name, key in (("index.json", "photos"), ("groups.json", "groups")) + ((("shoots.json", "shoots"),) if by_time else ()):
+        state, got = record_file.look(Path(studio) / name)
+        if state == "damaged" or (state == "ok" and not isinstance(got.get(key), list)):
+            make_again(studio, name)
 
 
 def check_shoots(studio):
@@ -1318,8 +1392,12 @@ def main():
             # day folder in place). An old backup that never settled picks up at the settle, which is right.
             if (held_studio / "settled.json").exists():
                 # the whole night ran on this card already: copied, verified, sorted, settled, report written
-                say(f"{SAYS['already']}: {fp['count']:,} files backed up to {root} on {held['when'][:10]}. Nothing to do.")
+                owed = second_owed(held_studio, second_after or a.second)       # B2: --second, and that copy was cut off
+                say(f"{SAYS['already']}: {fp['count']:,} files backed up to {root} on {held['when'][:10]}."
+                    + (OUR_WORDS["second_owed"] if owed else " Nothing to do."))
                 say("(To copy it again anyway, run with --again.)")
+                if owed:
+                    second_now(held_studio, second_after or a.second, a.second_asked, a.check)
                 say(f"Report: {held_studio / 'report.html'}")
                 catch_up(held_studio, a.check)
                 if a.open:
@@ -1332,7 +1410,7 @@ def main():
                 stop_without_pictures()
                 return
             if held_studio.name != "_studio":
-                finish_settle(held_studio)       # its records are already in <their place>/.studio: nothing is copied
+                finish_settle(held_studio, second_after or a.second, a.second_asked)       # its records are already in <their place>/.studio: nothing is copied
                 return
             a.session = str(root)
 
@@ -1346,6 +1424,8 @@ def main():
             if st is not None and (st / "settled.json").exists():
                 say(f"{SAYS['settled']}: the shoots are in {root}.")
                 say_keep(st)
+                if second_owed(st, second_after or a.second) and not keep_card(st).get("line"):
+                    second_now(st, second_after or a.second, a.second_asked, a.check)
                 catch_up(st, a.check)
                 if a.open:
                     open_report(st, st)
@@ -1380,14 +1460,14 @@ def main():
             from backup import whole_records
             if whole_records(st):
                 note_card(a.source, st)
-            finish_settle(st)
+            finish_settle(st, second_after or a.second, a.second_asked)
             return
         if st is not None:
             # The same command again after the settle (the day folder is gone, its records are in .studio): a
             # finished backup of THIS card (folder_for proved it from the records), never a second copy of it.
             # If the ledger missed it (a sample that covered the whole card, or a stop between the copy and the
             # ledger), it is put in now.
-            root, _ = locate(st)
+            root = st.parent.parent         # (where.locate's own answer, also when the list of files itself is gone: B5)
             from backup import whole_records
             verdict, detail = held_backup(root, st, card=a.source)
             if verdict == "join":
@@ -1426,6 +1506,8 @@ def main():
                 sys.exit(2)
             else:
                 say(f"{SAYS['settled']}: the shoots are in {root}. It was a sample of the card, so the card is not marked safe.")
+            if second_owed(st, second_after or a.second):       # B2
+                second_now(st, second_after or a.second, a.second_asked, a.check)
             catch_up(st, a.check)
             if a.open:
                 open_report(st, st)
@@ -1615,6 +1697,8 @@ def main():
         if run("shoot_report.py", "link", a.with_, str(session)) not in (0, 2):
             say("   (could not link this card to the shoot's other cards; its report stands on its own)")
 
+    mend_lists(studio, a.by_time)       # B4
+
     # 2. the index (backup.py makes it; make sure)
     if not (studio / "index.json").exists():
         say("2. Indexing")
@@ -1639,8 +1723,9 @@ def main():
     else:
         say("3. Groups are there")
     if not fresh(studio / "groups-sheet.png", studio / "groups.json"):
-        if run("sheet.py", session) != 0:
-            sys.exit(1)
+        code = run("sheet.py", session)
+        if code != 0:
+            sys.exit(2 if code == 2 else 1)     # 2: sheet.py said in plain words that a record can't be read (B4)
 
     groups = groups_of(studio)
     # groups of nothing but video clips: three frames from each clip (start, middle, end) on pages of their
@@ -1686,6 +1771,17 @@ def main():
         waiting_for_a_look(studio, a.source or m.get("source"), fingerprint=fp)
         sys.exit(4)
     err = check_shoots(studio)
+    if err and a.by_time and nothing_moved_yet(studio) and not record_file.cant_read(record_file.look(studio / "shoots.json")[0]) \
+            and make_again(studio, "shoots.json"):
+        # B4: the groups were made again a different way than these shoots were told apart by, and nobody is looking
+        by_time_shoots(session, studio, a.shoot_name)
+        err = check_shoots(studio)
+    if err and not nothing_moved_yet(studio) and record_file.cant_read(record_file.look(studio / "shoots.json")[0]):
+        # B4: the sort has begun, so this list says where photos went and is never made again. Before, a backup started
+        # from a page said "press Try again and it picks up where it left off", and it never did.
+        say("STOP, before going on:")
+        say("  - " + OUR_WORDS["cant_read"].format(what="shoots.json"))
+        sys.exit(2)
     if err:
         say(f"\n4. shoots.json needs fixing: {err}")
         if not a.by_time:
@@ -1797,7 +1893,7 @@ def main():
     # 1b (it was step 1b until Nov 23, right after the copy). The second copy, when a drive was named for it: now
     # that the shoots are in their folders, so it has the same folders and names. And any second copy that was
     # waiting for its drive to take a rename catches up, now that a command is looking.
-    if second_after and a.source:
+    if second_after:
         say("7b. The second copy")
         second_copy_after(session, second_after, asked=a.second_asked)
     try:

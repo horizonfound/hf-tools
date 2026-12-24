@@ -2430,6 +2430,16 @@ def hashes_of(entry):
     return {h for h in (entry.get("sha256"), entry.get("card_sha256")) if h}
 
 
+def list_lost(arg):
+    """B5: no records are found for `arg`, but is there a records folder whose list of files is missing with the version
+    before still beside it? Then the drive is plugged in, and "is it plugged in?" would be the wrong question. Looks only."""
+    p = Path(arg).expanduser()
+    try:
+        return any(record_file.prev_path(x / "manifest.json").exists() for x in (p, p / "_studio", p.parent / ".studio" / p.name))
+    except OSError:
+        return False
+
+
 def preflight(arg, to, replace_lost=False, asked=False):
     """Everything asked before a byte is written. Returns the plan, or raises Refused(state, plain words).
     Makes and changes nothing. replace_lost: the photographer has said that the drive with the second copy this
@@ -2442,10 +2452,11 @@ def preflight(arg, to, replace_lost=False, asked=False):
     try:
         root, studio = locate(arg)
     except SystemExit:
-        raise Refused("no_records", OUR_WORDS["no_records"])
+        why = "notes_unreadable" if list_lost(arg) else "no_records"
+        raise Refused(why, OUR_WORDS[why])
     manifest = read_json(studio / "manifest.json")
-    if not isinstance(manifest, dict):
-        raise Refused("no_records", OUR_WORDS["no_records"])
+    if not isinstance(manifest, dict):          # (B5: it was found a moment ago, so the drive is in: its list can't be read)
+        raise Refused("notes_unreadable", OUR_WORDS["notes_unreadable"])
     why = whole(manifest)
     if why:
         raise Refused(why, OUR_WORDS[why])

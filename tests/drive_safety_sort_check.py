@@ -763,6 +763,16 @@ def kits_point(work):
           code == 0 and "couldn't be told where they are now" in out and (log.get("kits_follow") or {}).get("state") == "retry"
           and rec.read_bytes() == good[:30] and no_traceback(out), f"exit {code}\n{out}")
     rec.write_bytes(good)
+    if rec:         # ended on the spot between "it is settled" and telling anybody: the log already says both are owed
+        w2 = World(work, "kits-killed").sorted_backup(shoots=(("Beach", 3),))
+        code2, out2 = w2.py("import settle\nsettle.kits_follow = lambda *a: os._exit(9)\nsys.argv = ['settle.py', sys.argv[2]]\nsettle.main()\n", w2.session)
+        log2 = read(w2.records / "settle-log.json")
+        check("a settle ended right after settled.json was written says in its log that the kits and the queue are still to be told",
+              code2 == 9 and (w2.records / "settled.json").exists()
+              and [(log2.get(k) or {}).get("state") for k in ("kits_follow", "queue_follow")] == ["retry", "retry"], f"{code2} {list(log2)}\n{out2}")
+        code2, out2 = w2.settle(w2.records)
+        log2 = read(w2.records / "settle-log.json")
+        check("the next run tells both and clears the notes", code2 == 0 and "kits_follow" not in log2 and "queue_follow" not in log2, f"{list(log2)}\n{out2}")
     code, out = w.settle(w.records)
     check("joined: the next run on that backup tells the kit, and clears the note", code == 0
           and places() == sorted(str(p) for p in (w.drive / "Beach").iterdir())

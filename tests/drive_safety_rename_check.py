@@ -1155,6 +1155,32 @@ def n16(work):
                                "print(rename_shoot.queue_told_later(r, st), rename_shoot.queue_told_later(r, st))", b["records"])
         check("rename_shoot.queue_told_later (for the queue's own register) gives the name of today, once",
               out.split()[-2:] == ["True", "False"] and ("Two", True) in queue_rows(w), (out, queue_rows(w)))
+    # --- R5: ended after it was on record as finished and before the queue was told; "nothing to do" still tells it
+    marker = w["base"] / "r5"
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia", STUDIO_RENAME_CUT_FOR_TESTS=f"before-kits|{marker}")
+    check("a rename ended before the queue was told has it on record that it is owed", code == 9 and last_rename(b).get("queue_told") is False, (code, out))
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia")
+    check("the same rename again says there is nothing to do, and the queue has the name and a folder that is there",
+          code == 0 and "Nothing to do" in out and ("Garcia", True) in queue_rows(w) and all(x[1] for x in queue_rows(w)), (out, queue_rows(w)))
+    w2, b2 = world(work, "n16-join", groups=(3, 2, 2), shoots=("Beach", "Palms", "Garden"))
+    t.run("edit_queue.py", "register", "--night", b2["records"], env=w2["env"])
+    code, out = join(w2, b2, "--shoots", "s1", "s2", "--name", "Evening", STUDIO_JOIN_CUT_FOR_TESTS="before-kits")
+    code2, out2 = join(w2, b2, "--shoots", "s1", "s2", "--name", "Evening")
+    check("a join ended at the same point: joining them again says it is done, and the queue has the one shoot", code == 70 and code2 == 0
+          and queue_rows(w2) == [("Evening", True), ("Garden", True)], (code, out2, queue_rows(w2)))
+    code, out = join(w2, b2, "--all", "--name", "Whole day")
+    check("ordinary day: a join tells it at once, and its log says nothing about it", code == 0 and queue_rows(w2) == [("Whole day", True)]
+          and "queue_told" not in last_join(b2), (out, queue_rows(w2)))
+    w2, b2 = world(work, "n16-bad", groups=(3, 2), shoots=("Beach", "Palms"))
+    t.run("edit_queue.py", "register", "--night", b2["records"], env=w2["env"])
+    rename(w2, b2, "--shoot", "s1", "--name", "Garcia", STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{w2['base'] / 'm'}")
+    bad = next(p for p in w2["drive"].rglob("IMG_4473.JPG") if ".studio" not in p.parts)
+    was = os.stat(bad)
+    bad.write_bytes(b"")
+    os.utime(bad, ns=(was.st_atime_ns, was.st_mtime_ns))
+    code, out = rename(w2, b2, "--shoot", "s1", "--name", "Garcia")
+    check("a cut-off rename finished with a photo it could not match: still a problem, and the queue has today's name and folder",
+          code == 1 and "could not be matched" in out and ("Garcia", True) in queue_rows(w2) and all(x[1] for x in queue_rows(w2)), (code, out, queue_rows(w2)))
     # --- a rename cut off by the power, finished later: the queue follows
     rename(w, b, "--shoot", "s1", "--name", "Late", STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{w['base'] / 'cut'}")
     code, out = join(w, b, "--finish")
@@ -2320,6 +2346,11 @@ def found_damaged(work):
             srv.terminate()
             srv.wait(timeout=20)
         check("the report says keep the card, never safe to format", "Keep the card for now" in got and "safe to format" not in got and d["one"] in got, got[:900])
+        text = b["records"] / "morning-report.md"
+        md = text.read_text(encoding="utf-8")
+        check("the plain-text report says it too, first of all", md.startswith("**This has changed since this report was written.** " + d["one"] + "\n\n# Report"), md[:400])
+        t.run("report_page.py", b["records"], env=w["env"])
+        check("... once, however often the report is made again", text.read_text(encoding="utf-8") == md, text.read_text(encoding="utf-8")[:400])
         code, out = t.run("night.py", "--source", b["card"], "--name", "first card", "--date", r.DAY1, "--no-peeks", "--check", env=w["env"])
         check("the card put in again is never 'already safe'", "already safe" not in out and "no longer match" in out or "damaged" in out and "already safe" not in out, out[:300])
         p = next(p for p in w["drive"].rglob("IMG_4473.JPG") if ".studio" not in p.parts)
@@ -2327,6 +2358,8 @@ def found_damaged(work):
         os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
         d = everywhere(w, b)
         check("that photo put back, byte for byte: safe everywhere again", d == FINE_EVERYWHERE, str(d))
+        t.run("report_page.py", b["records"], env=w["env"])
+        check("and the plain-text report is what it was", text.read_text(encoding="utf-8") == md.split("\n\n", 1)[1], text.read_text(encoding="utf-8")[:300])
     # an ordinary day: a JPEG of theirs edited after the backup, and one they took out, are no fault of the copy
     w, b = world(work, "found-ordinary")
     ps = sorted(p for p in w["drive"].rglob("*.JPG") if ".studio" not in p.parts)

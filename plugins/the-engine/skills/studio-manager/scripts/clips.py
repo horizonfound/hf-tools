@@ -1196,6 +1196,20 @@ def _record_hash(records, original, current, new_sha, card_sha, turn):
     _save_json(ip, ix)
 
 
+def _list_twice(records):
+    """B6 (review, Dec 24): the list of files is saved once per clip, so the version kept before it was always one clip
+    behind: a backup carried on from it had the last clip's card fingerprint for the turned file. After the last clip it is
+    saved once more, unchanged, so both say the same. Only where a version before is kept; never stops the step."""
+    path = Path(records) / "manifest.json"
+    before = record_file.prev_path(path)
+    try:
+        now = record_file.read(path, prev=False)[0]
+        if now is not None and before.exists() and record_file.look(before, wait=0)[1] != now:
+            _save_json(path, now)
+    except OSError:
+        pass
+
+
 def _on_record_as_turned(records, original):
     try:
         m, _how = record_file.read(Path(records) / "manifest.json", prev=False, missing={})
@@ -1548,6 +1562,7 @@ def _apply(night, dry_run, undo, only, known=None, begun=None):
     log["status"] = "done with problems" if problems or [t for t in left if t.get("problem")] else ("undoing" if undo and only is None else "turning") if left else "done"
     log["finished"] = datetime.now().isoformat(timespec="seconds")
     _save_json(log_path, log)
+    _list_twice(records)
     return 1 if problems else 0
 
 

@@ -330,12 +330,10 @@ def queue_follows(log, log_path, records):
     """Run follow_queue for a settle that is done. A failure is one plain line and a note in the settle log
     ("queue_follow": retry), which the next run of the settle on this backup tries again; a success clears it."""
     ok, said = follow_queue(log.get("session_was"), records)
-    if ok is None:
-        return
     waiting = (log.get("queue_follow") or {}).get("state") == "retry"
-    if ok and not waiting:
-        return      # the ordinary day: nothing is written
-    if ok:
+    if (ok or ok is None) and not waiting:
+        return      # nothing was owed: nothing is written
+    if ok or ok is None:
         log.pop("queue_follow", None)
     else:
         log["queue_follow"] = {"state": "retry", "when": now(), "detail": said}
@@ -360,7 +358,7 @@ def kits_follow(log, log_path):
     except (Exception, SystemExit):  # noqa: BLE001  (the settle is done; Find my photos is the way back)
         return
     if not unread and not waiting:
-        return          # the ordinary day: nothing is written
+        return          # nothing was owed: nothing is written
     if unread:
         log["kits_follow"] = {"state": "retry", "when": now(), "kits": unread}
         say(OUR_WORDS["kits_not_followed"])
@@ -1072,6 +1070,11 @@ def finish(log, log_path):
         log["notes"] = {"gone": gone, "saved_again": saved_again}
     log["status"] = "done" if not log["problems"] else "done with problems"
     log["finished"] = datetime.now().isoformat(timespec="seconds")
+    if not log["problems"]:
+        # Owed from here: the post kits and the editing queue are told last, after settled.json says this is over. Cut off
+        # in between, nothing said they never were. Each note goes when its telling is done (kits_follow, queue_follows).
+        for k in ("kits_follow", "queue_follow"):
+            log.setdefault(k, {"state": "retry", "when": log["finished"]})
     save_log(log_path, log)
     if not log["problems"]:
         record_file.write_whole(records / "settled.json", settled_note(log), prev=True)    # (T19) whole or not at all

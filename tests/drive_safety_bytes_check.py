@@ -1522,7 +1522,26 @@ def found(work):
     check("the clip put right: the backup goes on, and nothing is held against the card", got and got[0] == "" and got[2] is True and "Keep the card" not in said, f"{code} {got} {said[-300:]}")
 
 
-GROUPS = {"found": found, "ordinary": ordinary, "recopied": recopied, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3, "review": review, "conn": conn}
+def one_behind(work):
+    """B6: after the turning, the version kept before the list of files says the same as the list itself."""
+    print("\nB6: the earlier list of files is not one clip behind")
+    if not this_computer_is_a_mac():
+        return skip("the list of files after the turning", "clips are turned on a Mac only")
+    b = Backup(work, "b6")
+    code, said = b.rotate()
+    now, prev = read(b.st / "manifest.json"), read(b.st / "manifest.prev.json")
+    check("three clips turned: both versions hold every turned clip's own fingerprint", code == 0 and now == prev
+          and all(f.get("turned") for f in now["files"].values()), f"{code} {said[-300:]}")
+    b.decide()
+    (b.st / "manifest.json").write_bytes(b'{"files": {"cut')
+    code, said = b.night()
+    where = b.drive / ".studio" / b.session.name
+    m = read(where / "manifest.json") if (where / "manifest.json").exists() else {"files": {}}
+    check("the list damaged after that: the backup goes on from the one before, every fingerprint the turned file's", code == 0 and len(m["files"]) == 3
+          and {f["sha256"] for f in m["files"].values()} == {sha(p) for p in b.drive.rglob("*.MP4") if ".studio" not in p.parts}, f"{code} {said[-400:]}")
+
+
+GROUPS = {"one_behind": one_behind, "found": found, "ordinary": ordinary, "recopied": recopied, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3, "review": review, "conn": conn}
 
 
 def main():

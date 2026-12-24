@@ -1774,6 +1774,25 @@ def put_whole(page, text):
         page.write_text(text, encoding="utf-8")
 
 
+TEXT_CHANGED = "**This has changed since this report was written.** "      # ours, a draft
+
+
+def text_report_follows(studio):
+    """The backup's first report, in plain text (morning-report.md, written once, when the copy ended), may say the card is
+    safe to format. While something found since says to keep the card (damage_line), that line stands at its top; when it no
+    longer holds, the line goes again. Nothing is written on an ordinary day, and it never stops the page."""
+    path = Path(studio) / "morning-report.md"
+    try:
+        line = damage_line(studio)
+        text = path.read_text(encoding="utf-8")
+        rest = text.split("\n\n", 1)[-1] if text.startswith(TEXT_CHANGED) else text
+        now = f"{TEXT_CHANGED}{line}\n\n{rest}" if line else rest
+        if now != text:
+            record_file.write_text_whole(path, now)
+    except (OSError, ValueError):
+        pass
+
+
 def write_page(session_dir):
     """The report, report.html in the records. A backup that is one card of a shoot (shoot_report.py: shoot.json in
     the records) also gets report-card.html, the same report as a card, and the shoot's own page is rebuilt for
@@ -1788,6 +1807,7 @@ def write_page(session_dir):
         raise FileNotFoundError(str(studio / "manifest.json"))
     page = studio / "report.html"
     put_whole(page, build(manifest, studio))
+    text_report_follows(studio)
     import shoot_report
     card = shoot_report.card_of(studio)
     if card:

@@ -34,6 +34,9 @@ what it was).
   T33  a chat backup waiting for the Assistant's look says so
   T34  a rename or join that is half done is never taken for photos gone
   REVIEW  what the two reviews of this area found (each under the entry it belongs to)
+  STUCK   the whole-build review: a second copy asked for with --second and cut off is finished by the same command
+       (B2); a damaged working list is made again while nothing has been sorted (B4); a finished backup whose list of
+       files is gone, with the version before beside it (B5); a settle cut off before its last telling
 
 Everything here is pretend: a scratch STUDIO_HOME, pretend drives (temp folders, STUDIO_DRIVES_FOR_TESTS), a pretend
 card (a temp folder with a DCIM). Nothing on the screen, no browser, no real drive, no real card.
@@ -51,6 +54,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -421,7 +425,9 @@ def t19(work):
     check("groups.py on an index that can't be read: a plain line, exit 2, no Python error",
           code == 2 and "Traceback" not in out and "STOP: This backup's own records can't be read right now" in out, out)
     code, out = w.run("night.py", "--session", w.day, "--by-time")
-    check("night.py on it: stops in plain words (exit 2), no Python error", code == 2 and "Traceback" not in out, out[-600:])
+    # (changed by the review's B4: nothing is sorted yet, so the index is made again; it used to stop here, for good)
+    check("night.py on it: the index is made again and the backup is finished, no Python error", code == 0 and "Traceback" not in out
+          and "lists, index.json, could not be used" in out and len(photos(w.dest)) == 5, out[-600:])
 
     # ---- the PC route: the list held open by a second program while the copy runs
     w = World(work, "t19-held", groups=(14,))
@@ -2835,7 +2841,153 @@ def close2(work):
     check("and with the drive back in, the same command backs the card up", code == 0 and len(photos(w.dest)) == 5, f"{code} {out[-400:]}")
 
 
-PARTS = {"close1": close1, "close2": close2, "t19": t19, "d16": d16, "d17": d17, "d8": d8, "d6": d6, "d13": d13, "d7": d7,
+def stuck(work):
+    print("\nSTUCK  a backup that could not be finished by running it again (B2, B4, B5)")
+
+    # ---- B2: the second copy
+    def with_second(name, make=settled):
+        w, ok = make(work, name)
+        w.sec = w.vol / "SECOND"
+        w.sec.mkdir()
+        rows = read(w.base / "drives.json") + [{"path": str(w.sec), "name": "SECOND", "total": 4000 * GB, "free": 1200 * GB, "removable": False}]
+        (w.base / "drives.json").write_text(json.dumps(rows), encoding="utf-8")
+        return w
+
+    def on_second(w):
+        return len(photos(w.sec))
+
+    w = with_second("b2")                 # (as a kill right after the settle leaves it: not one file copied)
+    plain = w.night()
+    code, out = w.night("--second", w.sec, "--check")
+    check("--check: the second copy is said to be still to make, and nothing is copied", code == 0 and "the second copy of this backup is not made" in out
+          and "Nothing to do" not in out and on_second(w) == 0, out)
+    p = subprocess.Popen([sys.executable, str(SCRIPTS / "second_copy.py"), str(w.records), "--to", str(w.sec)], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, env=t.child_env(dict(w.env, STUDIO_SECOND_COPY_PAUSE_FOR_TESTS="0.6")))
+    end = time.time() + 60
+    while on_second(w) < 2 and time.time() < end and p.poll() is None:
+        time.sleep(0.05)
+    p.kill()
+    p.wait()
+    part = on_second(w)
+    code, out = w.night("--second", w.sec)
+    check("cut off part way: the same command, --second and all, finishes that copy, and says so", 0 < part < 5 and code == 0 and on_second(w) == 5
+          and out.startswith(ALREADY) and "7b. The second copy" in out and "every one checked" in out and "Nothing to do" not in out, f"{part}\n{out}")
+    check("the card is not copied again", w.top() == [".studio", "Shoot 1"], w.top())
+    again = w.night("--second", w.sec)
+    check("once it is made the same command says only what it always said, word for word", again == plain and "Nothing to do." in again[1], again)
+    away = w.sec.with_name("SECOND away")
+    w.sec.rename(away)
+    check("... also with that drive not plugged in: nothing says there is one copy", w.night("--second", w.sec) == plain
+          and not (w.records / "second-missed.json").exists(), "")
+    away.rename(w.sec)
+
+    w = with_second("b2-name")            # met by its folder's name, the card list knowing nothing of it
+    w.forget("another")
+    code, out = w.night("--second", w.sec)
+    check("found by its name, not the card list: made too", code == 0 and "This backup is finished and settled" in out and on_second(w) == 5, out)
+    for how in ("list", "name"):
+        w = with_second("b2-settle-" + how, make=cut_settle)
+        if how == "name":
+            w.forget("another")
+        code, out = w.night("--second", w.sec)
+        check(f"cut off while it was being put away (found by its {how}): put away, then the second copy, then Done", code == 0
+              and on_second(w) == 5 and out.index("7b. The second copy") < out.index("\nDone. Report"), out[-700:])
+    w = with_second("b2-damaged")
+    damage(photos(w.dest)[0])
+    code, out = w.night("--second", w.sec)
+    check("a backup with a damaged photo is not called safe for it, and gets no second copy from here",
+          out.startswith("This card was backed up, but") and "7b." not in out and on_second(w) == 0, out)
+
+    # ---- B4: a working list that is damaged before the sort
+    def before_sort(name, by_time):
+        w = World(work, name, (3, 2))
+        args = ["--source", w.card, "--dest", w.dest, "--date", "2026-06-05", "--name", "test card", "--no-peeks"]
+        if by_time:         # stopped by the sort itself, before it wrote down its plan
+            w.run("night.py", *args)
+            w.drive_code("bytime", "import night, sys\nfrom pathlib import Path\ns = Path(sys.argv[1])\n"
+                                   "night.run('groups.py', s, '--gap', '240', '--across-midnight')\nnight.run('sheet.py', s)\n"
+                                   "night.by_time_shoots(s, s / '_studio')\n", w.day)
+        else:
+            w.run("night.py", *args)
+        return w, args + (["--by-time"] if by_time else [])
+
+    def set_asides(folder, name):
+        return [x for x in Path(folder).glob(Path(name).stem + ".damaged-*")]
+
+    for name in ("groups.json", "index.json", "shoots.json"):
+        w, args = before_sort("b4-" + name[:3], True)
+        st = w.day / "_studio"
+        if not (st / "shoots.json").exists() or (st / "sort-log.json").exists():
+            check(f"the set-up ({name}): a backup stopped just before the sort", False, sorted(x.name for x in st.iterdir()))
+            continue
+        cut = (st / name).read_bytes()[:60]
+        (st / name).write_bytes(cut)
+        code, out = w.run("night.py", *args)
+        kept = set_asides(w.records, name)
+        check(f"{name} damaged before the sort: made again from the copied photos, and the backup is finished", code == 0
+              and "Traceback" not in out and f"lists, {name}, could not be used" in out and len(photos(w.dest)) == 5
+              and (w.records / "settled.json").exists(), f"exit {code}\n{out[-900:]}")
+        check("... the damaged one is kept beside it, byte for byte", [x.read_bytes() for x in kept] == [cut], kept)
+    w, args = before_sort("b4-plain", True)
+    code, out = w.run("night.py", *args)
+    check("ordinary day: nothing is made again and nothing is said about it", code == 0 and "could not be used" not in out
+          and "2. Index is there" in out and "3. Groups are there" in out and not list(w.records.glob("*.damaged-*")), out[:600])
+    w, args = before_sort("b4-chat", False)            # the chat's own backup, waiting for the Assistant's look
+    (w.day / "_studio" / "groups.json").write_bytes(b'{"groups": [{"id"')
+    code, out = w.run("night.py", *args)
+    check("the chat's backup too: the groups are made again and it asks for the look", code == 4 and "NEEDS A LOOK" in out and "Traceback" not in out, out[-600:])
+
+    for name in ("groups.json", "shoots.json"):        # ---- once the sort has begun, never
+        w = World(work, "b4-late-" + name[:3])
+        w.night(env={"STUDIO_SORT_STOP_FOR_TESTS": f"after-index|{w.base / 'stopped-once'}"})
+        st = w.day / "_studio"
+        if not (st / "sort-log.json").exists():
+            check(f"the set-up ({name}): a sort cut off", False, w.top())
+            continue
+        (st / name).write_bytes(b'{"cut sho')
+        code, out = w.night()
+        check(f"{name} damaged after the sort began: a plain stop (exit 2), left as it is, nothing made again", code == 2 and "Traceback" not in out
+              and "records can't be read right now" in out and (st / name).read_bytes() == b'{"cut sho' and not set_asides(st, name), f"exit {code}\n{out[-600:]}")
+
+    # ---- B5: the list of files gone or damaged, a good version before beside it
+    for how in ("cut", "gone"):
+        w = with_second("b5-" + how)
+        m = w.records / "manifest.json"
+        if not (w.records / "manifest.prev.json").exists():
+            check("the set-up: a list of files with a version before", False)
+            continue
+        if how == "gone":
+            m.unlink()
+        else:
+            m.write_bytes(m.read_bytes()[:200])
+        code, out = w.run("second_copy.py", w.records, "--to", w.sec)
+        check(f"list {how}: Make a second copy says the notes can't be read, never 'is the drive plugged in?'", code == 2
+              and "I can't read this backup's own notes right now" in out and "plugged in" not in out and on_second(w) == 0, out)
+        code, out = w.night()
+        check(f"list {how}: the card put in again never ends with 'no Studio records found'", "no Studio records" not in out and "Traceback" not in out
+              and (code == 2 and out.startswith("I can't tell whether this card is already backed up") if how == "gone" else code == 0), f"exit {code}\n{out}")
+        check("... and nothing is copied", w.top() == [".studio", "Shoot 1"], w.top())
+    w = with_second("b5-away")
+    code, out = w.run("second_copy.py", w.vol / "NOT THERE" / "2026-06-05 test card", "--to", w.sec)
+    check("a drive that really is not there: the same words as ever", code == 2 and "Is the drive your photos are on plugged in?" in out, out)
+
+    # ---- a settle ended on the spot after its last note and before the post kits and the queue were told
+    w = World(work, "told-late")
+    code, out = w.night()
+    log = read(w.records / "settle-log.json")
+    check("ordinary day: the settle's log ends with nothing owed", code == 0 and "kits_follow" not in log and "queue_follow" not in log, list(log))
+    for k in ("kits_follow", "queue_follow"):
+        log[k] = {"state": "retry", "when": "2026-06-05T10:00:00"}
+    (w.records / "settle-log.json").write_text(json.dumps(log, indent=1), encoding="utf-8")
+    w.night("--check")
+    held = read(w.records / "settle-log.json")
+    code, out = w.night()
+    log = read(w.records / "settle-log.json")
+    check("one that was cut off before it told them: the next look at that backup does it, and --check never does", code == 0 and "kits_follow" in held
+          and "kits_follow" not in log and "queue_follow" not in log and "Nothing to do." in out, (list(held), list(log), out))
+
+
+PARTS = {"stuck": stuck, "close1": close1, "close2": close2, "t19": t19, "d16": d16, "d17": d17, "d8": d8, "d6": d6, "d13": d13, "d7": d7,
          "t2": t2, "t28": t28, "t3": t3, "t15": t15, "t23": t23, "t29": t29,
          "t30": t30, "t31": t31, "t32": t32, "t41": t41, "n1": n1, "n5": n5,
          "d4": d4, "d19": d19, "t8": t8, "t20": t20, "t4": t4, "t21": t21, "t33": t33, "t34": t34, "joins": joins, "review": review}

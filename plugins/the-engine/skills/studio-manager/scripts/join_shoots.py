@@ -1003,6 +1003,7 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
     write_records(session, studio, entry)
     cut_for_tests("after-records")
     entry["finished"] = now()
+    entry["queue_told"] = False             # R5: owed from the moment it is on record as finished
     write_json(log_path, log)
     cut_for_tests("before-kits")
     if rename_shoot.tell_kits(session, studio, entry):     # ours (kit points): the kits that point at these files follow them
@@ -1022,9 +1023,12 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
     # The files are where the records now say, problem or not, so everything that shows the shoots follows them:
     # the editing queue's list and the report. (Before, a problem at the check left both showing the joined-away
     # shoots, with folders that were gone, for good.)
-    if not update_queue(session, studio, entry):
-        entry["queue_told"] = False         # N16: the next rename, join or register of this backup tells it
-        write_json(log_path, log)
+    if update_queue(session, studio, entry):
+        entry.pop("queue_told", None)       # (not told, N16: the note stays, and the next rename, join or register of this backup tells it)
+        try:
+            write_json(log_path, log)
+        except OSError:
+            pass                            # the join is done; the note stays, and the queue is told the same once more another time
     if entry["problems"]:
         after(session, studio, second=False)   # the second copy is not brought in line with a join that has a problem
         say(f"  PROBLEMS (every move is in {LOG}):")
