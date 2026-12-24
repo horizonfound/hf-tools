@@ -601,7 +601,9 @@ def job():
     d = _json(JOB)
     dead = d.get("state") == "working" and not _running(d)
     if dead:
-        d = _json(JOB) or d             # T51: it may have ended between the two looks; its own last line is what counts
+        now = _json(JOB)                # T51: it may have ended between the two looks; its own last line is what counts
+        if now and now != d:            # ... or another job has started since: asked about itself, never called stopped for the one before
+            d, dead = now, now.get("state") == "working" and not _running(now)
     state = d.get("state") if d.get("state") in ("working", "done", "stopped", "taken") else "none"
     out = {"state": state, "words": str(d.get("words") or ""), "done": d.get("done") or 0, "of": d.get("of") or 0}
     if state == "taken":                # the name to start the name box from; never the folder that is waiting

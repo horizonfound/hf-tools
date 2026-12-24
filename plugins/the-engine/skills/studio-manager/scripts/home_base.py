@@ -446,8 +446,23 @@ def backup_status(studio):
     safe: True only when it finished with no problems, every file's copy checked (the second copy too, when there
     is one), and it was not a sample; False when it has not finished or something went wrong, and when the backup
     itself says part of the card would not list or a photo of the folder was only in iCloud ("unlisted", "not_here";
-    drive safety, D6 and D13): those were never copied, so it is never "every photo checked"; None for a sample
-    that is otherwise fine (a sample is never called safe to format), and when the manifest can't be read."""
+    drive safety, D6 and D13): those were never copied, so it is never "every photo checked"; False too while the settle
+    says photos of it on the drive no longer match the card (T24, settle.settled_notes); None for a sample
+    that is otherwise fine (a sample is never called safe to format), and when the manifest can't be read.
+    "words": only there for those two, the plain line that says it."""
+    st = _manifest_status(studio)
+    if st["safe"] is not False:                 # asked every time: the settle's log changes without the manifest changing
+        try:
+            import backup_job
+            line = backup_job.damaged_in(studio)
+        except (Exception, SystemExit):  # noqa: BLE001  (can't be told: as the manifest has it)
+            line = ""
+        if line:
+            st.update(safe=False, words=line)
+    return st
+
+
+def _manifest_status(studio):
     f = Path(studio) / "manifest.json"
     try:
         st = f.stat()
@@ -470,6 +485,9 @@ def backup_status(studio):
         out = {"known": True, "safe": (None if sample else True) if good else False,
                "second": second and all((v.get("second") or {}).get("ok") for v in files.values()) and bool(files),
                "sample": sample, "folder": m.get("source_kind") == "folder"}
+        if m.get("unlisted") or m.get("not_here"):
+            import backup_job
+            out["words"] = backup_job.OUR_WORDS["unlisted_folder" if out["folder"] else "unlisted"]
     except (OSError, ValueError, AttributeError, TypeError):
         pass
     with _STATUS_LOCK:

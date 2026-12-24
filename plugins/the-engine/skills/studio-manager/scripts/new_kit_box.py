@@ -597,7 +597,7 @@ def _still_chosen(x):
     """N22 (v26 drive safety): is the file at a waiting line's place still the one that was chosen? By its size, and by
     its first megabyte as it was when it was chosen (a drive that keeps times its own way changes no byte); with none
     noted, by its time to the second. A line written by an older version ("head" not in it) has nothing noted, and
-    neither has a dragged or a library file: True, as before. Raises OSError when it can't be read right now."""
+    neither has a dragged file: True, as before. A library file carries its mark too (library_page.into_tray). Raises OSError when it can't be read right now."""
     if "head" not in x or type(x.get("size")) is not int:
         return True
     src = Path(x["src"])
@@ -628,7 +628,7 @@ def _chosen_again(tray, it, src, st, until):
 def _as_chosen_now(run, tray):
     """N22: the button again in a box where a waited-for file was chosen AGAIN: its line in the log, still to do, is that
     file now, and is no longer one that was left out."""
-    items = {it["id"]: it for it in tray["items"] if it.get("from") == "picked" and "head" in it}
+    items = {it["id"]: it for it in tray["items"] if it.get("from") in ("picked", "library") and "head" in it}
     for x in _lines(run):
         it = items.get(x.get("item"))
         if it is None or x.get("done") or all(x.get(k) == it.get(k) for k in ("size", "mtime_ns", "head")):
