@@ -195,7 +195,7 @@ Straight out of the camera.
 
 1. Put the card in and plug in your drive. If Windows pops up a note asking what to do with the card, ignore it, or pick **Take no action**. **[check on a PC: the note's words]**
 2. Type **backup now** in the chat and press Enter.
-3. There's nothing to answer first, with one exception: the very first time, if it can't tell which drive your shoots go on, it asks. Your drives show with their letters, like **Big Kahuna (E:)**.
+3. There's nothing to answer first, with one exception: the very first time, if it can't tell which drive your shoots go on, it asks. It also asks once, "Should your photos go on Untitled?", when your drive looks like it could be a memory card: say yes only if it is your own drive, never a card. Photos you marked Protect in the camera are backed up like any other, and the copies aren't locked. Your drives show with their letters, like **Big Kahuna (E:)**.
 4. When it says **You can walk away**, walk away. On a laptop, leave the lid open and the charger in.
 
 When you're back, click **Show the report** in the chat. Every photo is copied and checked, sorted into named shoots, each with its own **Open this folder** button and a first look at its photos. Later, **See all my backups**, on the home page's Back up a card card, lists every shoot you've backed up, each with **See the report**.
