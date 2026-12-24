@@ -121,6 +121,7 @@ import hashlib
 import html
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -146,6 +147,7 @@ _fold = vault_points._fold
 
 POINTS = "kit-points.json"
 PREV = "kit-points.prev.json"
+COPIES_ASIDE = "previews-set-aside"  # T11 (v26 drive safety): small copies of files a press took and `back` gave up again
 LOCK = "kit-points.lock"
 FINDS = "kit-points-finds.json"
 FELL = "kit-points-fell-back.json"  # N24 (v26 drive safety): the note of what an earlier copy did not hold
@@ -1766,6 +1768,18 @@ def _proved(kit, place, name, kp, own=()):
     return p, fs, head
 
 
+def _talking_kept(hid):
+    """T43. What the kit still knows of its talking videos, only read: (the keys of the videos whose facts the talking page
+    kept, {name in the kit, folded: name} of the videos its talking reels are made from). The box's log never says which
+    page a video was for, and a video chosen on the talking reel page is not in that log at all."""
+    _how, facts = record_file.look(hid / "talking" / "facts.json", wait=0.3)
+    _how, rec = record_file.look(hid / "talking.json", wait=0.3)
+    rec = rec if isinstance(rec, dict) else {}
+    reels = [rec] + [v.get("data") for v in (rec.get("versions") if isinstance(rec.get("versions"), list) else []) if isinstance(v, dict)]
+    names = [x["video"] for x in reels if isinstance(x, dict) and isinstance(x.get("video"), str) and x["video"]]
+    return set(facts) if isinstance(facts, dict) else set(), {_fold(n): n for n in names}
+
+
 def repair(kit):
     """T43 (v26 drive safety). `kit_points.py repair "<kit>"`: the way out when a pointing kit's record can't be used.
 
@@ -1779,15 +1793,17 @@ def repair(kit):
     a photo that can't be proven where the logs say it was (moved since, saved again since, its drive unplugged) is
     left out and NAMED; the page then says to pick it again with + Add photos and videos, and it goes back under its
     own number (point()'s own road), or `repair` again once its drive is in. A video is put back the same way, when
-    the kit's own kept facts hold its key too; one that can't be is named, to add again.
+    the kit's own kept facts hold its key too (those say which page it was for as well: Footage, the talking reel, or
+    both); one that can't be is named, to add again.
     The files that could not be read are KEPT under kit-points.damaged-<date>-<pid>.json, never deleted. Only the
     kit's own record is written, once. Safe to run twice. Their photos and videos are only read.
 
     Returns {"ok" (everything is back), "state": "fine" | "prev" | "rebuilt", "photos", "videos" (put back),
-             "unplaced": [{"n", "name"}], "videos_again": [names], "words"}. Raises Trouble in plain words when the
+             "unplaced": [{"n", "name"}], "videos_again": [names], "talking_again": [those of them that are for the
+             talking reel page], "words"}. Raises Trouble in plain words when the
     record can't be read at this moment (that is never "damaged"), or the list can't be read either."""
     kit = Path(kit)
-    none = {"ok": False, "state": "fine", "photos": 0, "videos": 0, "unplaced": [], "videos_again": []}
+    none = {"ok": False, "state": "fine", "photos": 0, "videos": 0, "unplaced": [], "videos_again": [], "talking_again": []}
     if not is_pointing(kit):
         return dict(none, words=WORDS["not_pointing"])
     hid = kit / ".kit"
@@ -1813,6 +1829,8 @@ def repair(kit):
         else:
             listed = _listed_ids(kit)
             if how != "ok":
+                if _logged(kit):                                                # it did have photos: never called fine
+                    raise Trouble(WORDS["repair_no_list"])
                 return dict(none, ok=True, words=WORDS["repair_fine"])          # a kit with no record yet and no list: nothing to rebuild
             for name in (POINTS, PREV):
                 if raws[name] is not None:
@@ -1855,30 +1873,42 @@ def repair(kit):
                                 "repaired": when}
             held.add(n)
             back.append(kp)
-        v_back, v_again = [], []
+        v_back, v_again, t_again = [], [], []
         if state != "fine" or _fell_read(kit).get("videos"):
             _how, facts = record_file.look(hid / "footage" / "facts.json", wait=0.3)
             facts = facts if isinstance(facts, dict) else {}
+            talk_keys, talk_names = _talking_kept(hid)
             vnames = {_fold(p.get("vname") or p["name"]) for p in st["points"].values() if p["what"] == "video"}
             for vid, srcs in sorted(_logged_videos_not_in(kit, st["points"]).items()):
                 hit = None
                 for src in srcs:
                     got = _proved(kit, src, Path(src).name, vid, own)
                     vname = _free_vname(Path(src).name, vnames) if got is not None else None
-                    if vname is not None and _vkey(vname, got[1].st_size, int(got[1].st_mtime)) in facts:
-                        hit = (vname, got)                  # guard: its own key is in the kit's kept facts: this kit had this very video
+                    vkey = _vkey(vname, got[1].st_size, int(got[1].st_mtime)) if vname is not None else ""
+                    roles = [role for role, keys in (("footage", facts), ("talking", talk_keys)) if vkey in keys]
+                    if roles:
+                        hit = (vname, got, roles)           # guard: its own key is in the kit's kept facts: this kit had this very video
                         break
                 if hit is None:
                     v_again.append(Path(srcs[0]).name)
+                    if _fold(Path(srcs[0]).name) in talk_names:
+                        t_again.append(Path(srcs[0]).name)
                     continue
-                vname, (p, fs, head) = hit
+                vname, (p, fs, head), roles = hit
                 vnames.add(_fold(vname))
                 st["points"][vid] = {"id": vid, "what": "video", "name": p.name, "place": str(p), "drive": this_computer.drive_of(p),
                                      "size": fs.st_size, "mtime": int(fs.st_mtime), "head": head, "added": when, "run": "", "was": [],
-                                     "role": "footage", "vname": vname, "vkey": _vkey(vname, fs.st_size, int(fs.st_mtime)),
+                                     "role": roles[0], "vname": vname, "vkey": _vkey(vname, fs.st_size, int(fs.st_mtime)),
                                      "repaired": when}
+                if roles[1:]:
+                    st["points"][vid]["also"] = roles[1:]
                 v_back.append(vid)
-        res = dict(none, state=state, photos=len(back), videos=len(v_back), unplaced=unplaced, videos_again=sorted(set(v_again)))
+            for key, name in sorted(talk_names.items()):    # a talking reel's video that nothing above put back or named
+                if key not in vnames and name not in v_again:
+                    v_again.append(name)
+                    t_again.append(name)
+        res = dict(none, state=state, photos=len(back), videos=len(v_back), unplaced=unplaced, videos_again=sorted(set(v_again)),
+                   talking_again=sorted(set(t_again)))
         res["ok"] = not unplaced and not res["videos_again"]
         if state == "fine" and not back and not v_back:
             words = WORDS["repair_fine"]                    # nothing is written
@@ -2247,11 +2277,47 @@ def accept_changed(kit, strict=False):
     return {"ok": True, "n": len(ids), "words": WORDS["accepted"].format(versions="version" if len(ids) == 1 else "versions", n=_counted(p_n, v_n))}
 
 
+def _copies_aside(kit, pt, then):
+    """T11 (v26 drive safety). `back` is about to make this photo what it was (`then`) before Use the new versions. The
+    small copies made of the file that press took are set aside in the kit's hidden folder (never deleted): when the
+    photos can't be reached the pages show the NEWEST copy there is, so they would go on showing the other file's.
+    A copy's name carries its photo's size and time, and only copies of what is being given up are moved. Best effort."""
+    import arrange
+    mine = re.compile(r"%04d-([0-9]+)-[0-9a-f]{6}-([0-9]+)-([0-9]+)\.jpg" % pt["n"])
+    of = lambda facts: (facts.get("size"), int(facts.get("mtime") or 0))
+    d = arrange.previews_dir(kit)
+    try:
+        have = [(n, m.group(1), (int(m.group(2)), int(m.group(3)) // 10 ** 9), m.group(3)) for n in os.listdir(d) for m in [mine.fullmatch(n)] if m]
+    except OSError:
+        return
+    drop = [n for n, _edge, what, _ns in have if what == of(pt)]
+    if of(pt) == of(then):
+        # another file under the very same size and second (N23): told apart by the finer time of the one that is there
+        # now, and only where a copy with another time (the earlier photo's) stays
+        try:
+            p, _away = place_now(pt)
+            ns = str(p.stat().st_mtime_ns) if p is not None else ""
+        except OSError:
+            ns = ""
+        drop = [n for n, edge, what, t in have if what == of(pt) and t == ns and any(e == edge and w == what and x != ns for _n, e, w, x in have)]
+    for n in drop:
+        try:
+            aside = d.with_name(COPIES_ASIDE)
+            aside.mkdir(exist_ok=True)
+            to, i = aside / n, 1
+            while not this_computer.rename_new(d / n, to):
+                i += 1
+                to = aside / f"{n[:-4]} ({i}).jpg"
+        except OSError:
+            pass
+
+
 def back(kit):
     """T11 (v26 drive safety), `kit_points.py back "<kit>"`: put back the last press of Find my photos or Use the new
     versions, for when the files it took are not theirs to use here. Only the kit's record is written (the version
     before kept): each line that press changed is what it was before it, from what the press left in "was". No file is
-    opened, moved or changed; no number moves. Run again, the press before that one is put back; with none left,
+    opened, moved or changed; no number moves. The small copies made of the files that press took are set aside in the
+    kit's hidden folder, so no page shows them for this kit's photos (_copies_aside). Run again, the press before that one is put back; with none left,
     nothing is written. (A press of an older version left no mark, and is never guessed at.)"""
     kit = Path(kit)
     none = {"ok": True, "n": 0, "by": "", "words": WORDS["back_none"]}
@@ -2281,6 +2347,8 @@ def back(kit):
                 if w.get("cloud") is True:
                     pt["cloud"] = True
             else:                                           # where it is stays (it may have been followed since): what it is goes back
+                if pt["what"] == "photo":
+                    _copies_aside(kit, pt, w)               # before the save: a stop in between only means they are made again
                 for k in FACTS:
                     if k in w:
                         pt[k] = w[k]
@@ -2625,6 +2693,8 @@ def main():
                     + ("…" if len(res["unplaced"]) > 10 else ""))
             if res["videos_again"]:
                 say("Videos to add again: " + ", ".join(res["videos_again"][:10]) + ("…" if len(res["videos_again"]) > 10 else ""))
+            if res["talking_again"]:
+                say("Choose on the talking reel page, not in the box: " + ", ".join(res["talking_again"][:10]))
             return 0 if res["ok"] else 1
         if a.cmd == "where":
             pt = _by_number(kit).get(a.n)

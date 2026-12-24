@@ -14,8 +14,8 @@ check that FAILS on the code before the fix) and the ordinary day (what "Stays t
   N23  the look before a full-size file is used reads its first megabyte; a look reads nothing more than before
   T51  a box's job is running when it holds its own lock, never because some program has its old number; a record of an
        older version is judged by its number, as before
-  N22  a file a box run waited for comes in only when it is the one that was chosen, and only a box of the same post kit
-       (or the button again, or `finish`) finishes a waiting run
+  N22  a file a box run waited for comes in only when it is the one that was chosen; any box brings the right one in, and
+       another file at its place is said; a run that was only CUT OFF takes its files as they are, as before
   N25  a move the Assistant makes is followed when the accented folder name is spelled the other way
   T11  Find my photos never says "Found" of a file that only shares a name; `back` puts the last press back
   T2   a locked original (Protect in the camera) comes in like any other and stays locked; no locked half-copy is left
@@ -340,6 +340,45 @@ def check_t43(w, KP, NB):
              code == 1 and W["record"] in out and not kept_aside(kit6), (code, out))
     else:
         print("SKIP  a record that can't be read at this moment (no way to make one unreadable here)")
+
+    # -- everything gone, the list too, and the box's log knows the kit had photos: never called fine
+    kit8, _s8, _a8 = w.kit("All gone", more=0)
+    for n in ("kit-points.json", "kit-points.prev.json", "sheet.json"):
+        (kit8 / ".kit" / n).unlink()
+    w.fresh()
+    code, out = w.cmd("kit_points.py", "repair", kit8)
+    case("the record, its earlier copy and the list all gone: `repair` says it can't, never 'reads as it should'",
+         code == 1 and W.get("repair_no_list", "?") in out and W.get("repair_fine", "?") not in out, (code, out))
+
+    # -- talking videos: which page a video was for comes back too; one the box's log never had is named
+    kit9, _s9, _a9 = w.kit("Talk", photos=2, more=0)
+    hid9 = kit9 / ".kit"
+    talk, both, only = (clip(w.work / "pics" / "talks" / n, n) for n in ("talk.MOV", "both.MOV", "only.MOV"))
+    w.cmd("new_kit_box.py", "add", kit9.name, talk, both)
+    w.fresh()
+    KP.point(kit9, [talk, both, only], role="talking")
+    KP.warm(kit9)
+    r9 = rec(kit9)
+    for p in r9["points"].values():
+        if p["name"] == "talk.MOV":                     # a video that is only for the talking reel page
+            p.pop("also", None)
+            p["role"] = "talking"
+    keys = {p["name"]: p.get("vkey") for p in r9["points"].values()}
+    ff, tf = hid9 / "footage" / "facts.json", hid9 / "talking" / "facts.json"
+    foot, tk = json.loads(raw(ff) or b"{}"), json.loads(raw(tf) or b"{}")
+    if keys["both.MOV"] in foot and {keys[n] for n in ("talk.MOV", "both.MOV", "only.MOV")} <= set(tk):
+        foot.pop(keys["talk.MOV"], None)
+        ff.write_text(json.dumps(foot), encoding="utf-8")
+        (hid9 / "talking.json").write_text(json.dumps({"v": 1, "video": "only.MOV"}), encoding="utf-8")
+        for n in ("kit-points.json", "kit-points.prev.json"):
+            (hid9 / n).unlink()
+        code, out = w.cmd("kit_points.py", "repair", kit9)
+        w.fresh()
+        case("rebuilt: a talking video is a talking video again, and one that was footage too is both", sorted(v["name"] for v in KP.videos(kit9, "talking")) == ["both.MOV", "talk.MOV"]
+             and [v["name"] for v in KP.videos(kit9, "footage")] == ["both.MOV"], (out, [(v["name"], v["role"]) for v in KP.videos(kit9, None)]))
+        case("... a talking reel's video the box's log never had is named, never called back", code == 1 and "only.MOV" in out and "talking reel page" in out, (code, out))
+    else:
+        print("SKIP  a talking video put back by repair (the kit kept no facts for the pretend videos here)")
 
     # -- a video: put back only when the kit's own kept facts hold its key
     kit7, src7, _ = w.kit("Film", photos=2, more=0)
@@ -763,6 +802,16 @@ def holds_of(KP, kit, road):
     return {p["name"]: Path(p["place"]).read_bytes() for p in KP.load(kit).values()}
 
 
+def jobs(w, name):
+    """What the pages were told at the end of every box run of this name."""
+    out = []
+    for f in sorted((w.studio / "box").glob("*/job.json")):
+        j = json.loads(f.read_text(encoding="utf-8"))
+        if j.get("name") == name:
+            out.append(j)
+    return out
+
+
 def check_n22(w, KP, NB):
     group("N22: a file the box waited for, and another file at its place when it is finished")
     for road in ("points", "copies"):
@@ -778,6 +827,13 @@ def check_n22(w, KP, NB):
                            env=dict(w.env, **extra), timeout=300)
         case(f"({road}) another post kit's box leaves the waiting run alone", r.returncode == 0 and box_run(w, kit.name)["status"] == "waiting"
              and len(holds_of(KP, kit, road)) == 2, (r.stdout[-300:], box_run(w, kit.name)["status"]))
+        says = [j["words"] for j in jobs(w, f"Unrelated {road}")]
+        case(f"({road}) ... and says so there, naming the post kit it is about", len(says) == 1 and f"In Wait {road}: IMG_0003.jpg isn't the file you chose any more" in says[0]
+             and str(w.work) not in says[0], says)
+        r = subprocess.run([sys.executable, str(SCRIPTS / "new_kit_box.py"), "add", f"Unrelated {road}", str(jpg(other / "K.jpg", f"k-{road}"))],
+                           capture_output=True, text=True, env=dict(w.env, **extra), timeout=300)
+        case(f"({road}) ... once: the next box does not say it again", r.returncode == 0 and len(jobs(w, f"Unrelated {road}")) == 2
+             and sum("isn't the file" in j["words"] for j in jobs(w, f"Unrelated {road}")) == 1, r.stdout[-300:])
         c, out = w.cmd("new_kit_box.py", "finish")
         case(f"({road}) `finish`: the stranger is left out, the kit keeps its two, and it is said", c == 0 and len(holds_of(KP, kit, road)) == 2
              and "IMG_0003.jpg isn't the file you chose any more" in out and str(w.work) not in out.split("isn't the file")[-1], out[-500:])
@@ -802,6 +858,49 @@ def check_n22(w, KP, NB):
     c, out = w.cmd("new_kit_box.py", "finish")
     case("the file that was chosen, its time shifted: in, with no line about it", c == 0 and len(holds_of(KP, kit, "points")) == 3
          and "isn't the file" not in out and box_run(w, kit.name)["status"] == "done", out[-300:])
+
+    # the drive is back with the very file, and they go on to make another post kit: it is finished, as before
+    for road in ("points", "copies"):
+        extra = {NB.COPIES_FOR_TESTS: "1"} if road == "copies" else {}
+        tray, kit, third = waiting_box(w, NB, f"Back {road}", road, f"b-{road}")
+        os.replace(w.work / f"b-{road}-kept.jpg", third)
+        r = subprocess.run([sys.executable, str(SCRIPTS / "new_kit_box.py"), "new", f"Next {road}", str(jpg(w.work / "pics" / f"next-{road}" / "N.jpg", road))],
+                           capture_output=True, text=True, env=dict(w.env, **extra), timeout=300)
+        case(f"({road}) the right file back, and another post kit's box: the waiting run is finished", r.returncode == 0
+             and box_run(w, kit.name)["status"] == "done" and len(holds_of(KP, kit, road)) == 3 and "isn't the file" not in r.stdout, r.stdout[-300:])
+
+    # a run that was CUT OFF (never waiting), and a photo saved again meanwhile: it comes in, as it is now
+    for road in ("points", "copies"):
+        src = w.work / "pics" / f"Cut {road}"
+        for i in range(3):
+            jpg(src / f"IMG_{i + 1:04d}.jpg", f"cut-{road}-{i}")
+        env = dict(w.env, STUDIO_BOX_STOP_FOR_TESTS="0", **({NB.COPIES_FOR_TESTS: "1"} if road == "copies" else {}))
+        r = subprocess.run([sys.executable, str(SCRIPTS / "new_kit_box.py"), "new", f"Cut {road}", str(src)], capture_output=True, text=True, env=env, timeout=300)
+        (src / "IMG_0002.jpg").write_bytes(JPEG + b"exported again, and longer than it was before")
+        c, out = w.cmd("new_kit_box.py", "new", f"After {road}", jpg(w.work / "pics" / f"after-{road}" / "A.jpg", road))
+        kit = next(d for d in w.content.iterdir() if d.name.startswith(f"Cut {road}_"))
+        has = holds_of(KP, kit, road)
+        case(f"({road}) a run cut off, one photo exported again before the next box: all three in, the new version among them",
+             r.returncode == 9 and c == 0 and len(has) == 3 and has["IMG_0002.jpg"].endswith(b"than it was before") and "isn't the file" not in out, (sorted(has), out[-300:]))
+
+    # "add it again", in the very box that said so
+    kit, _src, _a = w.kit("Again here", 2, 0)
+    f = jpg(w.work / "pics" / "again-here" / "NEW.jpg", "first")
+    tray = NB._tray_from_paths("add", kit.name, [f])
+    os.rename(f, w.work / "again-here.jpg")
+    NB._run_tray(tray)
+    f.write_bytes(JPEG + b"their own new export of it, longer than before")
+    code, j = NB._run_tray(NB.tray_load(tray["id"]))
+    case("nothing else in the box: it stops and says to add the file again", code == 1 and "add it again" in j["words"], (code, j))
+    t = NB.tray_load(tray["id"])
+    NB.add_paths(t, [f])
+    NB.tray_save(t)
+    code, j = NB._run_tray(t)
+    case("... chosen again in that same box, the button brings it in as it is now", code == 0 and len(t["items"]) == 1 and len(holds_of(KP, kit, "points")) == 3
+         and "isn't the file" not in j["words"], (code, j))
+    before = json.dumps(t["items"])
+    NB.add_paths(t, [f])
+    case("... the same file chosen twice changes nothing in the box", json.dumps(t["items"]) == before)
 
     # the button again with a stranger there: done, said, kept in sight
     tray, kit, third = waiting_box(w, NB, "Press again", "points", "again")
@@ -910,6 +1009,47 @@ def check_t11(w, KP, NB):
     w.fresh()
     case("Find in the right folder then finds them, in the words it always had", r["words"] == "Found all 3 photos in Smith." and KP.check(kit)["ok"], r["words"])
     case("the other shoot's files are byte for byte as they were", tree(jones) == before)
+
+    # the small copies: after the way back, with the photos out of reach, no page shows the other shoot's pictures
+    import arrange
+    import kit as K
+    for same_facts in (False, True):
+        kit, src, _ = w.kit(f"Copies {same_facts}", 2, 0)
+        KP.warm(kit)
+        was = {p["n"]: p for p in KP.load(kit).values()}
+
+        def shown():
+            w.fresh()
+            rows = arrange.sheet_rows(kit)
+            return {(x["n"], z): getattr(arrange.copy_to_serve(kit, K.load_rec(kit), x, arrange.SIZES[z]), "name", None) for x in rows for z in ("s", "l")}
+        first = shown()
+        if not all(first.values()):
+            print("SKIP  the small copies after `back` (none can be made here)", flush=True)
+            break
+        real = w.work / "archive" / src.name
+        os.rename(src, real)
+        for n, p in was.items():                        # other photos of the same names, newer (or of the very same size and second)
+            q = jpg(src / p["name"], f"other-{n}")
+            if not same_facts:
+                q.write_bytes(q.read_bytes() + b"longer")
+            os.utime(q, ns=((p["mtime"] * 10 ** 9 + 900000000,) * 2 if same_facts else (time.time_ns() + 5 * 10 ** 9,) * 2))
+        w.fresh()
+        res = KP.accept_changed(kit, strict=True)
+        KP.warm(kit)
+        other = shown()
+        there = set(os.listdir(arrange.previews_dir(kit)))
+        c, out = w.cmd("kit_points.py", "back", kit)
+        shutil.rmtree(src)                              # the other shoot's pretend photos: out of reach
+        back = shown()
+        aside = kit / ".kit" / "previews-set-aside"
+        case(f"`back`, the photos out of reach{' (the same size and second)' if same_facts else ''}: the pages show this kit's own small copies again",
+             res["n"] == 2 and c == 0 and not set(other.values()) & set(first.values()) and back == first, (res, out, first, other, back))
+        case("... the other photos' copies are set aside, not deleted", aside.is_dir() and set(os.listdir(aside)) | set(os.listdir(arrange.previews_dir(kit))) >= there
+             and set(other.values()) <= set(os.listdir(aside)))
+        os.rename(real, src)
+        w.fresh()
+        KP.accept_changed(kit)
+        case("... and the photos back in place are used as before", KP.check(kit)["ok"] and shown() == first, (KP.check(kit), shown()))
 
     # found and named together; a rename of the Assistant's after the press
     kit, src, _ = w.kit("Mixed", 3, 0)
@@ -1041,6 +1181,13 @@ def check_t22(w, KP, NB):
         c, o = w.cmd("new_kit_box.py", "new", "Full", src)
         case("... the chat's way: the same line, nothing made", c == 1 and TC.OWN_DISK_FULL in o and "Traceback" not in o and trays() == had
              and sorted(os.listdir(w.content)) == kits, (c, o[-300:]))
+        try:
+            t2 = NB.tray_new("single")
+            ok = t2["id"] in trays()
+            NB._clear_tray(NB.tray_dir(t2["id"]))
+        except NB.Trouble as e:
+            ok = str(e)
+        case("... Your library's own way to a tray never meets a stop it has no line for (it works at this room, as before)", ok is True, ok)
     finally:
         os.environ.pop("STUDIO_OWN_DISK_FREE_FOR_TESTS", None)
         w.env.pop("STUDIO_OWN_DISK_FREE_FOR_TESTS", None)
