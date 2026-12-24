@@ -36,6 +36,7 @@ backup would go):
     GET refuses another website and any other Host.
 Where backups go is saved (studio_file.set_backup_place: exactly the folder picked) only when Start is pressed.
 """
+import hashlib
 import html
 import importlib.util
 import json
@@ -358,9 +359,14 @@ def cards_now():
     they have said is theirs (studio_file.cards_in; T5, v26 drive safety)."""
     try:
         import studio_file
-        return list(studio_file.cards_in())
+        found = list(studio_file.cards_in())
     except (Exception, SystemExit):  # noqa: BLE001
-        return []
+        found = []
+    # (a card that is out is forgotten at once: what comes back at that place is looked at afresh, jobs_card)
+    paths = {str(c.get("path")) for c in found}
+    for old in [x for x in list(_CARD_KEYS) if x[0] not in paths]:
+        _CARD_KEYS.pop(old, None)
+    return found
 
 
 def _card_facts(c):
@@ -787,28 +793,47 @@ def _records(rec):
     return found
 
 
-_CARD_KEYS = {}                 # (the card's path, how many files, its DCIM folder's own time, the job) -> "same" | "other"
+_CARD_KEYS = {}                 # (the card's path, _card_stamp, the job) -> ("same" | "other" | "unknown", when it was worked out)
+UNSURE_SECONDS = 15             # "unknown" is asked again after this long: a card that reads normally again is known again
+
+
+def _card_stamp(path):
+    """Everything that can be told about a card without opening a file: one hash over every file's name, size and
+    time, and every folder's. It is what a remembered answer about a card hangs on (jobs_card). The number of files
+    and the DCIM folder's own time are not enough: one photo deleted and one taken in the camera changes neither, and
+    the page went on saying "safe to format" over a photo nobody had copied (D9, v26 drive safety, the review)."""
+    h = hashlib.sha256()
+
+    def add(p):
+        try:
+            st = os.stat(p)
+            told = f"{st.st_size}:{st.st_mtime_ns}"
+        except OSError:
+            told = "?"
+        h.update(f"{p}\0{told}\n".encode("utf-8", "surrogateescape"))
+    for d, dirs, files in os.walk(path, onerror=lambda e: h.update(b"shut:" + os.fsencode(str(getattr(e, "filename", "") or "")) + b"\n")):
+        dirs[:] = sorted(x for x in dirs if not x.startswith("."))
+        for fn in dirs + sorted(f for f in files if not f.startswith(".")):
+            add(os.path.join(d, fn))
+    return h.hexdigest()
 
 
 def jobs_card(rec, card):
     """Is `card` (a memory card that is in right now: {"name", "files", "path"}) the card this job backed up?
     "same", "other", or "unknown" when it cannot be told (the job kept no fingerprint of its card, or this
     card's can't be taken right now). The fingerprint is the card ledger's own (cards.py) and is read once per
-    card put in, not on every look."""
+    card put in, and again when anything on the card has changed (_card_stamp), not on every look."""
     private = rec.get("private") if isinstance(rec.get("private"), dict) else {}
     want = private.get("card_key")
     if not want or not isinstance(want, str):
         return "unknown"
-    try:
-        stamp = os.stat(Path(card["path"]) / "DCIM").st_mtime_ns
-    except OSError:
-        stamp = 0
     # D9 (v26 drive safety): the job's key AND, beside it, its listing (every file's path and size), compared in
     # the kept side's own form (cards.same_card). A job from before the listing was kept: its key, and then the
     # names on the card against the names in that backup's own list. Worked out once per card put in, per job.
     mine = private.get("made_from") if isinstance(private.get("made_from"), dict) and private["made_from"].get("key") == want else want
-    k = (card["path"], card["files"], stamp, want, rec.get("started"), str(rec.get("records") or ""))
-    if k not in _CARD_KEYS:
+    k = (card["path"], _card_stamp(card["path"]), want, rec.get("started"), str(rec.get("records") or ""))
+    was = _CARD_KEYS.get(k)
+    if was is None or (was[0] == "unknown" and time.monotonic() - was[1] > UNSURE_SECONDS):
         try:
             import cards
             fp = cards.fingerprint(card["path"])
@@ -817,12 +842,11 @@ def jobs_card(rec, card):
                 other = None        # D6: part of this card won't list just now, so a difference proves nothing
         except (Exception, SystemExit):  # noqa: BLE001
             return "unknown"
-        # (one answer kept for each card that is in now; before N2 there was only ever the one)
-        in_now = {str(c.get("path")) for c in cards_now()}
-        for old in [x for x in list(_CARD_KEYS) if x[0] == card["path"] or x[0] not in in_now]:
+        # (one answer kept for each card that is in now, cards_now drops the others; before N2 there was only ever the one)
+        for old in [x for x in list(_CARD_KEYS) if x[0] == card["path"]]:
             _CARD_KEYS.pop(old, None)
-        _CARD_KEYS[k] = "unknown" if other is None else "other" if other else "same"
-    return _CARD_KEYS[k]
+        was = _CARD_KEYS[k] = ("unknown" if other is None else "other" if other else "same", time.monotonic())
+    return was[0]
 
 
 def other_card_in(rec):
@@ -1218,7 +1242,7 @@ def again():
         return {"ok": False, "words": W("again_gone"), "job": job_view()}
     source, dest, second, name = ask
     try:        # T8: the drive that backup was going onto is another one today
-        _same_drive(dest)
+        _same_drive(dest, (rec.get("private") or {}).get("dest_drive"))
     except Refused as r:
         return {"ok": False, "words": r.words, "job": job_view()}
     # T9 (v26 drive safety): another card is in the reader than the one whose backup stopped (cameras give every
@@ -1304,13 +1328,17 @@ _PICKING = threading.Lock()     # one folder window at a time from this server
 _STARTING = threading.Lock()    # one Start at a time: two presses never save two places or start two jobs
 
 
-def _same_drive(dest):
+def _same_drive(dest, note=None):
     """T8 (v26 drive safety), for a place that is used without being picked now: when it is the saved place (or in
     it) and another drive sits there today, refuse in the drive's own words. The saved drive under another name
-    is refused too, with the way on: the box finds it. "Can't tell" is never a stop (studio_file.drive_today)."""
+    is refused too, with the way on: the box finds it. "Can't tell" is never a stop (studio_file.drive_today).
+    note: which drive the stopped backup was started for (where.drive_note, kept by the job). With one, that drive is what
+    counts, whatever the settings say now: they may have been changed to another drive since the stop."""
     import studio_file
     d = studio_file.load().get("drives") or {}
-    if not isinstance(d.get("session"), str) or not (_inside(dest, d["session"]) or _inside(d["session"], dest)):
+    if isinstance(note, dict) and note.get("id"):
+        d = {"session": str(dest), "session_id": note["id"], "session_label": note.get("shown") or note.get("name"), "session_rel": note.get("rel") or ""}
+    elif not isinstance(d.get("session"), str) or not (_inside(dest, d["session"]) or _inside(d["session"], dest)):
         return
     today = studio_file.drive_today(d, "session")
     if today["state"] == "other":

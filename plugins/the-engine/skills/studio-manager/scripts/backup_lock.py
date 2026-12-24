@@ -335,9 +335,11 @@ def note_waiting(studio, source=None, fingerprint=None, *_rest, **_more):
 
 def clear_waiting(studio=None, source=None, *_rest, **_more):
     """night.py's call when it carries a backup on (or anyone's, once the look is done): the note about this
-    backup goes. With `studio` (its records folder, or the backup's own folder): that backup's note alone. When
-    no note is about that backup, or only `source` is given: the notes about that card's path (so a caller that
-    hands over the card alone is understood too). With neither: every note. Notes that have gone stale go too.
+    backup goes. With `studio` (its records folder, or the backup's own folder): that backup's note alone, never
+    another's, whatever `source` says (cameras give every card the same name, so card 2's backup in the same
+    reader would take away card 1's note: the review). With only the card or folder (`source`, or handed over in the
+    first place): the notes about that path, except one that kept its card's fingerprint when the card there now
+    is known to be another. With neither: every note. Notes that have gone stale go too.
     Returns how many notes were taken away. Never raises."""
     try:
         if not WAITING.exists():
@@ -346,14 +348,32 @@ def clear_waiting(studio=None, source=None, *_rest, **_more):
             if got is False:
                 return 0
             notes = _notes()
-            given = [x for x in (studio, source) if x is not None]
 
             def by_backup(n):
-                return any(_same(n.get("session"), _session_of(g)) or _same(n.get("studio"), g) for g in given)
+                return _same(n.get("session"), _session_of(studio)) or _same(n.get("studio"), studio)
 
             def by_card(n):
-                return any(_same(n.get("source"), g) for g in given)
-            meant = (lambda n: True) if not given else by_backup if any(by_backup(n) for n in notes) else by_card
+                return _same(n.get("source"), card) and not other_card(n)
+            card = studio if studio is not None else source
+            fresh = []
+
+            def other_card(n):
+                if not (isinstance(n.get("card"), dict) and n["card"].get("key")):
+                    return False
+                import cards
+                if not fresh:
+                    try:
+                        fresh.append(cards.fingerprint(card) if Path(str(card)).is_dir() and cards.answers(card, limit=10) else None)
+                    except (Exception, SystemExit):  # noqa: BLE001
+                        fresh.append(None)
+                return isinstance(fresh[0], dict) and not cards.same_card(n["card"], fresh[0])
+            if studio is None and source is None:
+                gone_ = list(notes)
+            else:
+                gone_ = [n for n in notes if studio is not None and by_backup(n)] or [n for n in notes if by_card(n)]
+
+            def meant(n):
+                return any(n is g for g in gone_)
             keep = [n for n in notes if _fresh_note(n) and not meant(n)]
             gone = len([n for n in notes if meant(n)])
             if len(keep) != len(notes):

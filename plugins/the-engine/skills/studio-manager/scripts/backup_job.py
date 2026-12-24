@@ -246,7 +246,8 @@ _UNLISTED = {}      # a manifest's (path, time, size) -> the answer: a full card
 
 
 def unlisted_in(studio):
-    """D6 (v26 drive safety). Did this backup meet a folder it could not read (its manifest's "unlisted")? False
+    """D6 (v26 drive safety). Did this backup leave something out that it could not read: a folder that would not
+    list (its manifest's "unlisted"), or, in a folder of theirs, photos that were only in iCloud ("not_here", D13)? False
     when there is none, or when the list can't be looked at (then nothing is claimed about the backup anyway)."""
     try:
         f = Path(studio) / "manifest.json"
@@ -254,7 +255,8 @@ def unlisted_in(studio):
         k = (str(f), st.st_mtime_ns, st.st_size)
         if k not in _UNLISTED:
             raw = f.read_bytes()
-            got = b'"unlisted"' in raw and bool(json.loads(raw.decode("utf-8")).get("unlisted"))
+            m = json.loads(raw.decode("utf-8")) if b'"unlisted"' in raw or b'"not_here"' in raw else {}
+            got = bool(m.get("unlisted") or m.get("not_here"))
             if len(_UNLISTED) > 2000:
                 _UNLISTED.clear()
             _UNLISTED[k] = got
@@ -396,6 +398,8 @@ def this_jobs(p, studio, road):
     very place this job was started for with its photos still there:
       - found as the folder this job named: the card list must say that backup was made from this job's card.
         (The name alone is no proof: a card backed up from the chat the same day takes the same day's name.)
+        A backup that could not read everything is never put in the card list, so for that one the card itself is
+        asked (from_this_source).
       - found through the card list (a backup from before, under another name): the card in the reader now
         must be this job's card (cards.same_card), that backup must be inside the place this job was started
         for, and its photos must all be where its records say. "Can't tell" is never Done.
@@ -407,7 +411,7 @@ def this_jobs(p, studio, road):
         if not mine or not road:
             return False
         if road[0][0] == "session":
-            return cards.made_from(mine, studio) is True
+            return cards.made_from(mine, studio) is True or (unlisted_in(studio) and from_this_source(p, mine, studio))
         _, fp, held = road[0]
         if not cards.same_card(mine, fp, studio=studio, root=p.get("source")):
             return False
@@ -417,6 +421,27 @@ def this_jobs(p, studio, road):
         return in_place(root, studio) is True
     except (Exception, SystemExit):  # noqa: BLE001  (anything that can't be worked out is not proof)
         return False
+
+
+def from_this_source(p, mine, studio):
+    """The proof for a backup that is not in the card list because it could not read everything (D6, D13): the card or folder
+    that is there now is the one this job was started on (cards.same_card), the backup's own records were made from
+    it (backup.not_this_card: every file it copied still there at its size, three of them read), and nothing that
+    can be seen on it is missing from the backup except what the backup itself says it left out. The card out, not
+    answering, or anything else that can't be told: no proof."""
+    import cards
+    from backup import inventory, not_this_card
+    src = Path(str(p.get("source") or ""))
+    if not p.get("source") or not src.is_dir() or not cards.answers(src, limit=CARD_LOOK_SECONDS):
+        return False
+    if not cards.same_card(mine, cards.fingerprint(src)):
+        return False
+    m = json.loads((Path(studio) / "manifest.json").read_text(encoding="utf-8"))
+    files = inventory(src)[0]
+    have = {this_computer.name_key(k) for k in list(m["files"]) + [str(x) for x in m.get("not_here") or []]}
+    if any(this_computer.name_key(f.relative_to(src).as_posix()) not in have for f, _ in files):
+        return False
+    return not_this_card(dict(m, finished=None), src, files, str(p.get("name") or "")) is None
 
 
 def left_alone(rec):
@@ -686,6 +711,8 @@ def another_card(before):
     """T9 (v26 drive safety). True when a backup of a memory card stopped and the card in the reader now is
     known NOT to be that card (cameras give every card the same name, so the path says nothing). False when it
     is that card, or when it can't be told: then everything goes on as it always did.
+      - A card that is, file for file, the one the job kept (cards.same_card) is that card, whatever the backup's
+        records say by now: clips turned upright in the copy no longer have the card's own hash there.
       - When the stopped backup had copied something, its own records decide (backup.not_this_card: every file
         it copied must still be on the card at the size it had, and three of them must read the same). So the
         same card with photos taken since is still that card, and its backup carries on and copies them.
@@ -723,7 +750,7 @@ def another_card(before):
 def _another_card(p, src, cards):
     import record_file
     from backup import inventory, not_this_card
-    m = None
+    m = studio = None
     if p.get("session"):
         try:
             from where import locate
@@ -732,6 +759,10 @@ def _another_card(p, src, cards):
             m = m if state == "ok" else None
         except (SystemExit, OSError, TypeError):
             m = None
+    mine = kept_card(p)
+    fresh = cards.fingerprint(src) if mine else None
+    if mine and cards.same_card(mine, fresh, studio=studio if m is not None else None, root=src):
+        return False
     if m is not None:
         try:
             copied = [k for k, e in (m.get("files") or {}).items()
@@ -742,10 +773,7 @@ def _another_card(p, src, cards):
             # "finished" is left out on purpose: a card with photos taken since a finished copy is still this
             # card (the backup's own rules then decide what becomes of the new photos, as they always did)
             return not_this_card(dict(m, finished=None), src, inventory(src)[0], str(p.get("name") or "")) is not None
-    mine = kept_card(p)
-    if mine:
-        return not cards.same_card(mine, cards.fingerprint(src))
-    return False
+    return bool(mine)
 
 
 def disk_full():
@@ -832,6 +860,11 @@ def start(source, dest, second=None, shoot_name=None, as_folder=False, with_reco
             pass
         if not private.get("with") and old.get("with") and private.get("resume"):
             private["with"] = old["with"]          # the same backup carried on: it still belongs with that report
+        try:        # T8: which drive this backup was started for, by its own ID, so Try again never goes onto another
+            from where import drive_note
+            private["dest_drive"] = drive_note(dest)
+        except Exception:  # noqa: BLE001  (can't be told: the settings decide, as before)
+            pass
         rec = blank(state="running", step="copying", card=card_words(source), drive=drive, folders=folders,
                     second=(place_words(second)[0] if second else None), started=now(), private=private)
         write(rec)

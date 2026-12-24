@@ -45,6 +45,7 @@ import json
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -547,16 +548,39 @@ def _note_of(s):
 
 
 def _quick_look(studio):
-    """D2 (v26 drive safety). The second copy's line when its drive is plugged in and none of the copy is there any
-    more; "" otherwise (it is there, its drive is not plugged in, or it can't be told: "Two copies", as before).
-    Only the QUICK look is ever asked (the copy's own top folders): never a backup's whole list of files."""
+    """D2 (v26 drive safety). The second copy's line when it was made and is not whole any more (second_copy.status says
+    "lost": its drive is plugged in and none of the copy is there, or a file of it was never proved after a rename); ""
+    otherwise (it is there, its drive is not plugged in, or it can't be told: "Two copies", as before). Only the QUICK
+    look is ever asked (the copy's own top folders), and its answer is kept for a minute, as long as the backup's own
+    list and the copy's own record have not changed: this page asks about every backup there is, on every load."""
+    def version(name):
+        try:
+            st = os.stat(Path(studio) / name)
+            return st.st_mtime_ns, st.st_size
+        except OSError:
+            return None
+    k = (str(studio), version("manifest.json"), version("second-copy.json"))
+    was = _QUICK.get(k)
+    if was and time.monotonic() - was[0] < QUICK_SECONDS:
+        return was[1]
+    if len(_QUICK) > 2000:
+        _QUICK.clear()
+    line = _ask_quick(studio)
+    _QUICK[k] = (time.monotonic(), line)
+    return line
+
+
+_QUICK, QUICK_SECONDS = {}, 60      # (the records folder, its list's and the copy's record's time and size) -> (when, the line)
+
+
+def _ask_quick(studio):
     try:
         import inspect
         import second_copy
         if "quick" not in inspect.signature(second_copy.status).parameters:
             return ""
         got = second_copy.status(studio, quick=True)
-        if got.get("state") in ("done", "copying", "stopped"):
+        if not got.get("lost"):
             return ""
         return " ".join(str(got.get("line") or "").split())[:200]
     except (Exception, SystemExit):  # noqa: BLE001

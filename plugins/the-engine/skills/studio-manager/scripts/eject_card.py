@@ -66,14 +66,19 @@ def is_card(path):
 def backed_up(path):
     """True when the card ledger holds a finished backup of this very card (same files, same sizes): every file
     copied and checked, and no problems on record. Never for a card that can't be listed whole right now, or one
-    whose backup could not read a folder on it (D6, v26 drive safety)."""
+    whose backup could not read a folder on it (D6, v26 drive safety), or one whose copies on the drive are known to be
+    damaged by now (D8: night.held_backup, a look at names, sizes and times)."""
     try:
         fp, held = cards.check(path)
         if not held or (fp or {}).get("partial"):
             return False
         m = json.loads((Path(held["studio"]) / "manifest.json").read_text(encoding="utf-8"))
         files = m.get("files", {})
-        return bool(files) and not m.get("problems") and not m.get("unlisted") and all(v.get("dest", {}).get("ok") for v in files.values())
+        if not (bool(files) and not m.get("problems") and not m.get("unlisted") and all(v.get("dest", {}).get("ok") for v in files.values())):
+            return False
+        import night
+        look = getattr(night, "held_backup", None)
+        return not (look and look(held["root"], held["studio"], card=path)[0] == "damaged")
     except (Exception, SystemExit):  # noqa: BLE001  (anything unreadable means "not known to be safe")
         return False
 

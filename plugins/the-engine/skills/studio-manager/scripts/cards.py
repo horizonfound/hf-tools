@@ -149,7 +149,9 @@ def _names_in(studio, names):
         if not isinstance(have, dict) or not have:
             return None
         have = {this_computer.name_key(k) for k in have}
-        return all(this_computer.name_key(n) in have for n in names)
+        # (a half-written copy of the Assistant's own, left in a folder that was itself once copied to, is never
+        # backed up, so no backup's list has it: it says nothing about which card or folder this is)
+        return all(this_computer.name_key(n) in have for n in names if not n.endswith(".studio-partial"))
     except (OSError, ValueError, TypeError):
         return None
 
