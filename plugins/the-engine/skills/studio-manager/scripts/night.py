@@ -81,6 +81,9 @@ OUR_WORDS = {
                   "anything. Nothing on the card or the drive was changed. Tell the Assistant."),
     "list_put_back": ("(This backup's list of files could not be read, so I put back the copy of it saved just before. "
                       "Nothing else was changed.)"),
+    "their_folder": 'You already have a folder called {folder} with files in it. Give this backup another name.',
+    "their_folder_auto": '(You already have a folder called "{folder}" with files in it, so this backup is called "{name}".)',
+    "set_aside_at": "What was moved out of the way is kept here: {place}",
     "not_listed": ("The backup itself is whole: every photo is copied, checked and in its folder. But I couldn't put "
                    "its shoots on Your backups just now, because the Assistant's own files on this {computer} could not "
                    "be saved. Nothing is lost. Back up the same card (or folder) again and I'll add them; nothing "
@@ -267,7 +270,7 @@ def stop_without_pictures():
         sys.exit(2)
 
 
-def preflight(source, dest, second):
+def preflight(source, dest, second, as_folder=False):
     """Plain-words problems that would stop the night, found now rather than at 2am."""
     problems = []
     why = pictures_missing()
@@ -310,6 +313,13 @@ def preflight(source, dest, second):
             problems.append(f"Cannot write to the drive: {dest}")
     if second and not second.is_dir():
         problems.append(f"The second-copy folder is not there: {second}")
+    # T32: a clip bigger than a drive's format can hold. Found now, not when the copy gets to it.
+    from backup import biggest_does_not_fit, source_kind
+    for root in (dest, second):
+        if root is not None and root.is_dir():
+            why = biggest_does_not_fit(files, root, folder=as_folder or source_kind(source) != "card")
+            if why and why not in problems:
+                problems.append(why)
     # Room: the card's size plus a margin, per physical drive. The main drive and the second copy
     # on one disk need room for both. Found now, before a byte is copied.
     per_copy = need * 1.05 + 2 * 1024 ** 3
@@ -461,6 +471,26 @@ def gone_words(gone, total, root):
             f"(moved, renamed or deleted since)")
 
 
+def their_own_folder(folder):
+    """T31: is this folder, which holds no backup records, one of the photographer's own? True when there is any file in it
+    besides the Assistant's own (_studio, a half-written .studio-partial copy) and the little files a computer leaves
+    in every folder it shows, or when it can't be looked into. An empty folder, or a backup's own half-made one, is not."""
+    from backup import OWN_FILES
+    folder = Path(folder)
+    if not folder.is_dir():
+        return True
+    unread = []
+    for dirpath, dirnames, filenames in os.walk(folder, onerror=unread.append):
+        for d in list(dirnames):
+            if os.path.islink(os.path.join(dirpath, d)):
+                return True
+            if d == "_studio" and Path(dirpath) == folder:
+                dirnames.remove(d)
+        if any(not (fn in OWN_FILES or fn.startswith("._") or fn.endswith(".studio-partial")) for fn in filenames):
+            return True
+    return bool(unread)
+
+
 def folder_for(source, dest, date, name, auto, again=False):
     """Which folder this card's backup is: (session folder, the settled records of a finished backup of THIS
     card or None, the name used, plain words to stop with or None).
@@ -489,7 +519,12 @@ def folder_for(source, dest, date, name, auto, again=False):
         if session.exists():
             mpath = session / "_studio" / "manifest.json"
             if not mpath.exists():
-                return session, None, cand, None
+                if record_file.prev_path(mpath).exists() or not their_own_folder(session):
+                    return session, None, cand, None
+                # T31: a folder of their own that happens to have this name. The card never goes in among their files.
+                if auto:
+                    continue
+                return session, None, cand, OUR_WORDS["their_folder"].format(folder=session.name)
         else:
             try:
                 _, st = locate(session)
@@ -769,6 +804,8 @@ def main():
     ap.add_argument("--open", action="store_true", help="show the report of a finished backup in the browser (via serve_report.py in its own pane)")
     ap.add_argument("--as-folder", action="store_true", help="what is backed up was picked as a folder on a page, whatever is inside it: never called a memory card")
     ap.add_argument("--again", action="store_true", help="copy even if the ledger says this card is already backed up")
+    ap.add_argument("--set-aside-differing", action="store_true", help="ONLY after their yes: files on the drive that the last run reported "
+                    "as different from the card's are moved into the backup's set-aside folder (never deleted) and the card's own are copied")
     ap.add_argument("--no-peeks", action="store_true", help="skip the first-look photos (the backup still finishes and settles)")
     ap.add_argument("--check", action="store_true", help="preflight only: is everything in place for the night to run unattended? (a few seconds)")
     ap.add_argument("--sample", type=int, default=None, help="a TEST only: copy just the first N files of the card; the card is never marked safe")
@@ -962,7 +999,11 @@ def main():
             say(f"  - {clash}")
             sys.exit(2)
         if a.name != asked:
-            say(f"(Another card was backed up today as \"{asked}\", so this one is \"{a.name}\".)")
+            first = Path(a.dest).expanduser() / this_computer.safe_name(f"{a.date} {asked.strip()}", limit=120)
+            if first.exists() and not (first / "_studio").exists():
+                say(OUR_WORDS["their_folder_auto"].format(folder=first.name, name=a.name))    # T31
+            else:
+                say(f"(Another card was backed up today as \"{asked}\", so this one is \"{a.name}\".)")
         if st is not None:
             # The same command again after the settle (the day folder is gone, its records are in .studio): a
             # finished backup of THIS card (folder_for proved it from the records), never a second copy of it.
@@ -1018,7 +1059,8 @@ def main():
         # Asked first, so not even the preflight's test file lands on the wrong drive. Never on a Mac (None there).
         moved = [w for w in (studio_file.drive_moved(drives, "session") if dest_from_file else None,
                              studio_file.drive_moved(drives, "second") if second_from_file else None) if w]
-        problems = moved or preflight(Path(a.source), Path(a.dest), Path(a.second) if a.second else None)
+        problems = moved or preflight(Path(a.source), Path(a.dest), Path(a.second) if a.second else None,
+                                      as_folder=a.as_folder)
         if Path(a.source).is_dir() and not moved:
             # a folder of the same name from earlier today may hold a different card's backup (two cards, no name
             # given: both "<weekday> card"); the card ledger did not know this card, so it is checked here
@@ -1096,6 +1138,8 @@ def main():
             args += ["--sample", str(a.sample)]
         if a.as_folder:
             args += ["--as-folder"]
+        if a.set_aside_differing:
+            args += ["--set-aside-differing"]     # T30: only after their yes
         code = run("backup.py", *args)
         if second_missed and (studio / "manifest.json").exists():
             # on record for the report (report_page.py reads it while the backup has no second copy); never fatal
@@ -1314,6 +1358,8 @@ def main():
     listed = put_on_your_backups(studio)       # T23: looked at, never taken for granted
     if unlisted:
         say(OUR_WORDS["unlisted"])     # D6: at the start of a line, for the home page's job; the card is not in the card list
+    if a.set_aside_differing and m.get("moved_aside"):
+        say(OUR_WORDS["set_aside_at"].format(place=studio / "set-aside"))     # T30: where it is now, after the shoots moved
     if not listed:
         say(f"Report: {studio / 'report.html'}")
         sys.exit(1)

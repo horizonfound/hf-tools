@@ -18,6 +18,12 @@ what it was).
   T15  the index finds a photo's fingerprint when the drive spells an accent another way
   T23  a backup never says Done while its shoots are not on Your backups, and a later look adds them
   T29  a file that would not copy and has left the card: the copy and the sorter count the same files
+  T30  a changed copy on the drive is set aside after their yes, never deleted, and the card's file is copied
+  T31  a folder of their own with the backup's name never gets a card copied into it
+  T32  a clip bigger than the drive's format can hold is said before anything is copied
+  T41  a card is still known as its own after a clip was turned upright in the backup copy
+  N1   the folders a folder backup leaves out are named; a link that points nowhere is a note
+  N5   a file name of 241 to 255 characters can be copied
 
 Everything here is pretend: a scratch STUDIO_HOME, pretend drives (temp folders, STUDIO_DRIVES_FOR_TESTS), a pretend
 card (a temp folder with a DCIM). Nothing on the screen, no browser, no real drive, no real card.
@@ -1323,8 +1329,396 @@ def t29(work):
           and "no_longer_on_card" not in man and "no longer on the card" not in out, f"exit {code}\n{out[-300:]}")
 
 
+# ================================================================== T30
+
+def saved_again(path, more=b" edited"):
+    """A photo they opened and saved again: other bytes, another size, its time is now."""
+    data = Path(path).read_bytes() + more
+    Path(path).write_bytes(data)
+    return data
+
+
+def t30(work):
+    print("\nT30  a changed copy on the drive has a way out, after their yes")
+    name = "DCIM/100CANON/IMG_4472.JPG"
+    STOP = f"{name} already exists at the destination and is different. Not overwritten; check it by hand."
+
+    def changed(tag):
+        w = World(work, tag)
+        w.backup()
+        return w, saved_again(w.day / name)
+
+    # ---- the ordinary stop, and the yes
+    w, theirs = changed("t30")
+    before = t.card_snapshot(w.card)
+    code, out = w.backup("--set-aside-differing")
+    check("a file only found to differ now is reported, never moved: they have not been asked about it yet",
+          code == 1 and STOP in out and (w.day / name).read_bytes() == theirs and not (w.day / "_studio" / "set-aside").exists(), out[-400:])
+    code, out = w.backup()
+    man = read(w.day / "_studio" / "manifest.json")
+    check("without the flag: today's stop and words, on every run, and nothing moves",
+          code == 1 and STOP in out and (w.day / name).read_bytes() == theirs and "moved_aside" not in man
+          and man["files"][name]["dest"] == {"ok": False, "note": "exists and differs"}, out[-400:])
+    code, out = w.night("--set-aside-differing")
+    kept = w.records / "set-aside" / name
+    man = read(w.records / "manifest.json") if w.records.exists() else {}
+    rep = (w.records / "morning-report.md").read_text(encoding="utf-8") if w.records.exists() else ""
+    check("after their yes (night.py --set-aside-differing): the backup finishes, is sorted and put away",
+          code == 0 and len(photos(w.dest)) == 5 and (w.records / "settled.json").exists() and "Traceback" not in out, f"exit {code}\n{out[-700:]}")
+    check("their changed file is kept, byte for byte, in the set-aside folder", kept.is_file() and kept.read_bytes() == theirs, kept)
+    entry = (man.get("files") or {}).get(name) or {}
+    check("the card's own file is copied in its place and checked", (entry.get("dest") or {}).get("ok") is True
+          and entry.get("sha256") == t.sha(w.card / name) and t.sha(w.card / name) in {t.sha(p) for p in photos(w.dest)}, entry)
+    check("the records and the report name it, and night.py says where it is kept now",
+          [(r["file"], r["set_aside"]) for r in man.get("moved_aside") or []] == [(name, f"set-aside/{name}")]
+          and "- 1 file already on the drive was different from the card's" in rep and name in rep
+          and f"is kept here: {w.records / 'set-aside'}" in out, rep[:500])
+    check("the card was only read", t.card_snapshot(w.card) == before)
+    code, out = w.night("--set-aside-differing")
+    check("the same command again changes nothing", code == 0 and kept.read_bytes() == theirs
+          and sorted(p.name for p in (w.records / "set-aside").rglob("*") if p.is_file()) == ["IMG_4472.JPG"], f"exit {code}\n{out[-300:]}")
+
+    # ---- never over anything already set aside, and a stop between the note and the move
+    w, theirs = changed("t30-taken")
+    w.backup()
+    mp = w.day / "_studio" / "manifest.json"
+    man = read(mp)
+    man["moved_aside"] = [{"file": name, "copy": "dest", "set_aside": f"set-aside/{name[:-4]}.7.JPG", "when": "x"}]
+    mp.write_text(json.dumps(man, indent=1), encoding="utf-8")
+    taken = w.day / "_studio" / "set-aside" / name
+    taken.parent.mkdir(parents=True)
+    taken.write_bytes(b"an earlier one")
+    code, out = w.backup("--set-aside-differing")
+    man = read(mp)
+    check("a name already taken in the set-aside folder is never written over, and the file still ends .JPG",
+          code == 0 and taken.read_bytes() == b"an earlier one" and taken.with_name("IMG_4472.2.JPG").read_bytes() == theirs, out[-400:])
+    check("a note of a move that never happened is replaced, not kept beside the real one",
+          [r["set_aside"] for r in man["moved_aside"]] == [f"set-aside/{name[:-4]}.2.JPG"], man["moved_aside"])
+
+    # ---- a stop between the move and the copy
+    w, theirs = changed("t30-cut")
+    w.backup()
+    mp = w.day / "_studio" / "manifest.json"
+    man = read(mp)
+    man["moved_aside"] = [{"file": name, "copy": "dest", "set_aside": f"set-aside/{name}", "when": "x"}]
+    mp.write_text(json.dumps(man, indent=1), encoding="utf-8")
+    kept = w.day / "_studio" / "set-aside" / name
+    kept.parent.mkdir(parents=True)
+    os.rename(w.day / name, kept)
+    code, out = w.backup()
+    check("a stop right after the move: the next run copies the card's file, and still says where theirs is",
+          code == 0 and t.sha(w.day / name) == t.sha(w.card / name) and kept.read_bytes() == theirs
+          and "- 1 file already on the drive was different" in out, f"exit {code}\n{out[-400:]}")
+
+    # ---- the card's file can't be read: theirs stays where it is
+    if can_lock_a_folder(work):
+        w, theirs = changed("t30-unreadable")
+        w.backup()
+        os.chmod(w.card / name, 0)
+        try:
+            code, out = w.backup("--set-aside-differing")
+        finally:
+            os.chmod(w.card / name, 0o644)
+        check("when the card's own file can't be read, theirs is not moved", code == 1 and (w.day / name).read_bytes() == theirs
+              and not (w.day / "_studio" / "set-aside").exists(), out[-300:])
+
+    # ---- they put it right themselves
+    w, theirs = changed("t30-fixed")
+    w.backup()
+    shutil.copyfile(w.card / name, w.day / name)
+    code, out = w.backup("--set-aside-differing")
+    check("a file that is the card's own again is counted as it is; nothing is moved", code == 0 and not (w.day / "_studio" / "set-aside").exists()
+          and "**All 6 files" in out, out[-300:])
+
+
+# ================================================================== T31
+
+def t31(work):
+    print("\nT31  a folder of their own with the backup's name")
+    w = World(work, "t31")
+    own = w.day
+    own.mkdir()
+    (own / "IMG_8001.JPG").write_bytes(b"their own photo")
+    code, out = w.night()
+    check("with a name they gave: it stops, in plain words, and nothing goes in their folder",
+          code == 2 and "You already have a folder called 2026-06-05 test card with files in it. Give this backup another name." in out
+          and sorted(p.name for p in own.iterdir()) == ["IMG_8001.JPG"] and w.top() == ["2026-06-05 test card"], f"exit {code}\n{out[-400:]}")
+    code, out = w.night("--check")
+    check("the walk-away check says so too", code == 2 and "Give this backup another name." in out, out[-300:])
+
+    from datetime import datetime
+    base = datetime.now().strftime("%A").lower() + " card"
+    w = World(work, "t31-auto")
+    own = w.dest / f"2026-06-05 {base}"
+    (own / "Album").mkdir(parents=True)
+    (own / "Album" / "notes.txt").write_bytes(b"theirs")
+    code, out = w.night(name=None)
+    check("with no name given: the card takes the next free name, and the line says why",
+          code == 0 and (w.dest / ".studio" / f"2026-06-05 {base} 2" / "settled.json").exists() and len(photos(w.dest)) == 5
+          and f'(You already have a folder called "2026-06-05 {base}" with files in it, so this backup is called "{base} 2".)' in out
+          and [p.relative_to(own).as_posix() for p in own.rglob("*") if p.is_file()] == ["Album/notes.txt"], f"exit {code}; {w.top()}\n{out[-500:]}")
+
+    # ---- the ordinary days
+    w = World(work, "t31-half")
+    half = w.day / "DCIM" / "100CANON"
+    half.mkdir(parents=True)
+    (w.day / "_studio").mkdir()
+    (half / "IMG_4471.JPG.studio-partial").write_bytes(b"half")
+    (w.day / ".DS_Store").write_bytes(b"x")
+    code, out = w.night()
+    check("ordinary day: the backup's own half-made folder (and an empty one Finder has looked at) is carried on in",
+          code == 0 and w.records.exists() and len(photos(w.dest)) == 5, f"exit {code}\n{out[-400:]}")
+    w = World(work, "t31-cut")
+    w.backup("--budget", "0.0001")
+    n = len(photos(w.day))
+    code, out = w.night()
+    check("ordinary day: a cut-off backup with its records carries on in its own folder",
+          0 < n < 5 and code == 0 and w.records.exists() and len(photos(w.dest)) == 5, f"{n}; exit {code}\n{out[-400:]}")
+
+
+# ================================================================== T32
+
+LIMIT_DRIVER = r'''
+import json, runpy
+import this_computer
+this_computer.FAT_FILE_LIMIT = int(os.environ["DS_LIMIT"])
+real = this_computer.file_limit
+def asked(p):
+    print("ASKED THE DRIVE", flush=True)
+    return real(p)
+this_computer.file_limit = asked
+name = sys.argv[1]
+sys.argv = sys.argv[1:]
+import importlib
+importlib.import_module(name).main()
+'''
+
+
+def t32(work):
+    print("\nT32  a clip bigger than the drive's format can hold")
+    w = World(work, "t32")
+    (w.card / "DCIM" / "100CANON" / "MVI_4490.MP4").write_bytes(b"v" * 300000)
+    before = t.card_snapshot(w.card)
+    rows = read(w.base / "drives.json")
+    WORDS = "formatted in a way that can't hold a file over 4 GB, and one clip on this card is"
+
+    def go(script, limit, *extra):
+        return w.drive_code("limit", LIMIT_DRIVER, script, "--source", w.card, "--dest", w.dest, "--name", "test card",
+                            "--date", "2026-06-05", *extra, env={"DS_LIMIT": str(limit)})
+    rows[1]["format"] = "FAT32"
+    (w.base / "drives.json").write_text(json.dumps(rows), encoding="utf-8")
+    code, out = go("night", 200000, "--by-time", "--no-second")
+    check("night.py stops before anything is copied, and says why and what to do", code == 2 and WORDS in out
+          and "Pick another drive." in out and w.top() == [], f"exit {code}\n{out[-400:]}")
+    code, out = go("backup", 200000)
+    check("backup.py stops the same way", code == 2 and WORDS in out and w.top() == [], f"exit {code}\n{out[-400:]}")
+    other = w.vol / "OTHER"
+    other.mkdir()
+    rows[1].pop("format")
+    rows.append({"path": str(other), "name": "OTHER", "total": 4000 * GB, "free": 1200 * GB, "removable": False, "format": "MS-DOS FAT32"})
+    (w.base / "drives.json").write_text(json.dumps(rows), encoding="utf-8")
+    code, out = go("backup", 200000, "--second", other)
+    check("the second drive is asked too", code == 2 and WORDS in out and w.top() == [], f"exit {code}\n{out[-400:]}")
+    code, out = go("night", 200000, "--by-time", "--check")
+    check("ordinary day: a drive with no such limit takes a big clip", code == 0 and "PREFLIGHT OK" in out, f"exit {code}\n{out[-400:]}")
+    rows[1]["format"] = "FAT32"
+    (w.base / "drives.json").write_text(json.dumps(rows), encoding="utf-8")
+    code, out = go("backup", 4 * GB - 1)
+    check("ordinary day: a card with nothing that big goes onto a FAT32 drive as before, and the drive is not even asked",
+          code == 0 and "ASKED THE DRIVE" not in out and "**All 7 files" in out, f"exit {code}\n{out[-400:]}")
+    check("the card was only read", t.card_snapshot(w.card) == before)
+
+
+# ================================================================== T41
+
+def t41(work):
+    print("\nT41  is this the same card, after a clip was turned in the backup copy?")
+    w = World(work, "t41")
+    w.backup()
+    mp = w.day / "_studio" / "manifest.json"
+    man = read(mp)
+    small = min((k for k in man["files"] if k.endswith(".JPG")), key=lambda k: (man["files"][k]["size"], k))
+    # what clips.py rotate leaves: the copy's own new fingerprint, the card's kept beside it
+    f = w.day / small
+    data = bytearray(f.read_bytes())
+    data[-3] ^= 0xFF
+    f.write_bytes(bytes(data))
+    man["files"][small]["card_sha256"] = man["files"][small]["sha256"]
+    man["files"][small]["sha256"] = t.sha(f)
+    mp.write_text(json.dumps(man, indent=1), encoding="utf-8")
+    code, out = w.backup()
+    check("the card is known as the card this backup was made from", code == 0 and "different memory card" not in out, f"exit {code}\n{out[-400:]}")
+    check("and the turned copy is left as it is", f.read_bytes() == bytes(data))
+    other = w.card / small
+    was = other.read_bytes()
+    other.write_bytes(was[:-3] + b"zzz")
+    code, out = w.backup()
+    check("ordinary day: a card whose photo really is another one is still refused", code == 2 and "different memory card" in out, f"exit {code}\n{out[-300:]}")
+
+
+# ================================================================== N1
+
+def link(target, at, folder=False):
+    try:
+        os.symlink(target, at, target_is_directory=folder)
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+
+def n1(work):
+    print("\nN1   what 'Back up a folder instead' leaves out")
+    w = World(work, "n1", card=False)
+    src = w.mac / "Pictures" / "Jones"
+    t.make_card(src, groups=(3,))
+    shutil.rmtree(src / "MISC")
+    far = w.mac / "elsewhere"
+    far.mkdir()
+    (far / "IMG_7001.JPG").write_bytes(b"far away")
+    if not link(far, src / "Selects", True):
+        skip("N1", "this user can't make links here")
+        return
+    (src / ".picks").mkdir()
+    (src / ".picks" / "IMG_6001.JPG").write_bytes(b"hidden")
+    (src / ".empty").mkdir()
+    (src / "_studio").mkdir()
+    (src / "_studio" / "IMG_1.JPG").write_bytes(b"ours")
+    code, out = w.night("--as-folder", source=src)
+    man = read(w.records / "manifest.json") if w.records.exists() else {}
+    rep = (w.records / "morning-report.md").read_text(encoding="utf-8") if w.records.exists() else ""
+    check("the backup finishes; the linked folder and the hidden one are on record (an empty one and the Assistant's own are not)",
+          code == 0 and man.get("left_out") == [".picks", "Selects"], (code, man.get("left_out")))
+    check("the report names them, and does not say 'All N files'", "- 2 folders inside it were left out: .picks, Selects." in rep
+          and "**All " not in rep and "**Everything else in it, 3 files (" in rep and "card" not in rep.lower().replace("test card", ""), rep[:600])
+
+    # ---- the top of a drive: none of the computer's own folders
+    w = World(work, "n1-top", card=False)
+    src = w.vol / "OLD"
+    t.make_card(src, groups=(3,))
+    shutil.rmtree(src / "MISC")
+    for d in (".Spotlight-V100", ".fseventsd", ".Trashes", ".Trash-1000", ".TemporaryItems", ".DocumentRevisions-V100",
+              "$RECYCLE.BIN", "System Volume Information", ".studio", "_studio"):
+        (src / d).mkdir()
+        (src / d / "x").write_bytes(b"x")
+    code, out = w.backup("--as-folder", source=src)
+    man = read(w.day / "_studio" / "manifest.json")
+    check("ordinary day: a folder backup from the top of a drive names none of the computer's own folders, nor the Assistant's",
+          code == 0 and "left_out" not in man and "left out" not in out and "**All 3 files" in out, (man.get("left_out"), out[-300:]))
+
+    # ---- a link that points nowhere
+    w = World(work, "n1-dead", card=False)
+    src = w.mac / "Pictures" / "Two"
+    t.make_card(src, groups=(3,))
+    shutil.rmtree(src / "MISC")
+    link(w.mac / "gone.JPG", src / "broken.JPG")
+    link(src / "DCIM" / "100CANON" / "IMG_4471.JPG", src / "favourite.JPG")
+    # as an older version left it: the link on its list, never copied
+    w.backup("--as-folder", source=src, name="old")
+    old = w.dest / "2026-06-05 old" / "_studio" / "manifest.json"
+    man = read(old)
+    man["files"]["broken.JPG"] = {"size": -1}
+    man["problems"] = ["Could not read broken.JPG on the source. Left alone."]
+    old.write_text(json.dumps(man, indent=1), encoding="utf-8")
+    code, out = w.night("--as-folder", source=src, name="old")
+    check("a backup an older version left stuck on such a link gets out of it", code == 0 and "Done." in out and "Could not read" not in out, f"exit {code}\n{out[-400:]}")
+    w2 = World(work, "n1-dead2", card=False)
+    code, out = w2.night("--as-folder", source=src)
+    man = read(w2.records / "manifest.json") if w2.records.exists() else {}
+    check("a link that points nowhere is a note, never a problem; a link to a photo is copied as before",
+          code == 0 and man.get("dead_links") == ["broken.JPG"] and "broken.JPG" not in man["files"] and (man["files"].get("favourite.JPG") or {}).get("dest", {}).get("ok")
+          and "- 1 link in it points to something that isn't there, so there was nothing to copy: broken.JPG." in out and "**All 4 files" in out,
+          f"exit {code}\n{out[-500:]}")
+    code, out = w2.night("--as-folder", source=src)
+    check("and the next run does not start over because of it", code == 0 and out.startswith(ALREADY), out[:300])
+
+    # ---- the ordinary day
+    w = World(work, "n1-card")
+    (w.card / ".picks").mkdir()
+    (w.card / ".picks" / "IMG_1.JPG").write_bytes(b"x")
+    code, out = w.backup()
+    man = read(w.day / "_studio" / "manifest.json")
+    check("ordinary day: a memory card is never asked, and its records and report are what they were",
+          code == 0 and "left_out" not in man and "dead_links" not in man and "left out" not in out and "**All 6 files" in out, out[-400:])
+
+
+# ================================================================== N5
+
+SCRATCH_DRIVER = r'''
+import errno, json, builtins
+from pathlib import Path
+import backup, this_computer
+seen, real = [], this_computer.replace
+def replace(a, b, *k, **kw):
+    seen.append([Path(a).name, Path(b).name])
+    return real(a, b, *k, **kw)
+this_computer.replace = replace
+src, dst, mode = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+if mode == "bytes":            # a drive that counts a name another way than this one does
+    real_open = builtins.open
+    def opener(p, *a, **k):
+        if len(Path(str(p)).name) > 40 and "w" in (a[0] if a else ""):
+            raise OSError(errno.ENAMETOOLONG, "File name too long", str(p))
+        return real_open(p, *a, **k)
+    backup.open = opener
+h = backup.copy_with_hash(src, dst)
+print("SEEN " + json.dumps([seen, h[0] == h[1]]))
+'''
+
+
+def n5(work):
+    print("\nN5   a very long file name")
+    w = World(work, "n5", card=False)
+    src = w.mac / "Pictures" / "Long"
+    t.make_card(src, groups=(3,))
+    shutil.rmtree(src / "MISC")
+    a = src / "DCIM" / "100CANON" / "IMG_4472.JPG"
+
+    def scratch(dst, mode="plain"):
+        code, out = w.drive_code("scratch", SCRATCH_DRIVER, a, dst, mode)
+        hit = [ln for ln in out.splitlines() if ln.startswith("SEEN ")]
+        return json.loads(hit[-1][5:]) if hit else out[-300:]
+    got = scratch(w.dest / "IMG_4472.JPG")
+    check("ordinary day: the scratch name is the photo's name plus .studio-partial, as always",
+          got == [[["IMG_4472.JPG.studio-partial", "IMG_4472.JPG"]], True], got)
+    got = scratch(w.dest / ("x" * 60 + ".JPG"), "bytes")
+    check("a drive that will not take our longer name gets the short one", got[1] is True and got[0][0][0].startswith("copying-")
+          and got[0][0][0].endswith(".studio-partial") and len(got[0][0][0]) < 45, got)
+    if this_computer.WINDOWS:
+        skip("N5, the whole road", "a PC holds the whole path to 260 characters, and this pretend drive is deep in a temp folder")
+        return
+    for size in (240, 241, 255):
+        got = scratch(w.dest / ("y" * (size - 4) + ".JPG"))
+        ok = isinstance(got, list) and got[1] is True
+        check(f"a name of {size} characters is copied, with {'the usual' if size == 240 else 'the short'} scratch name",
+              ok and got[0][0][0].startswith("y" if size == 240 else "copying-"), got)
+    for x in w.dest.iterdir():
+        x.unlink()
+    long = "IMG_4472 " + "laughing-on-the-porch-" * 11
+    long = long[:239] + ".JPG"
+    a.rename(a.with_name(long))
+    code, out = w.night("--as-folder", source=src)
+    got = [p.name for p in photos(w.dest)]
+    check("a folder with a photo whose name has 243 characters is backed up, sorted and put away, the name kept",
+          code == 0 and len(long) == 243 and long in got and len(got) == 3 and not list(w.dest.rglob("*.studio-partial")), f"exit {code}\n{out[-500:]}")
+
+    # a long name that has to be set aside
+    w = World(work, "n5-aside", card=False)
+    w.backup("--as-folder", source=src)
+    f = w.day / "DCIM" / "100CANON" / long
+    theirs = saved_again(f)
+    w.backup("--as-folder", source=src)
+    taken = w.day / "_studio" / "set-aside" / "DCIM" / "100CANON" / long
+    taken.parent.mkdir(parents=True)
+    taken.write_bytes(b"an earlier one")
+    code, out = w.backup("--as-folder", "--set-aside-differing", source=src)
+    kept = [p for p in taken.parent.iterdir() if p != taken]
+    check("and one that has to be set aside finds a name there too", code == 0 and len(kept) == 1 and kept[0].read_bytes() == theirs
+          and taken.read_bytes() == b"an earlier one", (code, [p.name for p in kept], out[-300:]))
+
+
 PARTS = {"t19": t19, "d16": d16, "d17": d17, "d8": d8, "d6": d6, "d13": d13, "d7": d7,
-         "t2": t2, "t28": t28, "t3": t3, "t15": t15, "t23": t23, "t29": t29}
+         "t2": t2, "t28": t28, "t3": t3, "t15": t15, "t23": t23, "t29": t29,
+         "t30": t30, "t31": t31, "t32": t32, "t41": t41, "n1": n1, "n5": n5}
 
 
 def main():

@@ -37,6 +37,12 @@ SKIP_DIRS = {".fseventsd", ".Spotlight-V100", ".Trashes", ".TemporaryItems", "Sy
 # With the switch on, 19 bytes changed underneath the drive between the write and the read-back were caught on
 # FAT, ExFAT and HFS+ images; with it off they were not (the proof: copy-core a2).
 READ_BACK_FROM_DRIVE = False
+# N1: dot folders a computer or a cloud program keeps for itself, and the Assistant's own. Like SKIP_DIRS they are left
+# out, and never named to anyone: they are not the photographer's. (Any dot folder whose name starts ".Trash" too.)
+OWN_DOT_DIRS = {".DocumentRevisions-V100", ".PKInstallSandboxManager", ".PKInstallSandboxManager-SystemSoftware",
+                ".MobileBackups", ".vol", ".AppleDouble", ".AppleDB", ".AppleDesktop", ".dropbox.cache",
+                ".studio", ".kit"}
+OWN_FILES = {".DS_Store", ".localized", "Thumbs.db", "desktop.ini"}    # files a computer leaves in any folder it shows
 KEEP_EVERY = 60.0     # seconds between the patient saves of the list of files that also keep the version before (T19)
 SAME_TIME = 2.0       # seconds: two file times this close are one time (a FAT card keeps times to 2 seconds) (D16)
 
@@ -66,6 +72,16 @@ OUR_WORDS = {
     "gone_card": "{n} file{s} that would not copy {is_} no longer on the card, so {it} {is_} not part of this backup: {names}",
     "gone_folder": ("{n} file{s} that would not copy {is_} no longer in the folder, so {it} {is_} not part of this backup: "
                     "{names}"),
+    "differs": "{rel} already exists at the destination and is different. Not overwritten; check it by hand.",
+    "moved_aside": ("{n} file{s} already on the drive {was} different from the card's, so I moved {them} out of the way, as "
+                    "you asked, and used the card's own: {names}. Nothing was deleted: what was there is kept in the "
+                    "set-aside folder with this backup's records."),
+    "too_big": ("{drive} is formatted in a way that can't hold a file over 4 GB, and one {what} {where} is {size}. "
+                "Pick another drive."),
+    "left_out": ("{n} folder{s} inside it {was} left out: {names}. Hidden folders, and links to folders kept somewhere "
+                 "else, are not followed. If there are photos in {them} you want backed up, back {them} up on {own} own."),
+    "left_out_all": "**Everything else in it, {files} ({size}), has been safely backed up and verified.**",
+    "dead_links": "{n} link{s} in it point{v} to something that isn't there, so there was nothing to copy: {names}",
     "gone_kept": "What the earlier, failed copy left of {them} is kept with the backup's records (nothing is deleted).",
 }
 
@@ -105,6 +121,48 @@ def sha256_of(path, past_memory=False):
     return h.hexdigest()
 
 
+def _units(name):
+    """How long a name is the way a drive counts it (255 is the most Mac and Windows drives take)."""
+    return len(str(name).encode("utf-16-le", "surrogatepass")) // 2
+
+
+def short_scratch(dst):
+    """The short scratch name for a photo whose own name leaves no room for ours (N5): always the same one for the same
+    photo, and it still ends .studio-partial, which is what the home page's progress looks for."""
+    dst = Path(dst)
+    mark = hashlib.sha256(dst.name.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    return dst.with_name(f"copying-{mark}.studio-partial")
+
+
+def open_scratch(dst):
+    """(the scratch file a copy is written to, opened) for dst. The photo's name plus ".studio-partial", as always; only
+    when that is longer than the drive takes, a short name of ours (N5: a photo whose name had 241 to 255 characters
+    could never be copied, though the drive takes the name itself)."""
+    tmp = dst.with_name(dst.name + ".studio-partial")
+    # unproven on a real PC: there the whole path may be what is too long, with our ending and not without it
+    if _units(tmp.name) > 255 or (this_computer.path_too_long(tmp) and not this_computer.path_too_long(dst)):
+        tmp = short_scratch(dst)
+        return tmp, open(tmp, "wb")
+    try:
+        return tmp, open(tmp, "wb")
+    except OSError as e:
+        if e.errno != errno.ENAMETOOLONG:      # (a drive that counts another way: some network drives count bytes)
+            raise
+    tmp = short_scratch(dst)
+    return tmp, open(tmp, "wb")
+
+
+def aside_name(name, ending=""):
+    """name + ending, with the name cut short when the two together are longer than a drive takes."""
+    while _units(name + ending) > 255:
+        stem, dot, ext = name.rpartition(".")
+        if not dot or not stem or len(ext) > 20:
+            name = name[:-1]
+        else:
+            name = stem[:-1] + dot + ext
+    return name + ending
+
+
 def copy_with_hash(src, dst):
     """Copy src to dst, hashing the bytes as they are read, then re-read dst from disk and hash that too.
     With READ_BACK_FROM_DRIVE (off; see the note at the top) the copy is written past the computer's memory, the
@@ -113,16 +171,17 @@ def copy_with_hash(src, dst):
     locked copy that could never be sorted, and no other mark, since one the drive refuses ("archive" switched off)
     used to stop a copy that was whole."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(dst.name + ".studio-partial")
     h = hashlib.sha256()
-    with open(src, "rb") as fi, open(tmp, "wb") as fo:
-        if READ_BACK_FROM_DRIVE:
-            this_computer.read_past_memory(fo)   # what is written is not kept in memory to answer the read-back
-        for block in iter(lambda: fi.read(CHUNK), b""):
-            h.update(block)
-            fo.write(block)
-        fo.flush()
-        os.fsync(fo.fileno())
+    with open(src, "rb") as fi:
+        tmp, scratch = open_scratch(dst)
+        with scratch as fo:
+            if READ_BACK_FROM_DRIVE:
+                this_computer.read_past_memory(fo)   # what is written is not kept in memory to answer the read-back
+            for block in iter(lambda: fi.read(CHUNK), b""):
+                h.update(block)
+                fo.write(block)
+            fo.flush()
+            os.fsync(fo.fileno())
     # The file only gets its real name once every byte is on disk. On a PC the virus checker often has a file
     # open just after it is written, so the rename waits a moment there rather than stopping the copy.
     this_computer.replace(tmp, dst)
@@ -141,6 +200,34 @@ def cloud_stub_name(fn):
     return None
 
 
+def could_be_theirs(parent, name):
+    """N1: is this folder one the backup leaves out (a link to a folder, or a hidden folder) that could hold files of the
+    photographer's? Never the computer's own, never the Assistant's, never one with nothing in it."""
+    if name in SKIP_DIRS or name in OWN_DOT_DIRS or name.startswith(".Trash"):
+        return False
+    path = os.path.join(parent, name)
+    if not (name.startswith(".") or os.path.islink(path)):
+        return False
+    try:
+        with os.scandir(path) as inside:
+            return any(x.name not in OWN_FILES and not x.name.startswith("._") for x in inside)
+    except OSError:
+        return True          # it won't be looked into: it may hold anything
+
+
+def points_nowhere(path):
+    """A link whose file is not there (N1). A real file that can't be read is not one."""
+    try:
+        if not os.path.islink(path):
+            return False
+        os.stat(path)
+        return False
+    except FileNotFoundError:
+        return True
+    except OSError as e:
+        return e.errno == errno.ELOOP          # a link that only leads back to itself
+
+
 def inventory_full(root, cloud=False):
     """Everything inventory() tells, plus what it could NOT tell (v26 drive safety), as a dict:
       "files"     [(path, size)], every file worth copying, in the order they are copied (as inventory()).
@@ -153,9 +240,15 @@ def inventory_full(root, cloud=False):
                   trace is a ".<name>.icloud" stand-in, by the name the photo would have ("Exports/IMG_9005.JPG").
                   They are not counted as hidden system files and are not copied (D13). With cloud=False such a
                   file is a hidden file like any other, exactly as before.
+      "left_out"  the folders left out on purpose that could hold files of theirs (N1): links to a folder somewhere else
+                  (never followed) and hidden folders of their own, each only when there is something in it. The
+                  computer's own housekeeping folders and the Assistant's are never named. With cloud=True only, too:
+                  a memory card is never asked.
+      "dead_links" links that point at nothing. There is nothing to copy, so they are not in "files" (N1: before, each
+                  one was "could not read" on every run, for ever).
       "complete"  True when every folder was listed without an error."""
     root = Path(root)
-    files, unlisted, not_here = [], [], []
+    files, unlisted, not_here, left_out, dead_links = [], [], [], [], []
     skipped = 0
 
     def could_not_list(e):
@@ -168,6 +261,9 @@ def inventory_full(root, cloud=False):
             unlisted.append(rel)
 
     for dirpath, dirnames, filenames in os.walk(root, onerror=could_not_list):
+        for d in dirnames if cloud else ():
+            if could_be_theirs(dirpath, d):
+                left_out.append((Path(dirpath) / d).relative_to(root).as_posix())
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
         for fn in filenames:
             if fn.startswith("."):
@@ -183,10 +279,13 @@ def inventory_full(root, cloud=False):
             try:
                 files.append((p, p.stat().st_size))
             except OSError:
+                if points_nowhere(p):
+                    dead_links.append(p.relative_to(root).as_posix())
+                    continue
                 files.append((p, -1))
     files.sort(key=lambda t: str(t[0]).lower())
     return {"files": files, "skipped": skipped, "unlisted": sorted(unlisted), "not_here": sorted(not_here),
-            "complete": not unlisted}
+            "left_out": sorted(left_out), "dead_links": sorted(dead_links), "complete": not unlisted}
 
 
 def inventory(root):
@@ -206,6 +305,22 @@ def human(n):
         if n < 1024 or unit == "TB":
             return f"{n:.1f} {unit}" if unit != "B" else f"{n} B"
         n /= 1024
+
+
+def biggest_does_not_fit(files, place, folder=False):
+    """T32: plain words when the drive at `place` can't hold the biggest of these files at all (a drive formatted FAT32
+    takes no file of 4 GB or more), else None. files: [(anything with a path in it, size)]. The drive is only asked about its
+    format when there is a file that big, so an ordinary card costs nothing."""
+    name, size = max(files, key=lambda t: t[1], default=("", 0))
+    if size <= this_computer.FAT_FILE_LIMIT:
+        return None
+    limit = this_computer.file_limit(place)
+    if limit is None or size <= limit:
+        return None
+    size_words = f"{size / 1e9:.1f}"
+    return OUR_WORDS["too_big"].format(
+        drive=this_computer.drive_words(place) or "That drive", what="clip" if clips.is_clip(str(name)) else "file",
+        where="in this folder" if folder else "on this card", size=(size_words[:-2] if size_words.endswith(".0") else size_words) + " GB")
 
 
 def media_info(path):
@@ -295,12 +410,43 @@ def set_aside_mismatch(dst, dest_root, rel):
         this_computer.clear_lock_mark(dst)
         base.parent.mkdir(parents=True, exist_ok=True)
         for n in range(1, 100):
-            there = base.with_name(base.name + ("" if n == 1 else f".{n}") + ".studio-mismatch")
+            there = base.with_name(aside_name(base.name, ("" if n == 1 else f".{n}") + ".studio-mismatch"))
             if this_computer.rename_new(str(dst), str(there)):
                 return there.relative_to(Path(dest_root) / "_studio").as_posix()
     except OSError:
         return None
     return None
+
+
+def set_aside_theirs(dst, dest_root, rel, note):
+    """T30, only after their yes (--set-aside-differing): move a file that is NOT the backup's own (it was there before,
+    or they saved it again since) out of the way, into <dest>/_studio/set-aside/<its path>, so the card's file can be
+    copied. A rename on the same drive: never deleted, never over a file (a name already taken there gets .2, .3...
+    before its ending, so it still opens). note(place) is called BEFORE the move, so a stop in between leaves a
+    record of where it was going. After the move the file is proved to be the same one: by its identity on the drive,
+    or, on a drive that numbers a file afresh when it is renamed, by reading it. True when it is out of the way;
+    False: nothing moved, and it is where it was."""
+    base = Path(dest_root) / "_studio" / "set-aside" / rel
+    there = None
+    try:
+        if os.path.islink(dst) or not Path(dst).is_file():
+            return False
+        before, print_before = identity(dst), sha256_of(dst)
+        base.parent.mkdir(parents=True, exist_ok=True)
+        for n in range(1, 100):
+            there = base.with_name(base.name if n == 1 else aside_name(base.stem, f".{n}{base.suffix}"))
+            if os.path.lexists(there):
+                continue
+            note(there.relative_to(Path(dest_root) / "_studio").as_posix())
+            if not this_computer.rename_new(str(dst), str(there)):
+                continue
+            if identity(there) == before or sha256_of(there) == print_before:
+                return True
+            this_computer.rename_new(str(there), str(dst))       # not the file that was moved: put back, and say so
+            return False
+    except OSError:
+        return there is not None and os.path.lexists(there) and not os.path.lexists(dst)
+    return False
 
 
 def note_protected(src, entry):
@@ -340,6 +486,11 @@ def let_go_of_gone(manifest, src, dest, files, complete):
                 continue
             entry["set_aside"] = aside
         scratch = dst.with_name(dst.name + ".studio-partial")      # a copy that broke off half way through the file
+        try:
+            if not scratch.is_file():
+                scratch = short_scratch(dst)       # N5: the short one, for a very long name
+        except OSError:
+            scratch = short_scratch(dst)
         if scratch.is_file():
             aside = set_aside_mismatch(scratch, dest, key + ".studio-partial")
             if aside and "set_aside" not in entry:
@@ -351,7 +502,30 @@ def let_go_of_gone(manifest, src, dest, files, complete):
         manifest.pop("no_longer_on_card", None)
 
 
-def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget=None, carrying_on=False, cloud=False):
+def move_theirs(manifest, key, label, dst, dest_root, rel, save):
+    """set_aside_theirs, with its place on record in manifest["moved_aside"] before the file moves (T30)."""
+    rows = [r for r in manifest.get("moved_aside") or []       # a row whose move never happened goes
+            if not (r.get("file") == key and r.get("copy") == label
+                    and not os.path.lexists(Path(dest_root) / "_studio" / str(r.get("set_aside"))))]
+    row = {"file": key, "copy": label, "set_aside": None, "when": datetime.now().isoformat(timespec="seconds")}
+
+    def note(place):
+        row["set_aside"] = place
+        manifest["moved_aside"] = rows + [row]
+        if save:
+            save()
+
+    if set_aside_theirs(dst, dest_root, rel, note):
+        return True
+    if rows:
+        manifest["moved_aside"] = rows
+    else:
+        manifest.pop("moved_aside", None)
+    return False
+
+
+def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget=None, carrying_on=False, cloud=False,
+             set_aside=False):
     """Copy every file into dest_root, verify, and record. Returns a list of problems (strings).
     `save()` is called after every file so progress survives an interruption; `budget` (seconds) makes the run
     stop cleanly after that long, to be continued by running the same command again.
@@ -367,7 +541,11 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
 
     cloud (D13): what is backed up is a folder, not a card. A file the computer says is only in iCloud is read
     like any other (reading it makes the Mac fetch it); only when that read fails is it named in
-    manifest["not_here"] instead of stopping the copy."""
+    manifest["not_here"] instead of stopping the copy.
+
+    set_aside (T30, after their yes): a file an EARLIER run already reported as "exists and differs" is moved into the
+    backup's set-aside folder (set_aside_theirs) and the card's file is copied in its place; manifest["moved_aside"] names
+    it. One that is only found now is reported, as always: they have not been asked about it yet."""
     problems = []
     t_start = time.time()
     done = 0
@@ -417,7 +595,7 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
             aside = set_aside_mismatch(dst, dest_root, rel) if same_time(dst, p) else None
             if aside is None:
                 # theirs (saved again since the copy), or it could not be moved: never written over, as before
-                problems.append(f"{rel} already exists at the destination and is different. Not overwritten; check it by hand.")
+                problems.append(OUR_WORDS["differs"].format(rel=rel))
                 entry[label] = {"ok": False, "note": DIFFERS}
                 continue
             manifest.setdefault("recopied", []).append({"file": key, "copy": label, "set_aside": aside,
@@ -436,9 +614,13 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
                     continue
             except OSError:
                 pass
-            problems.append(f"{rel} already exists at the destination and is different. Not overwritten; check it by hand.")
-            entry[label] = {"ok": False, "note": DIFFERS}
-            continue
+            told_before = bool(rec) and rec.get("note") == DIFFERS
+            if not (set_aside and told_before and can_read(p) and move_theirs(manifest, key, label, dst, dest_root, rel, save)):
+                problems.append(OUR_WORDS["differs"].format(rel=rel))
+                entry[label] = {"ok": False, "note": DIFFERS}
+                continue
+            entry[label] = {"ok": False, "note": "set aside, as they asked", "left": None}
+            say(f"  {rel}: the different file on the drive is set aside, as you asked; copying the card's own")
         this_computer.clear_lock_mark(dst)   # only ever our own failed copy by now, or nothing at all (T2)
         try:
             src_hash, dst_hash = copy_with_hash(p, dst)
@@ -546,7 +728,9 @@ def not_this_card(manifest, src, files, name):
         photos = [k for k in hashed if Path(k).suffix.lower() in MEDIA] or hashed
         for k in sorted(photos, key=lambda k: (copied[k].get("size") or 0, k))[:3]:
             try:
-                if sha256_of(on_card[k][0]) != copied[k]["sha256"]:
+                # T41: the card's own fingerprint. A clip turned upright in the backup copy has a new one there, and
+                # the card's is kept beside it.
+                if sha256_of(on_card[k][0]) != (copied[k].get("card_sha256") or copied[k]["sha256"]):
                     off.append(k)
             except OSError:
                 off.append(k)
@@ -695,6 +879,8 @@ def main():
     ap.add_argument("--name", required=True, help="session name, e.g. 'Johnson family beach'")
     ap.add_argument("--date", default=None, help="YYYY-MM-DD, default today")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--set-aside-differing", action="store_true", help="ONLY after their yes: a file on the drive that an earlier run "
+                    "reported as different from the card's is moved into the backup's set-aside folder (never deleted) and the card's own file is copied")
     ap.add_argument("--as-folder", action="store_true", help="what is backed up was picked as a folder (Back up a folder instead), whatever is inside it: its records never call it a memory card")
     ap.add_argument("--budget", type=float, default=None, help="seconds to work before pausing cleanly (run again to continue)")
     ap.add_argument("--sample", type=int, default=None, help="a TEST only: copy just the first N files of the card (in path order). "
@@ -776,6 +962,10 @@ def main():
             where = " and ".join(str(r) for r in d["roots"])
             problems.append(f"Not enough room on {where}: {human(fb)} free, about {human(d['need'])} needed "
                             f"(the card holds {human(total_bytes)}). Free up about {human(d['need'] - fb)} or pick another drive.")
+    for label, root in roots:          # T32: before anything is copied, not at the clip that will not fit
+        why = biggest_does_not_fit(files, root, folder=a_folder_asked or source_kind(src) != "card")
+        if why and why not in problems:
+            problems.append(why)
     if problems:
         for p in problems:
             say("STOP: " + p)
@@ -812,6 +1002,16 @@ def main():
             manifest[key] = list(inv[key])
         else:
             manifest.pop(key, None)
+    # N1: what was left out of a folder on purpose (never of a memory card), and links to nothing.
+    for key in ("left_out", "dead_links"):
+        if inv[key]:
+            manifest[key] = list(inv[key])
+        else:
+            manifest.pop(key, None)
+    for key in inv["dead_links"]:      # an earlier run counted it as a file it could not read; there is no file
+        e = manifest["files"].get(key)
+        if e is not None and not (e.get("dest") or {}).get("ok") and not (e.get("second") or {}).get("ok"):
+            manifest["files"].pop(key)
     if sample:
         manifest["sample"] = sample
     elif a.sample:
@@ -851,7 +1051,8 @@ def main():
     if carrying_on:
         say(OUR_WORDS["carrying_on"])
     cloud = manifest["source_kind"] == "folder"
-    problems += run_copy("dest", files, src, dest, manifest, False, save, a.budget, carrying_on=carrying_on, cloud=cloud)
+    problems += run_copy("dest", files, src, dest, manifest, False, save, a.budget, carrying_on=carrying_on, cloud=cloud,
+                         set_aside=a.set_aside_differing)
     save_or_stop()
     if second and not problems:
         say(f"Second copy to {second}")
@@ -859,7 +1060,7 @@ def main():
         hide(second / "_studio")
         left = (a.budget - (time.time() - t0)) if a.budget else None
         problems += run_copy("second", files, src, second, manifest, False, save, left if (left is None or left > 5) else 5,
-                             carrying_on=carrying_on, cloud=cloud)
+                             carrying_on=carrying_on, cloud=cloud, set_aside=a.set_aside_differing)
         save_or_stop()
         try:
             record_file.write_whole(second / "_studio" / "manifest.json", manifest)
@@ -925,6 +1126,24 @@ def main():
         notes.append(OUR_WORDS["recopied"].format(n=n, ies="y" if n == 1 else "ies", was="was" if n == 1 else "were",
                                                   them="it" if n == 1 else "them", s="" if n == 1 else "s",
                                                   names=", ".join(r["file"] for r in recopied[:5]) + (" ..." if n > 5 else "")))
+    moved = list(dict.fromkeys(r["file"] for r in manifest.get("moved_aside") or []))
+    if moved:       # T30: on every report of this backup, not only the run that did it: it is their file
+        n = len(moved)
+        one = n == 1
+        notes.append(OUR_WORDS["moved_aside"].format(n=n, s="" if one else "s", was="was" if one else "were",
+                                                     them="it" if one else "them",
+                                                     names=", ".join(moved[:5]) + (" ..." if n > 5 else "")))
+    left_out = manifest.get("left_out") or []
+    if left_out:    # N1
+        n = len(left_out)
+        one = n == 1
+        notes.append(OUR_WORDS["left_out"].format(n=n, s="" if one else "s", was="was" if one else "were",
+                                                  them="it" if one else "them", own="its" if one else "their",
+                                                  names=", ".join(left_out[:5]) + (" ..." if n > 5 else "")))
+    if manifest.get("dead_links"):
+        n = len(manifest["dead_links"])
+        notes.append(OUR_WORDS["dead_links"].format(n=n, s="" if n == 1 else "s", v="s" if n == 1 else "",
+                                                    names=", ".join(manifest["dead_links"][:5]) + (" ..." if n > 5 else ".")))
     gone = manifest.get("no_longer_on_card") or {}
     if gone:
         n = len(gone)
@@ -952,7 +1171,10 @@ def main():
     else:
         if notes:
             lines += [f"- {x}" for x in notes] + [""]
-        lines += [f"**All {len(files)} files ({human(total_bytes)}) have been safely backed up and verified.** Every one was checked against {'the original' if a_folder else 'the card'}, byte for byte."
+        verdict = f"**All {len(files)} files ({human(total_bytes)}) have been safely backed up and verified.**"
+        if left_out:     # N1: "All N files" of a folder that had more in it is not true; what was copied is
+            verdict = OUR_WORDS["left_out_all"].format(files=f"{len(files)} file{'' if len(files) == 1 else 's'}", size=human(total_bytes))
+        lines += [f"{verdict} Every one was checked against {'the original' if a_folder else 'the card'}, byte for byte."
                   + (" They are on your drive and in your second copy." if second else ""), ""]
     mac = "Mac " if this_computer.MAC else ""   # "hidden Mac system file" on a Mac, word for word as before; "hidden system file" on a PC
     skipped_note = f" ({skipped} hidden {mac}system file{'s' if skipped != 1 else ''} left behind, as they should be)" if skipped else ""
