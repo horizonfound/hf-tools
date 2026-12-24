@@ -2799,6 +2799,73 @@ def p1c_a_look_never_moves_the_note(work):
     check("posts.py setup --home on the other drive: the note is that drive's, as before", code == 0 and json.loads(rb(home / "studio.json"))["posts"]["drive"]["id"] == "B", text)
 
 
+def p1c2_the_folder_they_picked(work):
+    print("\nP1c, picked. Both drives with one name are in, and the Assistant folder is picked on the one that isn't the photo drive")
+    base, home, env = world(work, "p1c-both")
+    at, one = base / "My Passport", base / "My Passport 1"
+    at.mkdir()
+    plug(base, (at, "A"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    hand_kit(content_home(at, env), folder="2026-11-01 A shoot")
+    move(at, one)
+    at.mkdir()
+    plug(base, (at, "B"), (one, "A"))
+    f = home / "studio.json"
+    code, text = run("posts.py", "setup", "--home", at / "The Assistant", "--another", env=env)
+    check("posts.py setup --home with both in: the note is the picked folder's drive (before: the photo drive's)",
+          code == 0 and json.loads(rb(f))["posts"]["drive"]["id"] == "B" and json.loads(rb(f))["drives"]["session_id"] == "A", (rb(f), text))
+    on = lambda d: sorted(os.listdir(d / "The Assistant" / "Your Content"))  # noqa: E731
+    photo(base / "Exports" / "Lake" / "L1.jpg", n=3)
+    code, text = run("new_shoot.py", "make", base / "Exports" / "Lake", env=env)
+    check("...a new shoot lands in the folder they picked, and nothing on the other", code == 0 and len(on(at)) == 1 and on(one) == ["2026-11-01 A shoot"], text)
+    # plugged in the other way round: the photo drive, with a folder of its own, has the name on file now
+    move(at, base / "t")
+    move(one, at)
+    move(base / "t", one)
+    plug(base, (at, "A"), (one, "B"))
+    photo(base / "Exports" / "Dog" / "D1.jpg", n=4)
+    code, text = run("new_shoot.py", "make", base / "Exports" / "Dog", env=env)
+    check("...plugged in the other way round: still the folder they picked", code == 0 and len(on(one)) == 2 and on(at) == ["2026-11-01 A shoot"], text)
+    py("import studio_file\nout(studio_file.learn_drive_facts())", env)
+    check("...a backup leaves that as it is", json.loads(rb(f))["posts"]["drive"]["id"] == "B", rb(f))
+    move(at, base / "away")
+    plug(base, (one, "B"))
+    code, text = run("posts.py", "list", env=env)
+    check("...and with only that drive in, under its other name: found", code == 0 and "Lake" in text and "Dog" in text, text)
+
+    # studio_file.py adopt ("this Assistant folder is mine") goes the same way
+    base, home, env = world(work, "p1c-adopt")
+    at, one = base / "My Passport", base / "My Passport 1"
+    at.mkdir()
+    plug(base, (at, "A"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    (at / "The Assistant" / "Your Content").mkdir(parents=True)
+    move(at, one)
+    hand_kit(at / "The Assistant", folder="2020-01-01 B shoot")
+    (at / "The Assistant" / "Drop a shoot here").mkdir(exist_ok=True)
+    plug(base, (at, "B"), (one, "A"))
+    code, text = run("studio_file.py", "adopt", "--home", at / "The Assistant", env=env)
+    sf = json.loads(rb(home / "studio.json"))
+    check("studio_file.py adopt --home, the same: the note is the adopted folder's drive", code == 0 and ((sf.get("posts") or {}).get("drive") or {}).get("id") == "B", (sf, text))
+
+    # picking a new photo drive afterwards ends it: the Assistant folder goes with the photo drive again
+    base, home, env = world(work, "p1c-later")
+    at = base / "My Passport"
+    at.mkdir()
+    plug(base, (at, "A"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    move(at, base / "shelf")
+    at.mkdir()
+    plug(base, (at, "B"))
+    run("posts.py", "setup", "--home", at / "The Assistant", "--another", env=env)
+    move(at, base / "put by")
+    (at / "The Assistant" / "Your Content").mkdir(parents=True)
+    plug(base, (at, "N"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    sf = json.loads(rb(home / "studio.json"))
+    check("a new photo drive picked later, with the folder on it: the note is that drive's", sf["drives"]["session_id"] == "N" == sf["posts"]["drive"]["id"], sf)
+
+
 def p1d_who_may_move_the_note(work):
     print("\nP1d. The Assistant folder's drive isn't the photo drive; a backup; and a drive picked while the drives are being asked")
     # the post kits on A, the photos on C; another "My Passport" with an Assistant folder of its own is in by itself
@@ -2824,29 +2891,45 @@ def p1d_who_may_move_the_note(work):
     code, text = run("posts.py", "list", env=env)
     check("...theirs back under another name: found", code == 0 and "A shoot" in text and json.loads(rb(f))["posts"]["home"] == str(one / "The Assistant"), text)
 
-    # a new drive picked while it was empty, the Assistant folder copied over since: a backup moves the note, a look doesn't
-    base, home, env = world(work, "p1d-new")
-    at, old = base / "Photos", base / "Old Photos"
-    at.mkdir()
-    plug(base, (at, "A"))
-    run("studio_file.py", "set", "--drive", at, env=env)
-    hand_kit(content_home(at, env))
-    move(at, old)
-    at.mkdir()
-    plug(base, (at, "B"))
-    run("studio_file.py", "set", "--drive", at, env=env)
-    shutil.copytree(old / "The Assistant", at / "The Assistant")
-    f = home / "studio.json"
-    note = lambda: json.loads(rb(f))["posts"]["drive"]["id"]  # noqa: E731
-    learn = "import studio_file\nout(studio_file.learn_drive_facts())"
-    run("posts.py", "list", env=env)
-    check("the new photo drive has the folder too, and it is only looked at: the note is as it was", note() == "A", note())
-    plug(base, (at, "B"), (old, "A"))
-    py(learn, env)
-    check("...a backup with the old one still plugged in: as it was", note() == "A", note())
-    plug(base, (at, "B"))
-    py(learn, env)
-    check("...a backup with only the photo drive in: the note is that drive's now", note() == "B", note())
+    # a new drive picked while it was empty, the Assistant folder copied over since: the note is that drive's from the
+    # next step on, with the old one still plugged in too; so it holds when the two are plugged in the other way round
+    steps = {"a chat command": lambda env: run("posts.py", "list", env=env),
+             "a backup": lambda env: py("import studio_file\nout(studio_file.learn_drive_facts())", env)}
+    for i, (label, step) in enumerate(steps.items()):
+        for both in (False, True):
+            base, home, env = world(work, f"p1d-new{i}{int(both)}")
+            at, one = base / "Photos", base / "Photos 1"
+            at.mkdir()
+            plug(base, (at, "A"))
+            run("studio_file.py", "set", "--drive", at, env=env)
+            hand_kit(content_home(at, env), folder="2026-11-01 Beach")
+            move(at, one)
+            at.mkdir()
+            plug(base, (at, "B"))
+            run("studio_file.py", "set", "--drive", at, env=env)
+            shutil.copytree(one / "The Assistant", at / "The Assistant")
+            hand_kit(at / "The Assistant", folder="2026-12-01 Lake")
+            f = home / "studio.json"
+            plug(base, (at, "B"), *([(one, "A")] if both else []))
+            step(env)
+            got = json.loads(rb(f))["posts"]["drive"]["id"]
+            check(f"the new photo drive has the folder too, {label} with {'the old one still in' if both else 'only it in'}: the note is that drive's now", got == "B", got)
+            was = rb(f)
+            step(env)
+            check("...and the same step again writes nothing", rb(f) == was)
+            move(at, base / "t")
+            move(one, at)
+            move(base / "t", one)
+            plug(base, (at, "A"), (one, "B"))
+            photo(base / "Exports" / "Dog" / "D1.jpg", n=4)
+            code, text = run("new_shoot.py", "make", base / "Exports" / "Dog", env=env)
+            on = lambda d: sorted(os.listdir(d / "The Assistant" / "Your Content"))  # noqa: E731
+            check("...plugged in the other way round: a new shoot lands on the photo drive, and nothing on the old one",
+                  code == 0 and len(on(one)) == 3 and "2026-12-01 Lake" in on(one) and on(at) == ["2026-11-01 Beach"], (text, on(one), on(at)))
+            move(at, base / "away")
+            plug(base, (one, "B"))
+            code, text = run("posts.py", "list", env=env)
+            check("...only the photo drive in, under its other name: its post kits, no stop", code == 0 and "2026-12-01 Lake" in text, text)
 
     # the drives take a while to answer, and in those moments they pick another drive on a page
     base, home, env = world(work, "p1d-pick")
@@ -3030,7 +3113,7 @@ def main():
               t51_a_dead_job_reads_as_dead, n16_rename_the_queue_never_heard,
               r_settle_same_day_name, r_sort_and_look_at_once, r_cut_off_new_shoot, r_shut_folder, r_canva_cut_off,
               r_record_before_done, r_bring_other_photos, r_small_ones,
-              p1_assistant_folder_follows_its_drive, p1a_a_replaced_drive, p1c_a_look_never_moves_the_note, p1d_who_may_move_the_note, p3_kit_record_unreadable, p4_posting_queue_damaged, p6_away_is_not_nothing,
+              p1_assistant_folder_follows_its_drive, p1a_a_replaced_drive, p1c_a_look_never_moves_the_note, p1c2_the_folder_they_picked, p1d_who_may_move_the_note, p3_kit_record_unreadable, p4_posting_queue_damaged, p6_away_is_not_nothing,
               j_settle, j_rename, j_night, j_media, j_copies]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-kits-")).resolve()
     try:
