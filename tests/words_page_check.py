@@ -931,7 +931,11 @@ def check_sturdy(s):
     """A posting queue file that is JSON but not a queue must not take the words page down."""
     f = s.studio / "posting.json"
     was = f.read_bytes() if f.exists() else None
+    prev = s.studio / "posting.prev.json"      # (v26) the version before would stand in for a damaged queue: set it aside for this check
+    prev_was = prev.read_bytes() if prev.exists() else None
     try:
+        if prev_was is not None:
+            prev.unlink()
         f.write_text("[]", encoding="utf-8")
         code, j, _ = s.http("GET", "/words-state" + s.q("reel"))
         case("a posting queue file that isn't a queue (a list): the page still gets its answers, the queue reads as empty",
@@ -941,6 +945,8 @@ def check_sturdy(s):
             f.unlink()
         else:
             f.write_bytes(was)
+        if prev_was is not None:
+            prev.write_bytes(prev_was)
 
 
 SENT = "window.__sent.filter(function(x){ return x[0] === '/words-save'; }).map(function(x){ return x[1]; })"

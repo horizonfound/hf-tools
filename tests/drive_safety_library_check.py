@@ -313,7 +313,7 @@ used = P.use(v, ids=[i, pts()["c.jpg"]["id"]])                  # (c.jpg is copi
 rows1 = listed()
 d = v / "Photos" / "d.jpg"                                      # a copy really saved over: the same size, other bytes
 d.write_bytes(os.environ["T50_D_NEW"].encode("utf-8"))
-move_copy("d.jpg")
+move_copy("d.jpg", 7200)        # two hours, not one: the copy carries its photo's time (an hour on), so one hour could land on that very second
 out({"quiet": quiet, "away": away, "used": [used["ok"], used["shared"]], "rows0": rows0, "rows1": rows1, "time": [on_disk()["a.jpg"]["copied_mtime"], moved],
      "over": P.copy_of(v, pts()["d.jpg"]) is None})
 """, dict(env, T50_D_NEW=pretend_photo("d.jpg, saved over in the library").decode("utf-8")))
