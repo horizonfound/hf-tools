@@ -35,7 +35,8 @@ Everything is pretend, as in second_copy_check.py (whose helpers are used): a sc
 handed to the scripts through STUDIO_DRIVES_FOR_TESTS (the drives really plugged in are never looked at), a
 pretend card, one whole pretend backup made by night.py itself. No browser, no page server.
 
-    python3 tests/drive_safety_second_check.py [t38 t39 t7 d15 d20 d22 d2 t1 t34 n18 d5 d7 d8 d12 d21 t15 t22 t32]
+    python3 tests/drive_safety_second_check.py [t38 t39 t7 d15 d20 d22 d2 t1 t34 n18 d5 d7 d8 d12 d21 t15 t22 t32
+                                                    erased evening unproved mend folder reader small]
 """
 import json
 import os
@@ -68,6 +69,9 @@ CANT = "I can't read this second copy's own record right now"
 #   kill-after-copy N        the program dies just after the Nth file has landed (its record not yet written)
 #   pull N <drive>           that drive's folder goes away just before the Nth file rename on it
 #   cant-read 0 <file>       that one file will not read the first time it is asked (a bad spot on the disk)
+#   kill-at-start 0 ""       the program dies just after its record's first save, with nothing copied yet
+#   pull-read N <drive>      that drive goes away as the Nth file on it is being read (its path can't be made again)
+#   pull-copy N <drive>      that drive goes away just before the Nth file is copied (its path can be made again)
 #   renumbers 0 ""           a drive that gives a file a new number when it is renamed: identity proves nothing there
 #   flush 0 ""               each flush of a drive is printed, with whether the backup's list names a second copy by then
 #   flush-pull 0 <drive>     that drive's folder goes away while it is being flushed
@@ -120,6 +124,31 @@ elif how == "cant-read":
 elif how == "renumbers":
     real_proved = second_copy.proved
     second_copy.proved = lambda path, ident, entry: real_proved(path, None, entry)
+elif how == "kill-at-start":
+    backup.hide = lambda *a, **k: os._exit(9)
+elif how == "pull-read":
+    # the drive is pulled just as the Nth file on it is being read, and its path can't be made again (as in /Volumes)
+    import errno
+    real_sha = backup.sha256_of
+    def sha256_of(p, *a, **k):
+        if on_it(p):
+            count[0] += 1
+            if count[0] == n:
+                os.rename(extra, extra + " (pulled out)")
+                os.chmod(os.path.dirname(extra), 0o555)
+                sys.stderr.write("PULLED\n")
+                raise OSError(errno.EIO, "Input/output error")
+        return real_sha(p, *a, **k)
+    backup.sha256_of = sha256_of
+elif how == "pull-copy":
+    # the drive is pulled just before the Nth file is copied, and its path CAN be made again: a plain folder takes the rest
+    real_copy = backup.copy_with_hash
+    def copy_with_hash(*a, **k):
+        count[0] += 1
+        if count[0] == n:
+            os.rename(extra, extra + " (pulled out)")
+        return real_copy(*a, **k)
+    backup.copy_with_hash = copy_with_hash
 elif how in ("flush", "flush-pull"):
     import json
     real_flush = this_computer.flush_drive
@@ -250,7 +279,7 @@ def pieces():
     import second_copy
     w = second_copy.OUR_WORDS
     new = ("record_unreadable", "record_unreadable_made", "follow_dropped", "follow_dropped_why", "follow_not_here",
-           "follow_not_here_why", "rechecking", "lost_some", "lost_all", "resized", "lost_elsewhere", "unproved_made", "and_more",
+           "follow_not_here_why", "rechecking", "lost_some", "lost_all", "lost_other", "gone_both", "put_aside", "resized", "lost_elsewhere", "unproved_made", "and_more",
            "culled", "culled_rest", "same_device", "in_reader", "in_reader_say", "settling", "too_big")
     check("the new lines are in second_copy.py's own table of our words, none holds a path, and none says 'your assistant'",
           all(k in w for k in new) and not any("/" in w[k] or "\\" in w[k] or "your assistant" in w[k].lower() for k in new if k in w),
@@ -840,8 +869,8 @@ def d2(b, to):
     shutil.rmtree(to)
     to.mkdir()
     st, q = sc.status_of(b), quick_of(b)
-    check("the drive is in and empty: not made, 'no longer on LaCie', in our words with no path",
-          st.get("state") == "stopped" and st.get("lost") == "all" and st.get("line") == W["lost_all"].format(drive="LaCie") and st.get("behind") == "", str(st))
+    check("the drive is in and empty: not made, 'I can't find it', in our words with no path (the drive has no ID: which one it is can't be told)",
+          st.get("state") == "stopped" and st.get("lost") == "all" and st.get("line") == W["lost_other"].format(drive="LaCie") and st.get("behind") == "", str(st))
     check("the quick look (Your backups) says the same, asking the drive once for forty rows and never for a file",
           q.get("state") == "stopped" and q.get("lost") == "all" and q.get("line") == st.get("line") and q.get("lists") == 1, str(q))
     fx.snap(b, "wiped")
@@ -971,7 +1000,7 @@ def d2(b, to):
     st = sc.status_of(b)
     code, out = sc.second(b, to, "--json")
     check("a file changed on the second drive: said as changed, and never written over or moved",
-          st.get("lost") == "some" and "changed since" in st.get("line", "") and code == 1 and p.read_bytes() == b"their own edit, made on the second drive", f"{st} {out[-300:]}")
+          st.get("lost") == "some" and "changed since" in st.get("line", "") and code == 2 and p.read_bytes() == b"their own edit, made on the second drive", f"{st} {out[-300:]}")
 
     # 10. a copy of the earlier kind (the card's own folders), with no record of its own and with one
     for with_rec in (False, True):
@@ -1204,7 +1233,9 @@ def d8(b, to):
     os.utime(pics[1], ns=(before.st_atime_ns, before.st_mtime_ns))
     check("one cut short with its time unchanged: damaged, card in or out",
           changed(b) == changed(b, b["card"]) == {"saved_again": 1, "damaged": 1}, f"{changed(b)} {changed(b, b['card'])}")
-    os.utime(pics[1], ns=(before.st_atime_ns, before.st_mtime_ns + 7200 * 10 ** 9))
+    for p in b["drive"].rglob("*"):         # (the drive's clock is off for every file on it, never for one)
+        if p.is_file() and ".studio" not in p.parts and p != pics[0]:
+            os.utime(p, ns=(p.stat().st_atime_ns, p.stat().st_mtime_ns + 7200 * 10 ** 9))
     check("the same, read two hours off (a drive that keeps wall-clock times, after a trip): still damaged",
           changed(b) == changed(b, b["card"]) == {"saved_again": 1, "damaged": 1}, f"{changed(b)} {changed(b, b['card'])}")
     pics[2].write_bytes(b"")
@@ -1408,8 +1439,280 @@ def t32(b, to):
 
 # ---------------------------------------------------------------- all of it
 
+# ---------------------------------------------------------------- what the two reviewers found (Dec 23)
+
+def set_id(b, name, new_id):
+    got = rows(b)
+    for r in got:
+        if r["name"] == name:
+            r["id"] = new_id
+    set_rows(b, got)
+
+
+def pressed(b, to, *more):
+    code, out = sc.second(b, to, "--json", *more)
+    return code, last_json(out), out
+
+
+def erased(b, to):
+    print("Review: the second drive was erased (a new ID), or another drive of the same name is plugged in")
+    W = __import__("second_copy").OUR_WORDS
+    for sub in ("", "Backups"):
+        restore(b, "sorted")
+        give_ids(b)
+        place = to / sub
+        place.mkdir(exist_ok=True)
+        sc.second(b, place)
+        shutil.rmtree(to)
+        to.mkdir()
+        set_id(b, "LaCie", "ID-AFTER-ERASE")
+        st, q = sc.status_of(b), quick_of(b)
+        where = "in a folder on it" if sub else "at its top"
+        check(f"erased, the copy had been {where}: not 'every one checked' any more, by both looks, and the line says what to do",
+              st.get("state") == "stopped" and st.get("lost") == "all" and st.get("line") == q.get("line") == W["lost_other"].format(drive="LaCie")
+              and q.get("lost") == "all" and q.get("lists", 9) <= 1, f"{st} {q}")
+        code, got, out = pressed(b, to)
+        check("the press on that very drive makes a new one, and the lost one stays on record", code == 0 and fx.in_line(b, to)[0] and sc.status_of(b).get("state") == "done"
+              and record(b)["drive"]["id"] == "ID-AFTER-ERASE" and [x["drive"]["id"] for x in record(b)["earlier"]] == ["ID-LACIE"], out[-300:])
+    # another LaCie in place of the right one: nothing is concluded beyond what is said, and another drive is not taken
+    restore(b, "sorted")
+    give_ids(b)
+    sc.second(b, to)
+    real = to.with_name("in a drawer")
+    os.rename(to, real)
+    to.mkdir()
+    (to / "my stuff").mkdir()
+    set_id(b, "LaCie", "ID-ANOTHER")
+    ssd = sc.new_drive(b, "New SSD")
+    m0 = raw(b["records"] / "manifest.json")
+    code, got, out = pressed(b, ssd)
+    check("another drive is refused, in words that name both ways on, with the list as it was",
+          code == 2 and got.get("state") == "lost_elsewhere" and "If it's another drive" in got.get("words", "") and raw(b["records"] / "manifest.json") == m0, out[-300:])
+    shutil.rmtree(to)
+    os.rename(real, to)
+    set_id(b, "LaCie", "ID-LACIE")
+    check("the right one back: made, as before", sc.status_of(b).get("state") == "done" and sc.status_of(b).get("lost") == "")
+    os.rename(to, real)
+    got = [r for r in rows(b) if r["name"] != "LaCie"]
+    set_rows(b, got)
+    check("ordinary: simply unplugged: made, as before, by both looks", sc.status_of(b).get("state") == "done" and quick_of(b).get("state") == "done")
+    card2 = sc.new_drive(b, "LaCie")
+    (card2 / "DCIM" / "100CANON").mkdir(parents=True)
+    set_id(b, "LaCie", "ID-A-CARD")
+    check("ordinary: a memory card of that name is not taken for the drive", sc.status_of(b).get("state") == "done", str(sc.status_of(b)))
+    shutil.rmtree(card2)
+    os.rename(real, to)
+    # the right drive, by its own ID, with none of it there
+    set_id(b, "LaCie", "ID-LACIE")
+    for f in sc.shoot_folders(b["records"]):
+        os.rename(to / f, to / (f + " OLD"))
+    st = sc.status_of(b)
+    check("their folders renamed by hand on the right drive: 'I can't find it', never that it is gone", st.get("line") == W["lost_all"].format(drive="LaCie")
+          and "renamed" in st["line"] and "no longer" not in st["line"], str(st))
+
+
+def same_evening(b, to):
+    print("Review, D8: a photo saved again a whole number of hours after it was taken")
+    from datetime import datetime
+    restore(b, "sorted")
+    idx = json.loads((b["records"] / "index.json").read_text(encoding="utf-8"))["photos"]
+    f = b["drive"] / next(p for p in idx if p["original"].endswith(".JPG"))["file"]
+    taken = f.stat().st_mtime
+    m = sc.manifest(b)
+    m["finished"] = datetime.fromtimestamp(taken + 3600).isoformat(timespec="seconds")
+    (b["records"] / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    f.write_bytes(f.read_bytes() + b"rating")
+    for off in (3 * 3600 + 1, 3 * 3600 + 600):
+        os.utime(f, (taken + off, taken + off))
+        check(f"saved again {off} s after it was taken, the backup long finished: saved again, card in or out",
+              changed(b) == changed(b, b["card"]) == {"saved_again": 1, "damaged": 0}, f"{changed(b)} {changed(b, b['card'])}")
+    os.utime(f, (taken, taken))
+    check("its time still the one it was taken at: damaged", changed(b) == changed(b, b["card"]) == {"saved_again": 0, "damaged": 1}, str(changed(b)))
+
+
+def unproved_again(b, to):
+    print("Review, D22: the drive pulled while an unproved file is read, and an unproved file on a name another needs")
+    if os.name != "nt" and os.geteuid() != 0:       # pc-ok: a path that can't be made again is a Mac's own permissions
+        restore(b, "copied")
+        away = to.with_name("LaCie (pulled out)")
+        os.rename(to, away)
+        sc.rename(b, "s2", "Garcia family")
+        os.rename(away, to)
+        rec = record(b)
+        key = sorted(k for k, r in rec["files"].items() if k.endswith(".JPG") and r["at"].split("/")[0] not in sc.shoot_folders(b["records"]))[0]
+        spoil(to / rec["files"][key]["at"])
+        driven(b, "renumbers", 0, "", "follow", b["records"], "--json")
+        fx.snap(b, "unproved")
+        for n in (1, 2):
+            restore(b, "unproved")
+            was = record(b)["files"][key]
+            try:
+                code, out = driven(b, "pull-read", n, to, b["records"], "--to", to, "--json")
+            finally:
+                os.chmod(to.parent, 0o755)
+            now = record(b)["files"][key]
+            if "PULLED" in out:
+                os.rename(away, to)
+                bare = [{x: v for x, v in r.items() if x != "left"} for r in (was, now)]      # ("left": which bad file was last looked at)
+                check(f"pulled at read {n}: the copy stops, and that file is still on record as this copy's own, not proved",
+                      code in (1, 3) and bare[0] == bare[1] and "stopped answering" in out, f"{code} {now} {out[-200:]}")
+            code, got, out = pressed(b, to)
+            check("... and with the drive back one press finishes it", code == 0 and fx.in_line(b, to)[0] and sc.status_of(b).get("state") == "done", out[-300:])
+    for press in (False, True):
+        restore(b, "copied")
+        rec, by = record(b), {}
+        for k in sorted(rec["files"]):
+            if k.endswith(".JPG"):
+                by.setdefault(rec["files"][k]["at"].split("/")[0], []).append(k)
+        x, y = max(by.values(), key=len)[:2]
+        spoil(to / rec["files"][x]["at"])
+        rec["files"][x].update(unproved=True, ok=False)
+        for f in (rec_path(b), b["records"] / PREV):
+            f.write_text(json.dumps(rec, indent=1), encoding="utf-8")
+        ip = b["records"] / "index.json"
+        ix = json.loads(ip.read_text(encoding="utf-8"))
+        row = {p["original"]: p for p in ix["photos"]}
+        a1, a2 = row[x]["file"], row[y]["file"]
+        os.rename(b["drive"] / a1, b["base"] / "swap")
+        os.rename(b["drive"] / a2, b["drive"] / a1)
+        os.rename(b["base"] / "swap", b["drive"] / a2)
+        row[x]["file"], row[y]["file"] = a2, a1
+        ip.write_text(json.dumps(ix), encoding="utf-8")
+        if not press:
+            code, out = t.run("second_copy.py", "follow", b["records"], "--json", env=b["env"])
+            now = record(b)["files"]
+            check("two photos' names swapped, one of them unproved: the follow gives both their names, and still says which is not proved",
+                  last_json(out).get("moved") == 2 and now[x]["at"] == a2 and now[y]["at"] == a1 and now[x].get("unproved") is True and now[x]["ok"] is False
+                  and Path(a2).name in last_json(out).get("words", ""), f"{out[-300:]} {now[x]}")
+        code, got, out = pressed(b, to)
+        check(f"Make a second copy {'straight away' if press else 'after it'} mends it", code == 0 and fx.in_line(b, to)[0] and sc.status_of(b).get("state") == "done", out[-300:])
+
+
+def nothing_to_mend(b, to):
+    print("Review, D2: a press that can mend nothing leaves the backup's list as it was")
+    restore(b, "copied")
+    files = record(b)["files"]
+    key, other = sorted(k for k in files if k.endswith(".JPG"))[:2]
+    p = to / files[key]["at"]
+    body = p.read_bytes()
+    p.write_bytes(body + b"x")
+    m0 = raw(b["records"] / "manifest.json")
+    code, got, out = pressed(b, to)
+    check("a file they changed on the second drive: refused in plain words that say the way on; the list still says there is a second copy",
+          code == 2 and got.get("state") == "changed_there" and "move it out" in got.get("words", "") and raw(b["records"] / "manifest.json") == m0
+          and sc.safe_of(b).get("second") is True, out[-300:])
+    p.write_bytes(body)
+    check("the file put back as it was: made again, with no press", sc.status_of(b).get("state") == "done", str(sc.status_of(b)))
+    p.write_bytes(body + b"x")
+    os.rename(p, b["base"] / "theirs.jpg")
+    code, got, out = pressed(b, to)
+    check("moved out of the folder, as the line says: the press copies the backup's own there again", code == 0 and p.read_bytes() == body and sc.status_of(b).get("state") == "done", out[-300:])
+    # one photo taken off both drives
+    restore(b, "copied")
+    sc.pull_card(b)
+    (to / files[key]["at"]).unlink()
+    (b["drive"] / sc.rel_of(b)[key]).unlink()
+    m0 = raw(b["records"] / "manifest.json")
+    st = sc.status_of(b)
+    code, got, out = pressed(b, to)
+    check("a photo taken off both drives: as made as it was, the line says so and promises nothing, the list as it was",
+          st.get("state") == "done" and st.get("lost") == "" and "from both" in st.get("line", "") and "copy just what's missing" not in st["line"]
+          and code == 0 and got.get("state") == "has_one" and raw(b["records"] / "manifest.json") == m0, f"{st} {out[-300:]}")
+    (to / files[other]["at"]).unlink()
+    st = sc.status_of(b)
+    check("and another gone from the second drive alone: one is missing, not two", st.get("lost") == "some" and st.get("line", "").startswith("1 of the "), str(st))
+    code, got, out = pressed(b, to)
+    check("the press copies that one, and the copy is made again", code == 0 and (to / files[other]["at"]).is_file() and sc.manifest(b).get("second")
+          and sc.status_of(b).get("state") == "done", out[-300:])
+    restore(b, "copied")
+    (to / files[key]["at"]).unlink()
+    (b["drive"] / sc.rel_of(b)[key]).unlink()
+    (b["records"] / "index.json").write_bytes(b"{ cut sho")
+    check("the record of where the photos are can't be read: never said as taken off both drives", "from both" not in sc.status_of(b).get("line", "") and sc.status_of(b).get("lost") == "some")
+
+
+def in_a_folder(b, to):
+    print("Review, D2: a copy kept in a folder on the drive is completed there, whatever folder of the drive is picked")
+    restore(b, "sorted")
+    sub = to / "Backups"
+    sub.mkdir()
+    sc.second(b, sub)
+    at = record(b)["files"]
+    two = [sub / at[k]["at"] for k in sorted(at) if k.endswith(".JPG")][:2]
+    for p in two:
+        p.unlink()
+    code, out = driven(b, "kill-after-copy", 1, "", b["records"], "--to", to)
+    check("(the top of the drive picked, and killed after one file)", "KILLED" in out and two[0].is_file() != two[1].is_file(), out[-300:])
+    code, got, out = pressed(b, to)
+    check("picked at the top of the drive: the missing files go back into its own folder, and nothing is put at the top",
+          code == 0 and fx.in_line(b, sub)[0] and [x.name for x in to.iterdir()] == ["Backups"] and sc.status_of(b).get("state") == "done", out[-300:])
+
+
+def reader_before(b, to):
+    print("Review, D5: a copy begun before the question existed is asked about too")
+    restore(b, "killed")
+    got = rows(b)
+    for r in got:
+        if r["name"] == "LaCie":
+            r["removable"] = True
+    set_rows(b, got)
+    code, got, out = pressed(b, to)
+    check("a stopped copy on a drive in a card reader, with no yes on record: asked", code == 2 and got.get("state") == "in_reader", out[-300:])
+    code, got, out = pressed(b, to, "--asked")
+    check("with the yes it is carried on, and the yes is on its record", code == 0 and record(b).get("asked") is True and fx.in_line(b, to)[0], out[-300:])
+    restore(b, "copied")
+    check("ordinary: a drive that is in no reader: nothing about a question on record", "asked" not in record(b))
+
+
+def small_ones(b, to):
+    print("Review, the notes")
+    # a copy that went right through but for a culled photo is not read again at each press
+    restore(b, "sorted")
+    sc.pull_card(b)
+    key = sorted(k for k in sc.manifest(b)["files"] if k.endswith(".JPG"))[1]
+    os.rename(b["drive"] / sc.rel_of(b)[key], b["base"] / "culled.jpg")
+    seen = []
+    for _ in range(3):
+        code, out = driven(b, "count-reads", 0, str(to), b["records"], "--to", to)
+        seen.append((code, reads(out)))
+    check("D15: a copy that ended by itself with one photo culled: the next presses read nothing again", [c for c, _ in seen] == [1, 1, 1] and [n for _, n in seen[1:]] == [0, 0], str(seen))
+    os.rename(b["base"] / "culled.jpg", b["drive"] / sc.rel_of(b)[key])
+    code, got, out = pressed(b, to)
+    check("and with the photo back it is finished", code == 0 and fx.in_line(b, to)[0], out[-300:])
+    # what was set aside on carrying on is said
+    restore(b, "killed")
+    k = next(k for k, r in sorted(record(b)["files"].items()) if r.get("ok") and k.endswith(".JPG"))
+    spoil(to / record(b)["files"][k]["at"])
+    code, got, out = pressed(b, to)
+    check("D15: a file that no longer matched, set aside and copied again: the closing line says so", code == 0 and "kept in a hidden folder on LaCie" in got.get("words", ""), out[-300:])
+    # the very first save already has a version before
+    restore(b, "sorted")
+    code, out = driven(b, "kill-at-start", 0, "", b["records"], "--to", to)
+    damage(rec_path(b), "empty")
+    held = record_state(b)
+    code, got, out = pressed(b, to)
+    check("T38: the record damaged right after the start: stood in for, and the copy is carried on", held == "prev" and code == 0 and fx.in_line(b, to)[0], f"{held} {out[-300:]}")
+    # pulled mid-copy where the path can be made again
+    restore(b, "sorted")
+    away = to.with_name("LaCie (pulled out)")
+    code, out = driven(b, "pull-copy", 4, to, b["records"], "--to", to)
+    check("D7: the drive pulled mid-copy, the rest gone into a plain folder of its name: never called made", code == 3 and not sc.manifest(b).get("second")
+          and sc.status_of(b).get("state") == "stopped", out[-300:])
+    if away.exists():
+        shutil.move(str(to), str(b["base"] / "plain folder"))
+        os.rename(away, to)
+    code, got, out = pressed(b, to)
+    check("and with the drive back it is finished", code == 0 and fx.in_line(b, to)[0], out[-300:])
+
+
+def record_state(b):
+    return ask(b, "s.read_record(sys.argv[1], wait=0.1)[1]", b["records"])
+
+
 PARTS = {"t38": t38, "t39": t39, "t7": t7, "d15": d15, "d20": d20, "d22": d22, "d2": d2, "t1": t1, "t34": t34, "n18": n18,
-         "d5": d5, "d7": d7, "d8": d8, "d12": d12, "d21": d21, "t15": t15, "t22": t22, "t32": t32}
+         "d5": d5, "d7": d7, "d8": d8, "d12": d12, "d21": d21, "t15": t15, "t22": t22, "t32": t32,
+         "erased": erased, "evening": same_evening, "unproved": unproved_again, "mend": nothing_to_mend, "folder": in_a_folder,
+         "reader": reader_before, "small": small_ones}
 
 
 def main():

@@ -213,10 +213,23 @@ OUR_WORDS = {
     # D2: the copy was made, its drive is plugged in, and the copy (or some of it) is not on it any more
     "lost_some": ("{n} of the {total} files in your second copy on {drive} {are} no longer there. "
                   "Press Make a second copy, pick {drive}, and I'll copy just what's missing."),
-    "lost_all": "Your second copy is no longer on {drive}. Press Make a second copy to make a new one.",
+    # (only looked for where it was put: a folder they moved or renamed by hand is not "gone")
+    "lost_all": ("I can't find your second copy on {drive} any more. If you moved or renamed its folders, put them back "
+                 "as they were. If not, press Make a second copy to make a new one."),
+    # a drive of that name is in, and it is not known to be the one the copy was made on (erasing a drive gives it a
+    # new ID, so an erased drive and another drive of the same name look alike)
+    "lost_other": ("I can't find your second copy on the {drive} that's plugged in. If you erased it, press Make a second "
+                   "copy and pick it. If it's another drive with that name, plug in the right one."),
     "resized": ("{n} file{s} in your second copy on {drive} {have} been changed since {they} {were} copied, so "
-                "{they} no longer match{es} your backup."),
-    "lost_elsewhere": "This backup's second copy is on {drive}, so I won't start another one here. {line}",
+                "{they} no longer match{es} your backup. I never write over {them}. To have your backup's own "
+                "version there again, move {them} out of that folder, then press Make a second copy."),
+    "lost_elsewhere": "This backup's second copy was made on {drive}, so I won't start another one here. {line}",
+    # a photo they have taken off both drives: nothing is wrong with the copy, and there is nothing to copy
+    "gone_both": ("{n} photo{s} of this backup {have} been deleted or moved from both {photos} and {drive} since, so "
+                  "there is nothing to copy."),
+    # D15: said when a file that no longer matched was moved out of the way and copied again
+    "put_aside": (" {n} file{s} already there no longer matched your backup, so I copied {them} again. What was there "
+                  "is kept in a hidden folder on {drive}."),
     # D22: a file of the copy that could not be proved the same after it took its new name
     "unproved_made": ("{n} file{s} in your second copy on {drive} could not be proved the same after taking "
                       "{their} new name{s}: {names}. Press Make a second copy, pick {drive}, and I'll copy {them} again."),
@@ -831,6 +844,30 @@ def changed_in_place(root, studio, card=None):
             copied[m.get("from")] = m["ident"][2] / 1e9
     view, names = main_view(root, studio, list(files)), Names()
     out, unsure = {"saved_again": 0, "damaged": 0}, False
+    odd, whole_hours = [], {}       # the files at another size; how many whole hours off this drive's good files read
+
+    def on_record(key):
+        """The times this file is known to have had: by the sort's record, and by the card's own file."""
+        got = {"sort": copied[key]} if key in copied else {}
+        if card is not None:
+            try:
+                got["card"] = os.stat(Path(card) / Path(*key.split("/"))).st_mtime
+            except OSError:
+                pass
+        return got
+
+    def nobody_saved(mtime, known):
+        """Is this file's time still one it is known to have had? Whole hours off counts only by as many as this drive's
+        good files are off too: a photo saved again the same evening may by chance be whole hours after it was
+        taken (about one in 900), and that is an edit, not damage."""
+        for source, x in known.items():
+            seen = whole_hours.get(source)
+            if (any(abs(mtime - x - h * HOUR) <= TIME_SLACK for h in seen) if seen
+                    else abs(mtime - x) <= TIME_SLACK or (_same_time(mtime, x) and finished is not None and mtime < finished)):
+                return True
+        return False
+
+    looked = 0
     for key, entry in files.items():
         cands = [root / rel for rel in view["places"].get(key, [])] + [studio / "from-the-card" / Path(*key.split("/"))]
         if studio.name == "_studio":
@@ -845,17 +882,17 @@ def changed_in_place(root, studio, card=None):
             unsure = True
             continue
         if st.st_size == entry.get("size"):
+            if looked < 20:                 # (a few are enough: a drive's hours are off for all of its files or for none)
+                looked += 1
+                for source, x in on_record(key).items():
+                    if _same_time(st.st_mtime, x):
+                        whole_hours.setdefault(source, set()).add(round((st.st_mtime - x) / HOUR))
             continue
+        odd.append((key, st))
+    for key, st in odd:
         if st.st_size == 0:
             out["damaged"] += 1
-            continue
-        known = [copied[key]] if key in copied else []
-        if card is not None:
-            try:
-                known.append(os.stat(Path(card) / Path(*key.split("/"))).st_mtime)
-            except OSError:
-                pass
-        if any(_same_time(st.st_mtime, x) for x in known):
+        elif nobody_saved(st.st_mtime, on_record(key)):
             out["damaged"] += 1
         elif finished is None:
             unsure = True
@@ -1249,7 +1286,7 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
             if names.exact(place / f["to"]) and not names.exact(place / f["from"]):
                 if not ours(rec, Path(f["to"]).parts[0]):
                     rec["folders"].append(Path(f["to"]).parts[0])     # this copy's own folder, under the name the log gave it
-                for k in keys:
+                for k in keys + unproved:       # (a file left unproved went along inside its folder: D22)
                     if at(k) == f["from"] or at(k).startswith(f["from"] + "/"):
                         recs[k]["at"] = f["to"] + at(k)[len(f["from"]):]
                         dirty = True
@@ -1259,7 +1296,7 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
         # (a rename never changes it), and, where that cannot say, by its hash; and no two files are ever put on
         # record at one place.
         moves = [m for m in (run.get("moves") if isinstance(run.get("moves"), list) else [])
-                 if isinstance(m, dict) and m.get("key") in keys]
+                 if isinstance(m, dict) and (m.get("key") in keys or m.get("key") in unproved)]
         claimed, found = {}, {}
         for by_hash in (False, True):
             for m in moves:
@@ -1352,6 +1389,16 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
         loc = on_main(k, files[k], view)
         if loc is not None:           # (not on the photo drive just now: its copy stays where it is)
             want[k] = mirror_rel(loc, view, mirror_name)
+    # (D22) A file still not proved takes its new name with the others, and stays on record as not checked. Left where
+    # it was, it sat on a name another photo needed (names going round after a join), and every later follow, and the
+    # very press that copies it afresh, stopped there. One that is not there, or whose place another file has, stays out.
+    taken = {place_key(at(k)) for k in keys if k not in lost}
+    for k in unproved:
+        if recs[k].get("unproved") and place_key(at(k)) not in taken and names.exact(place / at(k)):
+            taken.add(place_key(at(k)))
+            loc = on_main(k, files[k], view)
+            if loc is not None:
+                want[k] = mirror_rel(loc, view, mirror_name)
     diffs = [k for k in want if at(k) != want[k]]
     if not names.answering(place):
         return dropped()        # (what "is not there" above was a drive that had stopped answering)
@@ -2019,6 +2066,70 @@ def cut_places(studio, rec, place):
     return lambda k, rel: moves.get(k, []) + [to + rel[len(was):] for was, to in folders if rel.startswith(was + "/")]
 
 
+def top_names(folder):
+    """The names in a folder at the top of a copy, as they compare on a drive (fold), or None when it would not list.
+    Remembered for a minute: Your backups asks for every row."""
+    kept = _TOPS.get(str(folder))
+    if kept is None or time.monotonic() - kept[0] > QUICK_SECONDS:
+        got = this_computer.listing(folder)
+        kept = _TOPS[str(folder)] = (time.monotonic(), None if got is None else {fold(n) for n in got})
+    return kept[1]
+
+
+def stand_in(rec):
+    """The place the copy would be at on ANOTHER drive of the same name that is plugged in now, when the copy's own drive
+    is not, and none of the copy's own hidden records are there; else None. Erasing a drive gives it a new ID, so an
+    erased drive is met here too: which of the two it is, only they can say. A memory card is never taken for it."""
+    note, was = rec.get("drive"), rec_place(rec)
+    if was is None or not isinstance(note, dict) or not note.get("id") or not note.get("name"):
+        return None
+    import studio_file
+    for v in this_computer.volumes():
+        if v.get("system") or v.get("name") != note["name"]:
+            continue
+        vid = this_computer.drive_id(v["path"])
+        if not vid or str(vid) == str(note["id"]) or studio_file.card_for_place(v["path"]) is not None:
+            continue
+        there = Path(v["path"]).joinpath(*[x for x in str(note.get("rel") or "").split("/") if x])
+        own = (there / MIRROR_RECORDS / str(rec.get("mirror") or "") if rec.get("layout") == LAYOUT_MAIN
+               else there / Path(str(rec.get("to") or "")).name)
+        if top_names(v["path"]) is not None and not os.path.lexists(own):
+            return there
+    return None
+
+
+def nowhere(view, key):
+    """Is there truly nothing at any place the records know for this file on the photo drive, every one looked at? Not
+    when a place could not be read."""
+    for at in [view["root"] / rel for rel in view["places"].get(key, [])] + [view["studio"] / "from-the-card" / Path(*key.split("/"))]:
+        try:
+            os.lstat(at)
+            return False
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            return False
+    return True
+
+
+def on_neither(studio, keys, files):
+    """Of files that are gone from the second drive: the ones that are not on the photo drive any more either (they took
+    them off both). [] whenever that can't be told: the photo drive or a record of where its files are can't be read,
+    or a join or a rename is part way."""
+    if not keys:
+        return []
+    try:
+        root, studio = locate(studio)
+        if (not Path(root).is_dir() or record_file.look(Path(studio) / "index.json")[0] != "ok"
+                or record_file.cant_read(record_file.look(Path(studio) / "sort-log.json")[0])
+                or not _log_state(studio) or join_in_hand(studio)):
+            return []
+        view = main_view(root, studio, list(files))
+        return sorted(k for k in keys if nowhere(view, k))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return []
+
+
 def look_at(studio, rec, manifest, quick=False):
     """Is the second copy the backup's own list calls made still on its drive? Looked for where the COPY's record
     says its files are (its own layout, its own names, which may be behind on a rename), never by the photo
@@ -2026,11 +2137,14 @@ def look_at(studio, rec, manifest, quick=False):
       {"where": "in"    its drive is plugged in and was looked at
                 "out"   it is not, or it stopped answering, or it can't be told: nothing may be concluded
        "total", "gone": [keys], "resized": [keys], "unproved": [keys] (from the record, drive in or not),
-       "all": True when none of its photos is there any more, "place": where it is, "rec": what it went by}
+       "all": True when none of its photos is there any more, "place": where it is, "rec": what it went by,
+       "nowhere": those of "gone" that are not on the photo drive either (not a fault of the copy),
+       "other": its place on another drive of the same name, when it was looked for there (stand_in)}
     quick=True: only the copy's own top folders, from one listing of its place that is remembered for a minute
     (Your backups asks this for every row): "gone" is then empty, and only "all" says that none of it is there."""
     had, files = manifest.get("second"), manifest.get("files") or {}
-    out = {"where": "out", "total": len(files), "gone": [], "resized": [], "unproved": [], "all": False, "place": None, "rec": None}
+    out = {"where": "out", "total": len(files), "gone": [], "resized": [], "unproved": [], "all": False, "place": None, "rec": None,
+           "nowhere": [], "other": None}
     try:
         main = manifest.get("second_layout") == LAYOUT_MAIN
         if not (isinstance(rec, dict) and rec.get("files") and same_place(str(Path(rec.get("to") or "")), str(Path(had)))):
@@ -2046,19 +2160,18 @@ def look_at(studio, rec, manifest, quick=False):
         place = place_now(rec)
         second = None if place is None else place if main else place / Path(rec["to"]).name
         if place is None:
-            if drive_in(was, note):
-                out.update({"where": "in", "all": True, "gone": sorted(k for k in files if sound(recs.get(k)))})
+            here = drive_in(was, note)
+            other = None if here else stand_in(rec)
+            if here or other is not None:
+                out.update({"where": "in", "all": True, "other": other, "gone": sorted(k for k in files if sound(recs.get(k)))})
             return out
         out["place"] = place
         if quick:
-            kept = _TOPS.get(str(place))
-            if kept is None or time.monotonic() - kept[0] > QUICK_SECONDS:
-                got = this_computer.listing(place)
-                kept = _TOPS[str(place)] = (time.monotonic(), None if got is None else {fold(n) for n in got})
-            if kept[1] is None:
+            there = top_names(place)
+            if there is None:
                 return out
             tops = [str(f) for f in rec.get("folders") or []] or [MIRROR_RECORDS] if main else [Path(rec["to"]).name]
-            out.update({"where": "in", "all": not any(fold(t) in kept[1] for t in tops)})
+            out.update({"where": "in", "all": not any(fold(t) in there for t in tops)})
             return out
 
         dirs = {}
@@ -2105,24 +2218,32 @@ def look_at(studio, rec, manifest, quick=False):
         # "none of it": no photo is left in a shoot's folder (what the sort set aside is in the copy's hidden records)
         shown = [k for k in files if sound(recs.get(k)) and not (main and str(recs[k].get("at") or "").startswith(MIRROR_RECORDS + "/"))]
         out["all"] = bool(shown or away) and set(shown or away) <= set(away)
+        if not out["all"]:
+            out["nowhere"] = on_neither(studio, out["gone"], files)
         return out
     except (Exception, SystemExit):  # noqa: BLE001  (a look that can't be finished concludes nothing)
-        return dict(out, where="out", gone=[], resized=[], all=False)
+        return dict(out, where="out", gone=[], resized=[], all=False, nowhere=[], other=None)
 
 
 def trouble(look):
     """Is a copy that was made known not to be whole any more?"""
-    return bool(look["unproved"] or (look["where"] == "in" and (look["all"] or look["gone"] or look["resized"])))
+    return bool(look["unproved"] or (look["where"] == "in" and (look["all"] or missing_there(look) or look["resized"])))
+
+
+def missing_there(look):
+    """The files that are gone from the second drive and still have something to be copied from."""
+    return sorted(set(look["gone"]) - set(look["nowhere"]))
 
 
 def lost_words(look, drive):
     """What a look found, in plain words: what is gone, what was changed, what a rename left unproved."""
     total = f"{look['total']:,}"
     if look["where"] == "in" and look["all"]:
-        return OUR_WORDS["lost_all"].format(drive=drive)
+        known = look["other"] is None and ((look["rec"] or {}).get("drive") or {}).get("id")
+        return OUR_WORDS["lost_all" if known else "lost_other"].format(drive=drive)
     parts = []
-    if look["where"] == "in" and look["gone"]:
-        parts.append(OUR_WORDS["lost_some"].format(drive=drive, total=total, **plural(len(look["gone"]))))
+    if look["where"] == "in" and missing_there(look):
+        parts.append(OUR_WORDS["lost_some"].format(drive=drive, total=total, **plural(len(missing_there(look)))))
     if look["where"] == "in" and look["resized"]:
         parts.append(OUR_WORDS["resized"].format(drive=drive, **plural(len(look["resized"]))))
     if look["unproved"]:
@@ -2229,6 +2350,17 @@ def preflight(arg, to, replace_lost=False, asked=False):
     redo = None             # "some": only what is missing is copied again; "all": a new copy, the old one's record kept
     if had and look["rec"] is not None:
         old = look["rec"]   # (a copy the backup made itself, long ago, has no record of its own: one is worked out)
+    # A copy that is only being completed is completed in the folder it is in, whichever folder of that drive was
+    # picked: the page's box starts at the top of the drive, and the line only says "pick LaCie".
+    at_now = None
+    if had and look["where"] == "in" and not look["all"] and trouble(look):
+        at_now = look["place"]
+    elif not had and isinstance(old, dict) and old.get("again"):
+        at_now = place_now(old)
+    if at_now is not None and not same_place(str(at_now), str(place)):
+        a, b = volume_of(at_now), volume_of(place)
+        if a and b and same_place(a["path"], b["path"]):
+            place = Path(at_now).resolve()
     layout = LAYOUT_MAIN
     if (isinstance(old, dict) and old.get("layout", LAYOUT_CARD) == LAYOUT_CARD and old.get("files")
             and same_copy_place(old, place) and same_place(Path(str(old.get("to") or "")).name, mirror_name)):
@@ -2249,8 +2381,8 @@ def preflight(arg, to, replace_lost=False, asked=False):
             if now is not None and not same_place(str(now), str(rec_place(old))):
                 on = drive_name(now)
         bad = trouble(look)
-        if bad and look["where"] == "in" and look["all"]:
-            redo = "all"
+        if bad and look["where"] == "in" and look["all"] and (look["other"] is None or same_drive(look["other"], place)):
+            redo = "all"    # (a drive of the same name that may be another one: only when that very drive was picked)
         elif bad and look["where"] == "in" and here:
             redo = "some" if (manifest.get("second_layout") == LAYOUT_MAIN) == main else "all"
         elif replace_lost and not here and (bad or look["where"] == "out"):
@@ -2295,9 +2427,11 @@ def preflight(arg, to, replace_lost=False, asked=False):
     if this_computer.same_device(root, place) is True:      # (N18) another partition of the photo drive: one drive, not two
         raise Refused("same_drive", OUR_WORDS["same_device"])
     # (D5) a drive in a card reader may be a card that is blank today: one plain yes, once, before the first copy onto
-    # it. A copy already begun in this very place is only being carried on: that was answered then.
-    line = None if asked or (isinstance(old, dict) and redo != "all" and same_copy_place(old, place)) else in_reader(place)
-    if line:
+    # it. A copy already begun in this very place is only being carried on, when its record says they were asked then
+    # (one begun before Dec 23 never was).
+    line = in_reader(place)
+    asked = bool(line) and (asked or (isinstance(old, dict) and redo != "all" and old.get("asked") is True and same_copy_place(old, place)))
+    if line and not asked:
         raise Refused("in_reader", line + OUR_WORDS["in_reader_say"])
     # records of that name already there, holding another backup's second copy
     theirs = read_json(mirror / "manifest.json")
@@ -2332,9 +2466,15 @@ def preflight(arg, to, replace_lost=False, asked=False):
             return second / Path(*key.split("/"))
         return place / Path(*where_to[key][0].split("/")) if key in where_to else None
 
+    if redo and main and not where_to:      # nothing of this backup is left to copy: the backup's list stays as it is
+        raise Refused("nothing_left", OUR_WORDS["culled"].format(**plural(len(files))))
+    if redo == "some" and not missing_there(look) and not look["unproved"]:
+        # what is wrong is only files they changed on the second drive, which are never written over: there is nothing to
+        # copy, so the backup's own list goes on saying what it says
+        raise Refused("changed_there", lost_words(look, name))
     in_copy = set()         # (D2) what is still there of a copy that is only being completed, whatever name it has there
     if redo == "some":
-        in_copy = {k for k in files if sound(old["files"].get(k))} - set(look["gone"]) - set(look["resized"])
+        in_copy = {k for k in files if sound(old["files"].get(k))} - set(missing_there(look)) - set(look["resized"])
 
     # room: what is still to copy, plus the margin the backup keeps
     need = biggest = 0
@@ -2382,7 +2522,8 @@ def preflight(arg, to, replace_lost=False, asked=False):
             raise Refused("edited", OUR_WORDS["edited_no_card"].format(photos=drive_name(root), **plural(len(edited))))
     return {"arg": str(arg), "root": root, "studio": studio, "manifest": manifest, "session": session, "place": place,
             "second": second, "name": name, "card": card if card_in else None, "layout": layout, "mirror": mirror,
-            "mirror_name": mirror_name, "redo": redo, "gone": look["gone"] if redo == "some" else [],
+            "mirror_name": mirror_name, "redo": redo, "gone": missing_there(look) if redo == "some" else [],
+            "nowhere": look["nowhere"] if redo == "some" else [], "asked": asked,
             "old": old if redo else None, "folders": mine if main and redo == "all" else [],
             "bytes": sum(max(0, e.get("size") or 0) for e in files.values())}
 
@@ -2458,14 +2599,8 @@ def copy_all(plan, always=False):
     def really_gone(key):
         """(T1) Is there truly nothing at any place the records know for this file, every one of them looked at? Not when a
         place could not be read, nor while a join or a rename is moving the photos: then it "could not be found"."""
-        for at in [where["root"] / rel for rel in where["view"]["places"].get(key, [])] + [where["studio"] / "from-the-card" / Path(*key.split("/"))]:
-            try:
-                os.lstat(at)
-                return False
-            except (FileNotFoundError, NotADirectoryError):
-                continue
-            except OSError:
-                return False
+        if not nowhere(where["view"], key):
+            return False
         if hand[0] is None:
             hand[0] = join_in_hand(where["studio"])
         return not hand[0]
@@ -2549,7 +2684,10 @@ def copy_all(plan, always=False):
     # (D15) a copy that did not end cleanly (it was killed, or it stopped: a drive that dropped out, say) is
     # carried on by reading again every file it had recorded as checked, not by trusting that a file of the right
     # size is still the right file. A copy made in one go never comes here.
-    reread = isinstance(rec, dict) and (how != "ok" or not rec.get("finished") or rec.get("state") == "stopped")
+    # (Nor does one that went right through and only had photos it could not copy: "through", written once the drive
+    # had put everything down and every file was seen in its place. Every later press would read it all again.)
+    through = isinstance(rec, dict) and how == "ok" and bool(rec.get("finished")) and rec.get("through") is True
+    reread = isinstance(rec, dict) and not through and (how != "ok" or not rec.get("finished") or rec.get("state") == "stopped")
     was_place = rec_place(rec) if isinstance(rec, dict) else None
     if not isinstance(rec, dict):
         rec = {"to": str(second), "to_name": name, "started": datetime.now().isoformat(timespec="seconds"), "files": {}}
@@ -2570,7 +2708,15 @@ def copy_all(plan, always=False):
     for k in plan.get("gone") or []:        # (D2) what the look just found missing from a copy that was made
         if rec["files"].get(k, {}).get("ok"):
             rec["files"][k] = {"ok": False, "note": "no longer on the second drive", "left": None, "ours": False}
-    rec.pop("finished", None)
+    if redo == "some":                      # a copy that was made is being completed: known if it is cut off, too
+        rec["again"] = True
+        rec["gone_both"] = list(plan.get("nowhere") or [])
+    # (taken off both drives since the copy was made: nothing to copy, and no reason to call that copy not made)
+    both = {k for k in rec.get("gone_both") or [] if sound(rec["files"].get(k))}
+    if plan.get("asked"):
+        rec["asked"] = True                 # (D5) their yes to this drive, which is in a card reader
+    for x in ("finished", "through"):
+        rec.pop(x, None)
     recheck = sum(1 for x in rec["files"].values() if x.get("ok")) if reread else 0
     rechecked = [0, 0.0]        # how many read again so far, and when the page and the job were last told
 
@@ -2601,6 +2747,9 @@ def copy_all(plan, always=False):
             of = max(recheck, rechecked[0])
             save(OUR_WORDS["rechecking"].format(drive=name, done=f"{rechecked[0]:,}", total=f"{of:,}"))
             say(f"  second copy: reading again what was already copied, {rechecked[0]}/{of} files")
+        return reads_right(kept, entry)
+
+    def reads_right(kept, entry):
         try:
             return backup.sha256_of(kept) in ({entry.get("sha256")} if main else hashes_of(entry))
         except OSError as e:
@@ -2610,25 +2759,57 @@ def copy_all(plan, always=False):
                 return False
             raise Stop("stopped_dest")
 
+    def still_in():
+        """Before "it is not there", or "it can't be moved", is put on record: is the second drive answering at all?"""
+        if this_computer.listing(place) is None:
+            raise Stop("stopped_dest")
+
+    def all_there():
+        """Is every file on record as copied really in its place, at its size (names and sizes only)? A drive pulled while
+        its path could be made again leaves files in a plain folder of that name. What is not there is not copied."""
+        short = []
+        for k, x in rec["files"].items():
+            if x.get("ok") and k in files and k not in both:
+                try:
+                    if os.stat(second / Path(*(x.get("at") or k).split("/"))).st_size == files[k].get("size"):
+                        continue
+                except OSError:
+                    pass
+                short.append(k)
+        for k in short:
+            rec["files"][k] = {"ok": False, "note": "not in its place at the end", "left": None, "ours": False}
+        return not short
+
+    def put_down():
+        """(D7) The drive is asked to put all it was handed onto the disk itself. (A PC flushes through a file, so it is
+        given one this copy wrote.) True when the drive is there afterwards, with every copied file in its place."""
+        wrote = next((k for k, r in rec["files"].items() if r.get("ok") and r.get("from") in ("card", "drive") and k not in both), None)
+        of_ours = second / Path(*(rec["files"][wrote].get("at") or wrote).split("/")) if wrote else mirror
+        this_computer.flush_drive(of_ours if this_computer.WINDOWS else mirror)
+        return this_computer.listing(place) is not None and all_there()
+
     def not_right(key, r, kept, rel):
         """(D15) A file an earlier run recorded as checked no longer reads as the backup's. It never stays under
         the photo's name: it is moved into this copy's own hidden records on the second drive (never deleted,
         never over a file) and the photo is copied afresh. One this copy did not make (it was already there,
         identical, when the copy first met it), or one that can't be moved out of the way, is left exactly where
         it is and said as different: never written over. Returns the record to carry on with, or None when the
-        file is left alone."""
+        file is left alone. A drive that is not answering stops the copy, the record as it was."""
         if r.get("from") != "there" and set_aside_failed(kept, mirror / "set-aside" / "unchecked", rel):
             rec["files"][key] = {"ok": False, "note": "no longer read as the backup's after the copy had stopped; set aside, copied again",
                                  "left": None}
+            if not r.get("unproved"):
+                aside.append(key)
             save()
             return rec["files"][key]
+        still_in()
         rec["files"][key] = {"ok": False, "note": backup.DIFFERS}
         differs.append(key)
         save()
         return None
 
     save(OUR_WORDS["copying"].format(drive=name, done=f"{sum(1 for r in rec['files'].values() if r.get('ok')):,}", total=f"{total:,}"),
-         firm=True)
+         rest=True)     # (T38: the version before is there from the first save on)
     try:
         mirror.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -2663,6 +2844,8 @@ def copy_all(plan, always=False):
         if line:
             rec["state"] = "stopped"
             rec["finished"] = datetime.now().isoformat(timespec="seconds")
+            if through:
+                rec["through"] = True       # (nothing was copied: what the last run knew still holds)
             save(line, rest=True)
             say("PROBLEM: " + line)
             return 1, line
@@ -2673,7 +2856,7 @@ def copy_all(plan, always=False):
         pause = float(os.environ.get("STUDIO_SECOND_COPY_PAUSE_FOR_TESTS") or 0)
     except ValueError:
         pass
-    differs, changed, missing, edited, culled = [], [], [], [], []
+    differs, changed, missing, edited, culled, aside = [], [], [], [], [], []
     t0 = time.time()
     stop = None
     for key in sorted(files):
@@ -2682,6 +2865,8 @@ def copy_all(plan, always=False):
         r = rec["files"].get(key)
         turned = bool(entry.get("card_sha256")) and entry["card_sha256"] != entry.get("sha256")
         at, loc = {}, None
+        if key in both:
+            continue
         try:
             if main:
                 # where this file is on the photo drive now says where its copy goes: the same folder, the same name
@@ -2690,7 +2875,9 @@ def copy_all(plan, always=False):
                     # aside in this copy's own hidden records (never deleted) and the photo is copied afresh.
                     kept = place / Path(*r["at"].split("/"))
                     if kept.is_file():
-                        if reads_as(kept, entry):
+                        good = reads_as(kept, entry)
+                        if good or (good is None and reads_right(kept, entry)):     # (None: it could not be read. Asked again,
+                            #                               and a drive that has gone stops the copy, the record as it was)
                             for x in ("unproved", "left", "note"):
                                 r.pop(x, None)
                             r["ok"] = True
@@ -2700,6 +2887,7 @@ def copy_all(plan, always=False):
                         if r is None:
                             continue
                     else:
+                        still_in()
                         r = rec["files"][key] = {"ok": False, "note": "no longer on the second drive", "left": None, "ours": False}
                 if r and r.get("ok") and r.get("at"):
                     kept = place / Path(*r["at"].split("/"))
@@ -2855,6 +3043,8 @@ def copy_all(plan, always=False):
     behind = in_line() if main else None      # a shoot renamed while this ran: the copy takes the new names before it is called made
     counts()                                  # (after it: a file it could not prove is not counted, D22)
     if differs or changed or missing or culled or edited or behind or rec["done"] != total:
+        settled = not behind and put_down()
+        counts()
         parts = []
         if behind:
             parts.append(behind)
@@ -2869,6 +3059,8 @@ def copy_all(plan, always=False):
         unsure = unproved_words(rec, name)
         if unsure:
             parts.append(unsure)
+        if aside:
+            parts.append(OUR_WORDS["put_aside"].format(drive=name, **plural(len(aside))).strip())
         rest = rec["done"]
         if culled:      # (T1) not there any more: they deleted it, or moved it out of its shoot. Not a photo that was lost.
             parts.append(OUR_WORDS["culled"].format(**plural(len(culled))))
@@ -2882,6 +3074,8 @@ def copy_all(plan, always=False):
                            + [f"{k} could not be found on the drive. Not copied." for k in missing + culled])
         rec["state"] = "stopped"
         rec["finished"] = datetime.now().isoformat(timespec="seconds")
+        if settled:
+            rec["through"] = True       # the next press copies what it can and does not read all the rest again
         save(" ".join(parts), rest=True)
         for p in rec["problems"][:20]:
             say("PROBLEM: " + p)
@@ -2890,12 +3084,10 @@ def copy_all(plan, always=False):
 
     # (D7) The files were read back from the computer's own memory as likely as from the drive: the drive is asked to
     # put all it was handed onto the disk itself, once, before anything says this copy is made. (A PC flushes
-    # through a file, so it is given one this copy wrote.) A drive that went away meanwhile stops the copy.
+    # through a file, so it is given one this copy wrote.) A drive that went away meanwhile stops the copy, and so
+    # does a file that is not in its place.
     say(OUR_WORDS["settling"].format(drive=name))
-    wrote = next((k for k, r in rec["files"].items() if r.get("ok") and r.get("from") in ("card", "drive")), None)
-    of_ours = second / Path(*(rec["files"][wrote].get("at") or wrote).split("/")) if wrote else mirror
-    this_computer.flush_drive(of_ours if this_computer.WINDOWS else mirror)
-    if this_computer.listing(place) is None:
+    if not put_down():
         return finish_stopped(rec, save, "stopped_dest", name, total)
 
     # Every file is copied and checked. Only now does the backup's own manifest learn of the second copy,
@@ -2945,6 +3137,8 @@ def copy_all(plan, always=False):
         line += OUR_WORDS["some_from_drive"].format(n=f"{no_card:,}", photos=photos)
     if upright:
         line += OUR_WORDS["upright"].format(n=f"{upright:,}", s=" is" if upright == 1 else "s are", s2="" if upright == 1 else "s")
+    if aside:
+        line += OUR_WORDS["put_aside"].format(drive=name, **plural(len(aside)))
     if main:
         line += OUR_WORDS["like_main"].format(photos=photos)
     if always and not REMEMBER_SECOND:
@@ -2966,6 +3160,7 @@ def copy_all(plan, always=False):
     rec["finished"] = fresh["second_made"]
     rec["upright"] = upright
     rec["reading"] = None
+    rec.pop("again", None)
     try:
         save(line, rest=True)
     except OSError:
@@ -2996,6 +3191,8 @@ def status(studio, quick=False, manifest=None):
     files gone or changed ("lost": "some"), or none of it there ("lost": "all"); or, wherever the drive is, a file
     a rename left unproved ("lost": "unproved"). Then "state" is "stopped", "line" says which, and Make a second
     copy puts it right. "lost" is "" in every other case. With its drive not plugged in nothing is concluded: "done".
+    Another drive of the same name plugged in in its place (which is what an erased drive looks like) is "lost": "all"
+    too, and "line" says both ways on. Photos they took off both drives are no fault of the copy: "done", and "line" says so.
     quick=True (Your backups, for every row; ask it only of a backup whose list says it has a second copy): one
     listing of the place the copy is in, remembered for a minute, instead of every file's name and size, so
     "some" is never answered; "behind" and "catch" are not worked out. manifest: the backup's own list, when the
@@ -3012,6 +3209,7 @@ def status(studio, quick=False, manifest=None):
     out = _status(studio, rec, read_how, manifest, quick)
     out.setdefault("lost", "")
     out.update({"behind": "", "catch": False, "old": False})
+    both = out.pop("both", 0)
     if out["state"] == "done":
         out["old"] = manifest.get("second_layout") != LAYOUT_MAIN
         if read_how == "unreadable":
@@ -3057,6 +3255,12 @@ def status(studio, quick=False, manifest=None):
             cut = out["line"].find(OUR_WORDS["like_main"].split("{photos}")[0])
             if cut >= 0:
                 out["line"] = out["line"][:cut]
+    if both:                    # (they took photos off both drives: said, and the copy is as made as it was)
+        try:
+            photos = drive_name(locate(studio)[0])
+        except (SystemExit, OSError):
+            photos = "your photo drive"
+        out["line"] = (out["line"] + " " + OUR_WORDS["gone_both"].format(photos=photos, drive=out["name"], **plural(both))).strip()
     return out
 
 
@@ -3084,13 +3288,14 @@ def _status(studio, rec, read_how, manifest, quick=False):
             look = look_kept(studio, rec, manifest, quick)
             if trouble(look):       # (D2, D22) made once, and known not to be whole any more
                 everything = look["where"] == "in" and look["all"]
-                short = look["where"] == "in" and (look["gone"] or look["resized"])
+                short = look["where"] == "in" and (missing_there(look) or look["resized"])
                 left = 0 if everything else n - len(set(look["gone"]) | set(look["resized"]) | set(look["unproved"]))
                 if everything:
                     on = str((look["rec"] or {}).get("to_name") or on)      # (its folder may be gone: by the name on record)
                 return {"state": "stopped", "done": left, "total": n, "name": on, "card": False,
                         "lost": "all" if everything else "some" if short else "unproved", "line": lost_words(look, on)}
-            return {"state": "done", "done": n, "total": n, "name": on, "card": False,
+            both = len(look["nowhere"]) if look["where"] == "in" else 0
+            return {"state": "done", "done": n, "total": n, "name": on, "card": False, "both": both,
                     "line": str(rec.get("line") or "") if mine and rec.get("state") == "done" else ""}
     if not rec and read_how == "unreadable":
         # (T38) a copy was started, and its record can't be read: never "no second copy" (the report would offer
