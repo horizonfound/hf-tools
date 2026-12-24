@@ -158,7 +158,7 @@ def qpiece(s, pid):
 def fresh_queue(s, backend, **kw):
     """A page server of this test's own on a brand-new queue: the kit's reel and carousel both ready to post."""
     s.stop()
-    for f in (s.studio / "posting.json", s.studio / "posting-url.txt"):
+    for f in (s.studio / "posting.json", s.studio / "posting.prev.json", s.studio / "posting-url.txt"):
         if f.exists():
             f.unlink()
     shutil.rmtree(str(s.studio / "reminders"), ignore_errors=True)

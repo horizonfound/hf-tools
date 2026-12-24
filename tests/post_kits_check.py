@@ -399,8 +399,8 @@ def check_names(w):
         kit_mod.numbered = numbered_was
     src = (SCRIPTS / "kit.py").read_text(encoding="utf-8") + (SCRIPTS / "canva_kit.py").read_text(encoding="utf-8")
     bare = [m.start() for m in re.finditer(r"(?<![\w.])(?:kit_mod\.)?save_rec\(kit, rec\)", src)]
-    case("every writer of a kit's record saves under kit.lock (set_shown_name, update_rec, the keep-the-name save): the only bare save_rec calls are those three and its own def",
-         len(bare) == 4, len(bare))
+    case("every writer of a kit's record saves under kit.lock (set_shown_name, update_rec, the keep-the-name save, mend): the only bare save_rec calls are those four and its own def",
+         len(bare) == 5, len(bare))
     kit_mod.set_shown_name(race, "Older 1")
 
     # 3. the cleaner keeps joined emoji and the non-joiner; it still drops what could mislead

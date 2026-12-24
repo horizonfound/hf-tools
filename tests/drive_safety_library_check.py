@@ -1551,9 +1551,138 @@ out({"dead": dead, "older": older, "code": r.returncode, "last": [last["state"],
           code == 1 and "posts.py" in text and not any("talk" in n for n in os.listdir(drives5["PHOTODRV"] / "The Assistant" / "Your Content")), text)
 
 
+# ---------------------------------------------------------------- the review of Dec 24: P2, P5, P6
+
+def _library(work, name):
+    """A library that points at five photos, added in two goes (so its records have a version before)."""
+    base, drives, env = world(work, name)
+    for i in range(5):
+        f = base / "exports" / ("One" if i < 3 else "Two") / f"L{i}.jpg"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(pretend_photo(f"lib{i}"))
+    for d in ("One", "Two"):
+        code, text = run("vault.py", "add", base / "exports" / d, env=env)
+        if code != 0:
+            raise RuntimeError(text)
+    return base, drives["PHOTODRV"] / "The Assistant" / "Your Content" / "My vault", env
+
+
+ASK_LIBRARY = """
+import arrange, vault, library_page, posts
+arrange.start_previews = lambda kit: False
+library_page.start_reading = lambda v: False
+d = library_page.data()
+out({"none": d.get("none", False), "photos": [p["id"] for p in d["photos"]], "pointed": len([p for p in d["photos"] if p.get("pt")]),
+     "at": {p["id"]: p["at"]["w"] for p in d["photos"] if p.get("at")}, "listed": [k["folder"] for k in posts.kits(posts.home())]})
+"""
+
+
+def P2(work):
+    group("P2. The library's list of the files it points to is missing: lost, never empty")
+    base, v, env = _library(work, "p2")
+    hid = v / ".kit"
+    f, prev = hid / "vault-points.json", hid / "vault-points.prev.json"
+    code, text, day = py(ASK_LIBRARY, env)
+    check("an ordinary day: five photos", bool(day) and len(day["photos"]) == 5 and day["pointed"] == 5, text)
+    keep, before = f.read_bytes(), prev.read_bytes()
+    sheet = (hid / "sheet.json").read_bytes()
+    f.unlink()
+    code, text, got = py(ASK_LIBRARY, env)
+    left = json.loads(prev.read_text(encoding="utf-8")) if prev.exists() else {}
+    check("missing with an earlier copy: all five are still drawn, and the two it lacks say so", bool(got) and got["photos"] == day["photos"] and got["pointed"] == 5
+          and sorted(got["at"]) == ["p4", "p5"] and all("lost track" in w for w in got["at"].values()), (text, day))
+    code, text = run("vault.py", "show", env=env)
+    code2, text2 = run("vault.py", "relist", env=env)
+    check("...the chat names them and the folder to add again", all("LOST TRACK: 2 photos on the list (4, 5)" in t and str(base / "exports" / "Two") in t for t in (text, text2)), text + text2)
+    code, text, used = py("""
+import library_page, vault, vault_points
+held = []
+items, left = library_page.resolve(["p1", "p4"], held)
+u = vault_points.use(vault.find(), [4])
+out([[i["id"] for i in items], left, [h["at"]["w"] for h in held], u["ok"], u["words"]])
+""", env)
+    check("...one that is asked for is refused in that line, never used or skipped", bool(used) and used[0] == ["p1"] and used[1] == 1 and "lost track" in used[2][0] and used[3] is False and "lost track" in used[4], text)
+    check("...and the earlier copy still has its rows", len(left.get("points") or left) >= 1 and prev.read_bytes() == before, str(left)[:300])
+    code, text = run("vault.py", "add", base / "exports" / "Two", env=env)
+    code2, text2, got = py(ASK_LIBRARY, env)
+    check("...adding the same photos again brings all five back, each with its number", code == 0 and bool(got) and sorted(got["photos"]) == sorted(day["photos"]) and got["at"] == {}, text + text2)
+    code, text = run("vault.py", "show", env=env)
+    check("...and nothing is said any more", "LOST" not in text and "5 photos" in text, text)
+    # damaged instead of missing: the same
+    raw, had = f.read_bytes(), prev.read_bytes()
+    full = json.loads(raw)
+    prev.write_text(json.dumps({"points": dict(list(full["points"].items())[:3])}), encoding="utf-8")
+    f.write_bytes(raw[:30])
+    code, text, got = py(ASK_LIBRARY, env)
+    check("damaged with an earlier copy that has three: all five stay, two say so", bool(got) and len(got["photos"]) == 5 and len(got["at"]) == 2, text)
+    f.write_bytes(raw)
+    prev.write_bytes(had)
+    py(ASK_LIBRARY, env)
+    # no earlier copy at all: nothing is taken for empty, and nothing is written
+    f.unlink()
+    prev.unlink() if prev.exists() else None
+    (hid / "sheet.json").write_bytes(sheet)
+    code, text, got = py(ASK_LIBRARY, env)
+    check("missing with none: the library still lists its photos", bool(got) and len(got["photos"]) == 5 and (hid / "sheet.json").read_bytes() == sheet, text)
+    code, text = run("vault.py", "relist", env=env)
+    code2, text2 = run("vault.py", "add", base / "exports" / "Two", env=env)
+    check("...relist and an add stop and say it is missing", code != 0 and code2 != 0 and "is missing" in text and "Traceback" not in text + text2
+          and (hid / "sheet.json").read_bytes() == sheet and not f.exists(), text + text2)
+    f.write_bytes(keep)
+    code, text, got = py(ASK_LIBRARY, env)
+    check("...put back, it is all as it was", bool(got) and got["photos"] == day["photos"], text)
+
+
+def P5(work):
+    group("P5. The library's own record can't be read: never new and empty, never an ordinary post kit")
+    base, v, env = _library(work, "p5")
+    f = v / ".kit" / "kit.json"
+    good = f.read_bytes()
+    code, text, day = py(ASK_LIBRARY, env)
+
+    def as_ever(label, reads=True):
+        code, text, got = py(ASK_LIBRARY, env)
+        check(f"{label}: the library draws what is in it (before: \"start a library\")", bool(got) and not got["none"] and got["photos"] == day["photos"], text)
+        check("...and it is no post kit on the list", bool(got) and got["listed"] == [], got)
+        c, tx = run("vault.py", "show", env=env)
+        check("...the chat still finds it", c == 0 and "My vault" in tx and "NO VAULT" not in tx, tx)
+        c, tx = run("vault.py", "add", base / "exports" / "One", env=env)
+        names = sorted(os.listdir(v.parent))
+        check("...an add never starts a second one", names == ["My vault"] and "Traceback" not in tx and (c == 0) == reads, (names, tx))
+
+    f.write_bytes(good[:10])
+    as_ever("damaged")
+    check("...it reads again, and the damaged bytes are kept", json.loads(f.read_text(encoding="utf-8")).get("vault") is True
+          and good[:10] in [p.read_bytes() for p in (v / ".kit").glob("*damaged-*")], sorted(os.listdir(v / ".kit")))
+    for p in (v / ".kit").glob("kit.prev.json"):
+        p.unlink()
+    f.unlink()
+    as_ever("gone")
+    if not WINDOWS and os.geteuid() != 0:
+        os.chmod(f, 0)
+        try:
+            as_ever("it won't open just now", reads=False)
+        finally:
+            os.chmod(f, 0o644)
+    # P6: its list of numbers
+    vj = v / ".kit" / "vault.json"
+    keep = vj.read_bytes()
+    n = json.loads((v / ".kit" / "sheet.json").read_text(encoding="utf-8"))["photos"][0]["n"]
+    if not WINDOWS and os.geteuid() != 0:
+        os.chmod(vj, 0)
+        code, text = run("vault.py", "out", "--photo", n, env=env)
+        os.chmod(vj, 0o644)
+        check("P6: its list won't open: \"out\" says so (before: \"That photo isn't in your vault.\")", code == 2 and "can't read" in text and "isn't in your vault" not in text and vj.read_bytes() == keep, text)
+    vj.write_bytes(keep[:20])
+    code, text = run("vault.py", "out", "--photo", n, env=env)
+    check("P6: its list damaged: put back first, then done", code == 0 and "isn't in your vault" not in text, text)
+    code, text = run("vault.py", "out", "--photo", 99999, env=env)
+    check("P6: a number it never had is still said as ever", code == 2 and "That photo isn't in your vault." in text, text)
+
+
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
-    groups = [T50, N26, D13, N23, T2, JOIN_POINTS, JOIN_FOUNDATION]
+    groups = [T50, N26, D13, N23, T2, JOIN_POINTS, JOIN_FOUNDATION, P2, P5]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-library-")).resolve()
     try:
         for g in groups:

@@ -218,6 +218,8 @@ def check_repair_says(kit):
     code, out = run("follow-queue", "Lost")
     check("repair: a brought reel with no CapCut project on this computer: its post stays, and the repair says it can't tell (never 'already follows')",
           code == 0 and "can't tell" in out and "already follows" not in out and "kit:2026-10-20-lost-reel-v2" in pieces(), (code, out[-400:]))
+    if (STUDIO / "posting.prev.json").exists():        # (Dec 24) with a version before beside it the queue is read from that one
+        (STUDIO / "posting.prev.json").unlink()
     (STUDIO / "posting.json").write_text("{not json", encoding="utf-8")
     code, out = run("follow-queue", QUEUE)
     check("repair: a queue that can't be read is exit 1, with the line to run it again", code == 1 and "follow-queue" in out, (code, out[-300:]))
@@ -374,6 +376,8 @@ def main():
           and (STUDIO / "posting.json").read_text(encoding="utf-8") == text0, lines)
 
     # ----- a queue that isn't JSON: said, never raised, nothing written -----
+    if (STUDIO / "posting.prev.json").exists():        # (Dec 24) with a version before beside it the queue is read from that one
+        (STUDIO / "posting.prev.json").unlink()
     (STUDIO / "posting.json").write_text("{not json", encoding="utf-8")
     try:
         lines = bring_older.follow_queue(kit, placed)

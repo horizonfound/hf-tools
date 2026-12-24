@@ -1686,9 +1686,9 @@ def handle_get(handler, path, query):
                 handler.send_error(404)
             elif path.endswith(".html"):
                 import arrange_page
-                _send_page(handler, arrange_page.plain_page(CANT_FIND))
+                _send_page(handler, arrange_page.plain_page(trouble_words(e, CANT_FIND)))
             else:
-                _send_json(handler, {"ok": False, "words": CANT_REACH}, 500)
+                _send_json(handler, {"ok": False, "words": trouble_words(e)}, 500)
         except (Exception, SystemExit):  # noqa: BLE001
             pass
 
@@ -1867,6 +1867,13 @@ def _post_arrange(handler):
     _send_json(handler, out, code)
 
 
+
+def trouble_words(e, other=None):
+    """What a page is told when a request failed: a post kit's record that can't be read says so in its own plain line
+    (kit.RecordUnread), anything else what it always was."""
+    return e.words if isinstance(e, kit_mod.RecordUnread) else other or CANT_REACH
+
+
 def handle_post(handler, path, query):
     """Every POST for the arranging pages. Whatever goes wrong, the server answers and stays up."""
     try:
@@ -1876,7 +1883,7 @@ def handle_post(handler, path, query):
     except (Exception, SystemExit) as e:  # noqa: BLE001
         log(f"POST {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
         try:
-            _send_json(handler, {"ok": False, "words": CANT_REACH}, 500)
+            _send_json(handler, {"ok": False, "words": trouble_words(e)}, 500)
         except (Exception, SystemExit):  # noqa: BLE001
             pass
 
@@ -2345,6 +2352,8 @@ def main():
     except Busy:
         say("STOP: this shoot's order is being written by something else right now. Nothing was changed. Try again in a moment.")
         return 2
+    except kit_mod.RecordUnread:
+        raise                                   # its own plain line and the way on (kit._plain_stop)
     except OSError as e:
         say(f"STOP: {kit_mod._plain_os(e)}. Nothing was lost. Run this again once that is put right.")
         return 1

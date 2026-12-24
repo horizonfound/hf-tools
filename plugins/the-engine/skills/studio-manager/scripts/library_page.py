@@ -485,6 +485,7 @@ def data():
         return {"ok": True, "none": True, "away": away, "shoots": [], "photos": [], "clips": [], "everyday": sorted(vault.EVERYDAY),
                 "reading": {"done": 0, "total": 0, "running": False, "can": False}}
     import vault_page
+    vault.mended(v)                         # its own small record, when it is damaged or gone (Dec 24); nothing on an ordinary day
     vault_page._bring_up_to_date(v)
     start_reading(v)
     cat = vault.catalog(v)
@@ -629,7 +630,7 @@ def _not_the_one(v, row):
             return None
         pt = vault_points.load(v).get(row["pt"])
         if pt is None:
-            return None
+            return None                                 # (no file is ever found for one of these: resolve says it is lost)
         w = vault_points.for_use(v, pt)
         if w["state"] in vault_points.USABLE:
             return None
@@ -688,6 +689,8 @@ def resolve(ids, held=None, use=False):
                     if pt is not None:                  # a photo the library itself points at: the library's own line
                         w = vault_points.where(v, pt)
                         at = {"s": w["state"], "w": vault_points.line(v, pt, w, ask=True), "l": vault_points.label(w), "d": w["drive"]}
+                    elif row and not at and vault_points.lost_ids(v, [row]):
+                        at = dict(vault_points.lost_at(), d=None)
                     if at and held is not None:
                         held.append({"id": i, "kind": "photo", "src": None, "name": Path(row["file"]).name, "clip": None, "at": at})
                     continue

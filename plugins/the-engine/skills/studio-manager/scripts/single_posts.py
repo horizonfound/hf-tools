@@ -2157,6 +2157,11 @@ def main():
         return 0
     got = all_posts()
     if not got:
+        import vault
+        why = vault._away_words()           # the drive is out, or the settings can't be read: never "none yet" (Dec 24)
+        if why:
+            say("STOP: " + why)
+            return 1
         say("No single posts yet.")
     # (v36 fix round) each post's id and its piece, for the chat: from-library --post-id, design.py open --design
     pieces = {}

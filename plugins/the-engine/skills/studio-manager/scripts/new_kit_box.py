@@ -2678,6 +2678,9 @@ def main():
     try:
         h = _assistant_home()
         gone = posts.content_gone(h) if h is not None else None
+        if h is None and not n:         # the drive is out, or the settings can't be read: its log can't be looked at (Dec 24)
+            import vault
+            gone = vault._away_words()
         if gone:                        # T48: nothing could be finished, and why
             raise Trouble(gone)
         if h is not None:

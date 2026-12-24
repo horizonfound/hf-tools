@@ -2556,6 +2556,281 @@ out({p.name: t.locked_mark(p) for p in (v / "Photos").iterdir()})
                 os.chflags(p, 0)
 
 
+# ---------------------------------------------------------------- the review of Dec 24: P1, P3, P4, P6
+
+def pages(env, port, *addresses):
+    """The page server started for a moment on a port of its own: {address: (status, text)}; {} when it never came up."""
+    import urllib.error
+    import urllib.request
+    p = start("posting_queue.py", "serve", "--port", port, env=dict(env, REMINDERS_BACKEND="none"))
+    got = {}
+    try:
+        at = None
+        url = Path(env["STUDIO_HOME"]) / "posting-url.txt"
+        url.unlink() if url.exists() else None
+        for _ in range(150):
+            if p.poll() is not None:
+                return {}
+            if url.exists() and url.read_text(encoding="utf-8"):
+                at = url.read_text(encoding="utf-8").rsplit("/", 1)[0]
+                break
+            time.sleep(0.1)
+        for a in addresses:
+            try:
+                r = urllib.request.urlopen(at + a, timeout=60)
+                got[a] = (r.status, r.read().decode("utf-8", "replace"))
+            except urllib.error.HTTPError as e:
+                got[a] = (e.code, e.read().decode("utf-8", "replace"))
+            except OSError as e:
+                got[a] = (0, repr(e))
+    finally:
+        p.terminate()
+        p.wait()
+    return got
+
+
+def p1_assistant_folder_follows_its_drive(work):
+    print("\nP1. The photo drive comes back under another name: the Assistant folder is found on it")
+    base, home, env = world(work, "p1")
+    disk = base / "drive"
+    disk.mkdir()
+    plug(base, (disk, "DISK-1"))
+    run("studio_file.py", "set", "--drive", disk, env=env)
+    h = content_home(disk, env)
+    hand_kit(h)
+    on_file = lambda: json.loads(rb(home / "studio.json"))["posts"]["home"]  # noqa: E731
+    before = rb(home / "studio.json")
+    ask = "import posts\nout([str(posts.home()), [k['folder'] for k in posts.kits(posts.home())]])"
+    code, text, got = py(ask, env)
+    check("an ordinary day: the path on file, and nothing is written", got == [str(h), ["2026-11-01 Fake beach"]] and rb(home / "studio.json") == before, text)
+    # one made before this version: no note beside the place, only the photo drive's own ID in the settings
+    sf = json.loads(before)
+    sf["posts"].pop("drive", None)
+    (home / "studio.json").write_text(json.dumps(sf), encoding="utf-8")
+    again = base / "drive 1"
+    os.rename(disk, again)
+    plug(base, (again, "DISK-1"))
+    now = again / "The Assistant"
+    raw = rb(home / "studio.json")
+    code, text, got = py(ask, env)
+    check("renamed, settings from before: the post kits are there (before: none, \"check that its drive is plugged in\")",
+          got == [str(now), ["2026-11-01 Fake beach"]], text)
+    check("...a look writes nothing", rb(home / "studio.json") == raw)
+    code, text = run("posts.py", "list", env=env)
+    check("...from the chat too", code == 0 and "Fake beach" in text, text)
+    photo(base / "Exports" / "Lake" / "L1.jpg", n=3)
+    code, text = run("new_shoot.py", "make", base / "Exports" / "Lake", env=env)
+    check("...and a new post kit is made in that same folder, with no second Assistant folder", code == 0 and len(list((now / "Your Content").iterdir())) == 2
+          and assistant_folders(base) == ["drive 1/The Assistant"], text + str(assistant_folders(base)))
+    run("studio_file.py", "set", "--drive", again, env=env)
+    check("a change to the settings writes the place as it is called today", on_file() == str(now), on_file())
+    # truly away, and another drive altogether under the name on file
+    plug(base)
+    os.rename(again, base / "put by")
+    code, text, got = py("import posts\nout(str(posts.home()))", env)
+    check("truly away: still the path on file", got == str(now), text)
+    (again / "The Assistant").mkdir(parents=True)
+    shutil.rmtree(again)
+    other = base / "drive 2"
+    (other / "The Assistant" / "Your Content").mkdir(parents=True)
+    plug(base, (other, "DISK-9"))
+    code, text, got = py("import posts\nout(str(posts.home()))", env)
+    check("another drive with an Assistant folder of its own is never taken for it", got == str(now), text)
+    code, text = run("posts.py", "list", env=env)
+    check("...the chat names the folder it does see and the way on", code != 0 and str(other / "The Assistant") in text and "posts.py setup --home" in text and "Traceback" not in text, text)
+
+
+def p1a_a_replaced_drive(work):
+    print("\nP1a. A new drive took the old one's place: the old one is never followed again. P1b. Two drives with one name")
+    ask = "import posts\nout([str(posts.home()), [k['folder'] for k in posts.kits(posts.home())] if posts.home().is_dir() else None])"
+    picks = {"set --drive": lambda at, env: run("studio_file.py", "set", "--drive", at, env=env),
+             "the box": lambda at, env: py(f"import studio_file\nout(studio_file.set_backup_place({str(at)!r}, picked=True))", env),
+             "the report": lambda at, env: py(f"import studio_file\nout(studio_file.use_next({str(at)!r}))", env)}
+    for i, (label, pick) in enumerate(picks.items()):
+        for both in (False, True):          # picked with only the new drive in, and with the old one in beside it
+            base, home, env = world(work, f"p1a{i}{int(both)}")
+            at = base / "Photos"
+            at.mkdir()
+            plug(base, (at, "A"))
+            run("studio_file.py", "set", "--drive", at, env=env)
+            hand_kit(content_home(at, env))
+            old = base / "Old Photos"
+            os.rename(at, old)
+            shutil.copytree(old, at)
+            plug(base, (at, "B"), *([(old, "A")] if both else []))
+            got = pick(at, env)
+            sf = json.loads(rb(home / "studio.json"))
+            check(f"{label}, {'both drives in' if both else 'the new one in'}: the new drive is the photo drive and the Assistant folder's",
+                  got[0] == 0 and sf["drives"]["session_id"] == "B" and sf["posts"]["home"] == str(at / "The Assistant") and sf["posts"]["drive"]["id"] == "B", (got, sf))
+            hand_kit(at / "The Assistant", folder="2026-12-01 New only")
+            os.rename(at, base / "put by")
+            plug(base, (old, "A"))
+            photo(base / "Exports" / "Dog" / "D1.jpg", n=4)
+            was = rb(home / "studio.json")
+            code, text = run("new_shoot.py", "make", base / "Exports" / "Dog", env=env)
+            check("...only the old one in: a plain stop, nothing written on it or in the settings", code != 0 and "Check that its drive is plugged in" in text
+                  and sorted(os.listdir(old / "The Assistant" / "Your Content")) == ["2026-11-01 Fake beach"] and rb(home / "studio.json") == was, text)
+            os.rename(base / "put by", at)
+            plug(base, (at, "B"), (old, "A"))
+            code, text, got = py(ask, env)
+            check("...both back: the new one's post kits", got and got[0] == str(at / "The Assistant") and "2026-12-01 New only" in got[1], text)
+    # the new drive is picked while it is still empty; the folder is copied over later, and only looked at since
+    base, home, env = world(work, "p1ae")
+    at, old = base / "Photos", base / "Old Photos"
+    at.mkdir()
+    plug(base, (at, "A"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    hand_kit(content_home(at, env))
+    os.rename(at, old)
+    at.mkdir()
+    plug(base, (at, "B"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    plug(base, (at, "B"), (old, "A"))
+    code, text, got = py(ask, env)
+    check("a new, empty drive picked: the Assistant folder is still found on the old one", got and got[0] == str(old / "The Assistant"), text)
+    shutil.copytree(old / "The Assistant", at / "The Assistant")
+    code, text, got = py(ask, env)
+    check("...copied over: the new one's", got and got[0] == str(at / "The Assistant"), text)
+    os.rename(at, base / "put by")
+    plug(base, (old, "A"))
+    code, text, got = py(ask, env)
+    check("...and with only the old one in, it is not followed back", got == [str(at / "The Assistant"), None], text)
+    # P1b: the photo drive came back as "Photos 1", since another drive is called Photos and has an Assistant folder too
+    base, home, env = world(work, "p1b")
+    at, now = base / "Photos", base / "Photos 1"
+    at.mkdir()
+    plug(base, (at, "A"))
+    run("studio_file.py", "set", "--drive", at, env=env)
+    hand_kit(content_home(at, env))
+    os.rename(at, now)
+    hand_kit(at / "The Assistant", folder="2020-01-01 Other drive")
+    plug(base, (at, "B"), (now, "A"))
+    was = rb(home / "studio.json")
+    code, text, got = py(ask, env)
+    check("two drives with one name: the post kits on the photo drive on file, as the backups", got == [str(now / "The Assistant"), ["2026-11-01 Fake beach"]] and rb(home / "studio.json") == was, text)
+    photo(base / "Exports" / "Lake" / "L1.jpg", n=3)
+    code, text = run("new_shoot.py", "make", base / "Exports" / "Lake", env=env)
+    check("...a new post kit goes there, and nothing onto the other drive", code == 0 and len(os.listdir(now / "The Assistant" / "Your Content")) == 2
+          and os.listdir(at / "The Assistant" / "Your Content") == ["2020-01-01 Other drive"], text)
+    py("import studio_file\nout(studio_file.follow_drive())", env)
+    code, text, got = py(ask, env)
+    check("...also once a backup has followed the drive", got and got[0] == str(now / "The Assistant"), text)
+    plug(base, (at, "B"))
+    os.rename(now, base / "away")
+    code, text, got = py(ask, env)
+    check("...with the photo drive out: the folder at the path on file, as ever", got and got[0] == str(at / "The Assistant"), text)
+
+
+def p3_kit_record_unreadable(work):
+    print("\nP3. A post kit whose own record can't be read: a plain line and a way on, never a Python error")
+    base, home, env = world(work, "p3")
+    h = content_home(base, env)
+    kit = hand_kit(h)
+    f = kit / ".kit" / "kit.json"
+    good = rb(f)
+    asks = (("kit.py", "show", kit.name), ("reel_page.py", "show", kit.name), ("posting_queue.py", "add", "--kit", kit.name),
+            ("design.py", "open", kit.name), ("design.py", "show", kit.name), ("arrange.py", "open", kit.name, "--piece", "carousel"),
+            ("arrange.py", "apply", kit.name, "--piece", "carousel"), ("kit.py", "rename", kit.name, "--to", "Zed"))
+    line = 'The record of "2026-11-01 Fake beach" is damaged, so I stopped there.'
+    f.write_bytes(good[: len(good) // 2])
+    cut = rb(f)
+    for a in asks:
+        code, text = run(*a, env=env)
+        check(f"damaged, `{a[0]} {a[1]}`: the plain line and the way on, no traceback", code == 1 and line in text and "kit.py mend" in text and "a reel made from the chat" in text and "refused" not in text and "Traceback" not in text and rb(f) == cut, text)
+    at = "?kit=" + kit.name.replace(" ", "%20")
+    got = pages(env, 9861, "/reel.html" + at + "&kind=photos", "/design-state" + at, "/design.html" + at, "/design.html" + at + "&kind=stories",
+                "/arrange.html" + at + "&piece=carousel", "/content/" + kit.name.replace(" ", "%20") + "/Post%20kit.html")
+    check("...the reel page, the designer, the picker and the post kit's page say it too (before: nothing about the record)", len(got) == 6 and all("is damaged, so I stopped there" in x[1] and "Is the drive plugged in" not in x[1] for x in got.values()), {k: (v[0], v[1][-300:]) for k, v in got.items()})
+    if not WINDOWS and os.geteuid() != 0:
+        os.chmod(f, 0)
+        code, text = run("kit.py", "show", kit.name, env=env)
+        code2, text2 = run("kit.py", "mend", kit.name, env=env)
+        os.chmod(f, 0o644)
+        check("it won't open just now: try again, and mend leaves it alone", code == 1 and code2 == 1 and "couldn't be opened just now" in text and "Traceback" not in text + text2 and rb(f) == cut, text + text2)
+    before = {p.relative_to(kit).as_posix(): rb(p) for p in kit.rglob("*") if p.is_file()}
+    code, text = run("kit.py", "mend", kit.name, env=env)
+    after_ = {p.relative_to(kit).as_posix(): rb(p) for p in kit.rglob("*") if p.is_file()}
+    rec = json.loads(rb(f) or b"{}")
+    check("mend: a record that reads, with its photos", code == 0 and rec.get("name") == "Fake beach" and rec.get("date") == "2026-11-01" and len(rec.get("photos") or []) == 8, text + str(rec))
+    check("...and says a reel made from the chat may show as not made", "A reel made from the chat may show as not made" in text and "its reels" not in text, text)
+    check("...the damaged bytes kept, and nothing else changed", cut in [v for k, v in after_.items() if ".damaged-" in k]
+          and all(after_.get(k) == v for k, v in before.items() if k != ".kit/kit.json"), sorted(after_))
+    code, text = run("kit.py", "show", kit.name, env=env)
+    was = rb(f)
+    code2, text2 = run("kit.py", "mend", kit.name, env=env)
+    check("the post kit answers again; mend a second time changes nothing", code == 0 and code2 == 0 and rb(f) == was, text + text2)
+    # from the second save on there is a version before
+    f.write_bytes(good)
+    py(f"""
+import kit
+kit.update_rec(Path({str(kit)!r}), lambda r: r.__setitem__("numbered", 8))
+""", env)
+    check("an ordinary save: the same bytes as ever, and the version before beside it", rb(f) == json.dumps(dict(json.loads(good), numbered=8), indent=1, ensure_ascii=False).encode("utf-8")
+          and rb(kit / ".kit" / "kit.prev.json") == good)
+    f.write_bytes(b'{"name": "Fa')
+    code, text = run("kit.py", "show", kit.name, env=env)
+    check("damaged with a version before: it opens from that one", code == 0 and "Fake" in text, text)
+
+
+def p4_posting_queue_damaged(work):
+    print("\nP4. The posting queue can't be read: the hello still comes, and there is a version before")
+    base, home, env = world(work, "p4")
+    h = content_home(base, env)
+    kit = hand_kit(h)
+    f = home / "posting.json"
+    run("posting_queue.py", "add", "--kit", kit.name, env=env)
+    q1 = rb(f)
+    code, text = run("home.py", "hello", env=env)
+    check("an ordinary hello says nothing of it", code == 0 and "posting_queue" not in text, text)
+    run("posting_queue.py", "interval", "3 a week", env=env)
+    q2 = rb(f)
+    check("a save keeps the version before, and writes what it always wrote", q1 != q2 and rb(home / "posting.prev.json") == q1
+          and q2 == json.dumps(json.loads(q2), indent=1, ensure_ascii=False).encode("utf-8"))
+    f.write_bytes(q2[:40])
+    code, text = run("posting_queue.py", "list", env=env)
+    check("damaged: the version before is used, and that is said", code == 0 and "Not started" in text and "just before it is being used" in text and rb(f) == q2[:40], text)
+    code, text = run("posting_queue.py", "interval", "2 a week", env=env)
+    kept = [rb(p) for p in home.glob("posting.json.damaged-*")] + [rb(p) for p in home.glob("*damaged-*")]
+    check("...the next change puts it right and keeps the damaged one", code == 0 and len(json.loads(rb(f))["pieces"]) == 2 and q2[:40] in kept, text + str(sorted(os.listdir(home))))
+    (home / "posting.prev.json").unlink()
+    f.write_bytes(q2[:40])
+    code, text = run("home.py", "hello", "--mark", env=env)
+    check("damaged with none before: the hello comes, with the plain line (before: STOP and no hello)", code == 0 and '"stage"' in text and "The posting queue can't be read right now" in text, text)
+    code, text = run("posting_queue.py", "list", env=env)
+    check("...a command stops, changes nothing and gives the way on", code == 1 and "could not be read. Nothing changed." in text and "set-aside" in text and rb(f) == q2[:40], text)
+    got = pages(env, 9871, "/home", "/calendar", "/calendar-state")
+    check("...every page still opens (before: the page server would not start)", len(got) == 3 and got["/home"][0] == 200 and got["/calendar"][0] == 200, {k: (v[0], v[1][:200]) for k, v in got.items()})
+    check("...and the calendar and the home page say why it is empty", "The posting queue can" in got.get("/home", (0, ""))[1] and "The posting queue can" in got.get("/calendar", (0, ""))[1])
+    if not WINDOWS and os.geteuid() != 0:
+        os.chmod(f, 0)
+        code, text = run("posting_queue.py", "list", env=env)
+        code2, text2 = run("posting_queue.py", "set-aside", env=env)
+        os.chmod(f, 0o644)
+        check("it won't open just now: try again, and set-aside leaves it alone", code == 1 and "Traceback" not in text + text2 and rb(f) == q2[:40], text + text2)
+    code, text = run("posting_queue.py", "set-aside", env=env)
+    check("set-aside, on their yes: kept beside it, never deleted, and the queue starts again", code == 0 and not f.exists() and q2[:40] in [rb(p) for p in home.glob("*damaged-*")], text)
+    code, text = run("posting_queue.py", "add", "--kit", kit.name, env=env)
+    check("...a post goes in", code == 0 and len(json.loads(rb(f))["pieces"]) == 2, text)
+
+
+def p6_away_is_not_nothing(work):
+    print("\nP6. The drive with the Assistant folder is out: the chat never says there is nothing")
+    base, home, env = world(work, "p6")
+    disk = base / "drive"
+    disk.mkdir()
+    plug(base, (disk, "DISK-1"))
+    content_home(disk, env)
+    asks = ((("single_posts.py", "list"), "No single posts yet."), (("new_kit_box.py", "finish"), "Nothing was cut off."), (("vault.py", "show"), "NO VAULT: there is no vault yet."))
+    for a, none in asks:
+        code, text = run(*a, env=env)
+        check(f"plugged in, `{' '.join(a)}`: as ever", none in text, text)
+    plug(base)
+    os.rename(disk, base / "put by")
+    for a, none in asks:
+        code, text = run(*a, env=env)
+        check(f"away, `{' '.join(a)}`: says the drive is what is missing", code != 0 and none not in text and "Check that its drive is plugged in" in text, text)
+
+
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
     groups = [n42_queue_one_at_a_time, n33_kit_record_writers, n29_records_never_read_as_empty, d24_leftover_partial,
@@ -2569,6 +2844,7 @@ def main():
               t51_a_dead_job_reads_as_dead, n16_rename_the_queue_never_heard,
               r_settle_same_day_name, r_sort_and_look_at_once, r_cut_off_new_shoot, r_shut_folder, r_canva_cut_off,
               r_record_before_done, r_bring_other_photos, r_small_ones,
+              p1_assistant_folder_follows_its_drive, p1a_a_replaced_drive, p3_kit_record_unreadable, p4_posting_queue_damaged, p6_away_is_not_nothing,
               j_settle, j_rename, j_night, j_media, j_copies]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-kits-")).resolve()
     try:

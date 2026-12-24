@@ -130,6 +130,9 @@ OUR_WORDS = {
     "found_ask": ("There is already {found}. Nothing was made. Ask them: use that one, or make a new one? Use it: "
                   "studio_file.py adopt --home \"{home}\", then run this again. A new one, only if they say so: "
                   "posts.py setup --where \"<drive or folder>\" --another"),
+    # the folder on file isn't there, and one is on a drive that is plugged in (the review of Dec 24)
+    "home_elsewhere": (" There is {found}. If that is the same drive under another name, ask them, and on their yes: "
+                       "posts.py setup --home \"{home}\" (nothing is moved or copied)."),
     "library": {".photoslibrary": ("Photos library", "Photos libraries"), ".lrcat": ("Lightroom catalog", "Lightroom catalogs"),
                 ".lrdata": ("Lightroom catalog", "Lightroom catalogs"), ".lrcat-data": ("Lightroom catalog", "Lightroom catalogs"),
                 ".cocatalog": ("Capture One catalog", "Capture One catalogs"), ".cocatalogdb": ("Capture One catalog", "Capture One catalogs")},
@@ -191,13 +194,14 @@ def look_only():
 def home(look=False):
     """The Assistant's folder, from the Studio File. None if never set up. A content folder still carrying an
     earlier name ("Content", "Your content") is renamed to "Your Content" here, once: a rename on the same
-    drive, nothing copied or deleted. look=True (or look_only() before): only a look, nothing is renamed or saved."""
+    drive, nothing copied or deleted. A drive that came back under another name is followed (studio_file.home_today);
+    the new path is saved only by a step that writes (need_home). look=True (or look_only() before): only a look, nothing is renamed or saved."""
     global CONTENT_NAME
     look = look or _LOOK_ONLY
-    p = (studio_file.peek() if look else studio_file.load()).get("posts", {}).get("home")
-    if not p:
+    sf = studio_file.peek() if look else studio_file.load()
+    if not sf.get("posts", {}).get("home"):
         return None
-    h = Path(p)
+    h = studio_file.home_today(sf)              # the path on file; or, its drive plugged in under another name today, there
     if look:
         if _LOOK_ONLY:
             try:
@@ -341,6 +345,7 @@ def setup(where=None, home_path=None, another=False):
     hide(h / ".studio")
     sf = studio_file.load()
     sf["posts"] = {"home": str(h), "made": datetime.now().isoformat(timespec="seconds")}
+    studio_file.keep_home_facts(sf)              # which drive that is, so it is found again under another name
     studio_file.save(sf)
     return h
 
@@ -401,6 +406,18 @@ def kits_on_record(h):
     return False
 
 
+def elsewhere_words():
+    """The Assistant folder on file isn't there: is one on a drive that is plugged in (their drive under another name,
+    with no note of which drive it was)? The line that says so and the way back, or "". A look."""
+    if os.environ.get("STUDIO_HOME") and not os.environ.get("STUDIO_DRIVES_FOR_TESTS"):
+        return ""                                # a test that did not say which drives there are
+    try:
+        row = next((f for f in studio_file.find_existing() if f.get("home")), None)
+    except Exception:  # noqa: BLE001
+        return ""
+    return OUR_WORDS["home_elsewhere"].format(found=row["words"], home=row["home"]) if row else ""
+
+
 def need_home():
     h = home()
     if not h and studio_file.cant_read():
@@ -410,8 +427,9 @@ def need_home():
         say(f"STOP: the {_home_word()} folder isn't set up yet. Run setup first (needs setup).")
         sys.exit(2)
     if not h.is_dir():
-        say(f"STOP: the {_home_word()} folder should be at {h} but it isn't there. Is the drive plugged in?")
+        say(f"STOP: the {_home_word()} folder should be at {h} but it isn't there. Is the drive plugged in?" + elsewhere_words())
         sys.exit(2)
+    studio_file.learn_home_facts()               # its drive's note, once; and its path, when the drive has another name today
     gone = content_gone(h)
     if gone:
         say("STOP: " + gone)
@@ -1643,6 +1661,26 @@ def shown_name(rec, fallback=""):
     return str(n) if isinstance(n, str) and n else str(fallback or "")
 
 
+def kit_rec(d):
+    """A post kit's record for a LIST of them: ({} when it can't be had, how): "ok", "none" (there is no record),
+    "prev" (damaged or missing beside a good version before, which is handed back), "unread" (there, and it can't be
+    read right now, with no version before to use)."""
+    p = Path(d) / ".kit" / "kit.json"
+    try:
+        info = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(info, dict):
+            return info, "ok"
+        how = "unread"
+    except (FileNotFoundError, NotADirectoryError):
+        how = "none"
+    except ValueError:
+        how = "unread"
+    except OSError:
+        return {}, "unread"                     # it would not open: never the one save older
+    state, was = record_file.look(record_file.prev_path(p), dict, 0.0)
+    return (was, "prev") if state == "ok" else ({}, how)
+
+
 def kits(h, vault=False, single=False):
     """Every shoot folder in Your Content, newest first. The vault (v29: the one post kit that draws from every
     shoot; its record says "vault": true) is not a shoot, so it is left out of every list of shoots unless asked
@@ -1662,17 +1700,20 @@ def kits(h, vault=False, single=False):
         info = {}
         if not rec.exists() and (d / ".kit" / "single-post").exists():
             continue                            # a single post still being made (one_video.py's own mark): not a shoot
-        if rec.exists():
-            try:
-                info = json.loads(rec.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                pass
-            if not isinstance(info, dict):      # a record that is not a record: one odd kit never hides the others
-                info = {}
+        info, how = kit_rec(d)                  # a record that can't be read: one odd kit never hides the others
         is_vault = info.get("vault") is True
+        is_single = info.get("single") is True
+        if how in ("unread", "none") and not is_vault:
+            # its record says nothing right now, so what sits beside it does: the library and the Single posts kit are
+            # never listed as an ordinary post kit because of it (Dec 24)
+            try:
+                import vault as vault_mod
+                is_vault = vault_mod._vault_unread(d)
+                is_single = is_single or (how == "unread" and (d / ".kit" / "single-post").exists())
+            except (Exception, SystemExit):  # noqa: BLE001
+                pass
         if is_vault and not vault:
             continue
-        is_single = info.get("single") is True
         if is_single and not single:
             continue
         photos = len([p for p in (d / "Photos").iterdir() if p.is_file() and not p.name.startswith(".")]) if (d / "Photos").is_dir() else 0

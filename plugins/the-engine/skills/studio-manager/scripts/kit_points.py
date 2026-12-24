@@ -277,7 +277,7 @@ def is_pointing(kit, rec=None):
         try:
             rec = json.loads((Path(kit) / ".kit" / "kit.json").read_text(encoding="utf-8"))
         except FileNotFoundError:
-            rec = None
+            rec = posts.kit_rec(kit)[0]             # gone: the version before, as kit.load_rec reads it; {} when there is none
         except (OSError, ValueError):
             rec = None
             try:
