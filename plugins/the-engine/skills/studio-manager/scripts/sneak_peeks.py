@@ -37,6 +37,8 @@ import argparse
 import errno
 import json
 import os
+import re
+import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -45,6 +47,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from where import locate  # noqa: E402
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
+import clips  # noqa: E402  (which files are video clips)
+import record_file  # noqa: E402  (a record that can't be read is said so, never an error)
 import pictures  # noqa: E402  (every small picture, on a Mac or a PC)
 this_computer.utf8_output()
 
@@ -176,27 +180,129 @@ def plan(root, files):
     return todo, upgrade, skipped, problems
 
 
-def make_previews(root, files, studio, size=2000):
+# v26 drive safety (N8): a first-look picture is named for its photo alone (IMG_0010.jpg), so two shoots of one
+# backup whose photos share camera names (the camera started its numbers again) used to share one picture, and
+# the report showed one shoot's photo under the other. Where two shoots share a photo name, each shoot's picture
+# of that name now goes in a folder of the shoot's own (sneak-peeks/<shoot id>/<name>.jpg). Every other picture is
+# exactly where it always was (sneak-peeks/<name>.jpg). preview_path() is the one way to find a picture. The old
+# place is still filled for a shared name too (with the first shoot's picture, as it always was), so a script that
+# does not ask preview_path() shows exactly what it showed before, never nothing.
+SHOOT_FOLDER_OK = re.compile(r"^[A-Za-z0-9_-]{1,40}$")   # a shoot id that is safe as a folder name ("s1", "s2")
+PREVIEWS = "sneak-peeks"
+
+
+def _picture_name(file):
+    return Path(str(file)).stem + ".jpg"
+
+
+def _own_folder(studio, shoot_id):
+    """The folder of a shoot's own first-look pictures, or None when the shoot id is not one to name a folder by."""
+    sid = "" if shoot_id is None else str(shoot_id)
+    return Path(studio) / PREVIEWS / sid if SHOOT_FOLDER_OK.match(sid) else None
+
+
+def _shared_by_another(studio, shoot_id, name):
+    """Does another shoot keep a picture of this name in its own folder? Then the name is one that two shoots
+    share, and a picture of that name in the old place may be the other shoot's."""
+    try:
+        with os.scandir(Path(studio) / PREVIEWS) as it:
+            for d in it:
+                if d.is_dir() and d.name != str(shoot_id) and os.path.isfile(os.path.join(d.path, name)):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def preview_path(studio, shoot_id, file):
+    """Where the first-look picture of one picked photo is (N8): the one way to find it, for every script that
+    shows or moves one. `studio` is the backup's records folder, `shoot_id` the pick's "shoot" (None when there is
+    none), `file` the pick's "file" (only its name is used). Always a Path, whether or not the picture has been
+    made; the caller asks .exists() as before.
+      - the shoot's own folder (sneak-peeks/<shoot id>/<name>.jpg) when the picture is there: the new place, used
+        only where two shoots of the backup share a photo name;
+      - otherwise the old place (sneak-peeks/<name>.jpg), as every backup before v26 and every backup whose shoots
+        share no name has it;
+      - except when another shoot keeps a picture of that name in a folder of its own: then the old place may hold
+        the other shoot's photo, so the answer is this shoot's own place (not there yet) rather than a picture
+        that may be someone else's.
+    A script that moves a picture to follow a renamed photo keeps it in the folder it is in:
+    preview_path(studio, shoot, old_file).with_name(Path(new_file).stem + ".jpg")."""
+    name = _picture_name(file)
+    old = Path(studio) / PREVIEWS / name
+    own = _own_folder(studio, shoot_id)
+    if own is None:
+        return old
+    if (own / name).is_file():
+        return own / name
+    if _shared_by_another(studio, shoot_id, name):
+        return own / name
+    return old
+
+
+def _shared_names(studio):
+    """The picture names two shoots of this backup share, picked or not, from the backup's index (after the sort
+    each shoot is a folder of its own). Empty when no two do, or when the index can't be read."""
+    _state, index = record_file.look(Path(studio) / "index.json")
+    tops = {}
+    for r in (index or {}).get("photos") or []:
+        parts = str(r.get("file") or "").replace("\\", "/").split("/") if isinstance(r, dict) else []
+        if len(parts) > 1 and not clips.is_clip(parts[-1]):
+            tops.setdefault(_name_key(parts[-1]), set()).add(parts[0])
+    return {k for k, folders in tops.items() if len(folders) > 1}
+
+
+def _name_key(file):
+    return this_computer.name_key(_picture_name(file)).casefold()      # drives ignore capitals
+
+
+def make_previews(root, files, studio, size=2000, shoots=None):
     """JPEGs of the sneak peeks for the report: the Mac's own sips, or on a PC the JPEG inside the RAW sized
     with Pillow (pictures.py). 2000 px on the long side, so the click-to-enlarge view on the report is sharp
     on a big screen (about 0.6 s and 400 KB each on a Mac; on a PC never bigger than what the camera stored).
-    Returns (made, names)."""
+    `shoots`, when given, is each file's shoot id (as long as `files`): a picture whose photo name two shoots of
+    the backup share goes in its shoot's own folder (N8), so a later pick never meets the other shoot's picture;
+    every other picture goes where it always has. Returns (made, names)."""
     ok, words = pictures.ready()
     if not ok:
         say(f"No previews of the sneak peeks for the report yet: {words}")
         return 0, []
-    out = studio / "sneak-peeks"
+    out = studio / PREVIEWS
     out.mkdir(parents=True, exist_ok=True)
+    shoots = list(shoots) if shoots is not None and len(shoots) == len(files) else [None] * len(files)
+    shared, in_shoots = _shared_names(studio), {}
+    for f, sid in zip(files, shoots):
+        if _own_folder(studio, sid) is not None:
+            in_shoots.setdefault(_name_key(f), set()).add(str(sid))
     names, made = [], 0
-    for f in files:
+
+    def and_the_old_place(picture):
+        old = out / picture.name
+        if picture == old or old.exists():
+            return
+        part = old.with_name(f".{old.name}.{os.getpid()}.part")
+        try:
+            shutil.copyfile(picture, part)
+            this_computer.rename_new(str(part), str(old))
+        except OSError:
+            pass                            # preview_path() finds the shoot's own either way
+        part.unlink(missing_ok=True)
+
+    for f, sid in zip(files, shoots):
         photo = Path(f) if os.path.isabs(f) else root / f
         dst = out / (photo.stem + ".jpg")
+        own = _own_folder(studio, sid)
+        if own is not None and (_name_key(f) in shared or len(in_shoots.get(_name_key(f), ())) > 1 or (own / dst.name).is_file()):
+            dst = own / dst.name            # two shoots have a photo of this name: each keeps its own picture
+            dst.parent.mkdir(parents=True, exist_ok=True)
         if dst.exists():
             names.append(dst.name)
+            and_the_old_place(dst)
             continue
         if pictures.make_jpeg(photo, dst, size, 82):
             names.append(dst.name)
             made += 1
+            and_the_old_place(dst)
         else:
             why = pictures.why_not(photo)
             say(f"Could not make a preview of {photo.name} (the photo is fine; the report just won't show it)." + (f" {why}" if why else ""))
@@ -248,16 +354,11 @@ def set_aside_dropped(root, studio, files):
 
 def write_log(studio, entry):
     log = studio / "picks-log.json"
-    data = []
-    if log.exists():
-        try:
-            data = json.loads(log.read_text(encoding="utf-8"))
-        except ValueError:
-            data = []
-    data.append(entry)
-    tmp = log.with_name(log.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
-    this_computer.replace(tmp, log)
+    state, data = record_file.look(log, want=list)
+    if state == "busy":
+        raise record_file.Busy(log)
+    # T19: saved whole; a log that is damaged has its bytes kept beside it before a new one takes its place
+    record_file.write_whole(log, (data or []) + [entry], prev=state == "damaged", ensure_ascii=False)
 
 
 MARK_IN_LIGHTROOM = False   # True writes the 'sneak peek' keyword beside each pick again (taken out Nov 23)
@@ -273,6 +374,7 @@ def main():
     a = ap.parse_args()
 
     root, studio = locate(a.night)
+    shoots = None
     if a.files:
         files = a.files
     else:
@@ -282,13 +384,22 @@ def main():
         if not pf.exists():
             say(f"STOP: no sneak peeks to mark ({pf} is not there).")
             return 1
-        files = [p["file"] for p in json.loads(pf.read_text(encoding="utf-8"))["picks"]]
+        try:
+            picks = record_file.read(pf, prev=False)[0]["picks"]
+        except record_file.Busy:
+            say("STOP: " + record_file.BUSY_WORDS)
+            return 1
+        except record_file.Unreadable:
+            say("STOP: " + record_file.UNREADABLE_WORDS)
+            return 1
+        files = [p["file"] for p in picks]
+        shoots = [p.get("shoot") for p in picks]      # N8: which shoot each pick is of, for its picture's place
 
     if not MARK_IN_LIGHTROOM:
         # Since Nov 23 (Nicole and Dustin): the six photos are only a first look on the report. No keyword is
         # written beside any photo. Sidecars an older backup wrote are left exactly where they are.
         if not a.dry_run and not a.no_previews:
-            made, names = make_previews(root, files, studio)
+            made, names = make_previews(root, files, studio, shoots=shoots)
             say(f"Pictures for the report's first look: {len(names)} ({made} new).")
         else:
             say("Nothing to do: the first-look photos are not marked in Lightroom.")
@@ -308,7 +419,7 @@ def main():
     for f, why in skipped:
         say(f"Left alone: {Path(f).name} ({why}).")
     if not a.dry_run and not a.no_previews:
-        made, names = make_previews(root, files, studio)
+        made, names = make_previews(root, files, studio, shoots=shoots)
         say(f"Previews for the report: {len(names)} ({made} new) in the records' sneak-peeks folder.")
     if not todo and not upgrade:
         say("Nothing to mark.")
