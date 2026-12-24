@@ -21,17 +21,29 @@ on the code before the fix, and one per entry for the ordinary day (what its "St
        tell" is None, never (0, 0).
   N18  another partition of the photo drive is not offered for a second copy, and is refused.
 
+  And the halves of other lanes' entries that live in second_copy.py:
+  D5   a drive the computer names a card reader for is listed with one line, and takes a copy only after a yes.
+  D7   the drive is asked once to write everything down before the copy is recorded as made.
+  D8   changed_in_place: photos saved again by the photographer are told from damaged ones.
+  D12  a rename that finished with a note no longer blocks a second copy; one that is half done still does.
+  D21  on a drive that tells capital letters apart, a rename never writes over another file.
+  T15  an accented name the drive spells its own way is still "in place".
+  T22  the computer's own disk is full: said before anything is written.
+  T32  a file over 4 GB and a FAT32 drive: the drive is said to be the reason.
+
 Everything is pretend, as in second_copy_check.py (whose helpers are used): a scratch STUDIO_HOME, pretend drives
 handed to the scripts through STUDIO_DRIVES_FOR_TESTS (the drives really plugged in are never looked at), a
 pretend card, one whole pretend backup made by night.py itself. No browser, no page server.
 
-    python3 tests/drive_safety_second_check.py [t38 t39 t7 d15 d20 d22 d2 t1 t34 n18]
+    python3 tests/drive_safety_second_check.py [t38 t39 t7 d15 d20 d22 d2 t1 t34 n18 d5 d7 d8 d12 d21 t15 t22 t32]
 """
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
@@ -57,6 +69,9 @@ CANT = "I can't read this second copy's own record right now"
 #   pull N <drive>           that drive's folder goes away just before the Nth file rename on it
 #   cant-read 0 <file>       that one file will not read the first time it is asked (a bad spot on the disk)
 #   renumbers 0 ""           a drive that gives a file a new number when it is renamed: identity proves nothing there
+#   flush 0 ""               each flush of a drive is printed, with whether the backup's list names a second copy by then
+#   flush-pull 0 <drive>     that drive's folder goes away while it is being flushed
+#   standing 0|1 ""          rename_shoot.standing (the rename lane's) answers "nothing stands" (0) or that something does (1)
 #   count-reads 0 <drive>    nothing is changed; how many files on that drive were read in full is printed (READS n)
 DRIVER = r'''
 import os, sys
@@ -105,6 +120,20 @@ elif how == "cant-read":
 elif how == "renumbers":
     real_proved = second_copy.proved
     second_copy.proved = lambda path, ident, entry: real_proved(path, None, entry)
+elif how in ("flush", "flush-pull"):
+    import json
+    real_flush = this_computer.flush_drive
+    def flush_drive(path):
+        m = json.load(open(os.path.join(sys.argv[1], "manifest.json"), encoding="utf-8"))
+        sys.stderr.write("FLUSH made=%s there=%s\n" % (bool(m.get("second")), os.path.exists(str(path))))
+        if how == "flush-pull":
+            os.rename(extra, extra + " (pulled out)")
+            return False
+        return real_flush(path)
+    this_computer.flush_drive = flush_drive
+elif how == "standing":
+    import rename_shoot
+    rename_shoot.standing = lambda studio: ["a photo still can't be proved"] if n else []
 elif how == "count-reads":
     import atexit
     real_sha = backup.sha256_of
@@ -222,7 +251,7 @@ def pieces():
     w = second_copy.OUR_WORDS
     new = ("record_unreadable", "record_unreadable_made", "follow_dropped", "follow_dropped_why", "follow_not_here",
            "follow_not_here_why", "rechecking", "lost_some", "lost_all", "resized", "lost_elsewhere", "unproved_made", "and_more",
-           "culled", "culled_rest", "same_device")
+           "culled", "culled_rest", "same_device", "in_reader", "in_reader_say", "settling", "too_big")
     check("the new lines are in second_copy.py's own table of our words, none holds a path, and none says 'your assistant'",
           all(k in w for k in new) and not any("/" in w[k] or "\\" in w[k] or "your assistant" in w[k].lower() for k in new if k in w),
           str([k for k in new if k not in w]))
@@ -1078,9 +1107,309 @@ def n18(b, to):
     check("ordinary: a separate drive takes the copy", code == 0 and fx.in_line(b, to)[0], out[-300:])
 
 
+# ---------------------------------------------------------------- the halves of other lanes' entries
+
+def ask(b, code, *args):
+    """What a few lines of Python with second_copy as s answer, as JSON (a fresh process, the pretend world)."""
+    c, out = sc.py("import json, sys, second_copy as s; print(json.dumps({'got': " + code + "}))", *args, env=b["env"])
+    return last_json(out).get("got", out[-300:])
+
+
+def d5(b, to):
+    print("D5  A drive in a card reader takes a second copy only after one plain yes")
+    restore(b, "sorted")
+    plain = ask(b, "s.offered_drives(sys.argv[1])", b["records"])
+    check("ordinary: a row is path, name and free, as it always was", plain and all(set(r) == {"path", "name", "free"} for r in plain), str(plain))
+    lexar = sc.new_drive(b, "LEXAR")
+    blank = sc.new_drive(b, "Untitled")
+    got = rows(b)
+    for r in got:
+        if r["name"] == "LEXAR":
+            r.update({"removable": True, "id": "ID-LEXAR"})
+    set_rows(b, got)
+    listed = {r["name"]: r for r in ask(b, "s.offered_drives(sys.argv[1])", b["records"])}
+    check("the drive in the reader is still listed, and asks for a press, with the line to show beside it",
+          listed.get("LEXAR", {}).get("confirm") is True and listed["LEXAR"].get("line", "").startswith("LEXAR is in a card reader."), str(listed))
+    check("ordinary: LaCie, and a drive only called Untitled, are listed with nothing asked", all("confirm" not in listed[x] for x in ("LaCie", "Untitled")), str(listed))
+    code, out = sc.second(b, lexar, "--json")
+    check("without a yes: refused before a byte, in plain words that say the way on",
+          code == 2 and last_json(out).get("state") == "in_reader" and "tell the Assistant" in last_json(out).get("words", "") and not any(lexar.iterdir()), out[-300:])
+    code, out = sc.second(b, lexar, "--check", "--asked", "--json")
+    check("a check with the yes says ready, and remembers nothing", code == 0 and "confirm" in {r["name"]: r for r in ask(b, "s.offered_drives(sys.argv[1])", b["records"])}["LEXAR"], out[-300:])
+    code, out = sc.second(b, lexar, "--asked", "--json")
+    check("with the yes: the copy is made", code == 0 and fx.in_line(b, lexar)[0], out[-300:])
+    check("and it is asked once: the drive is remembered, by its own ID",
+          "confirm" not in {r["name"]: r for r in ask(b, "s.offered_drives(sys.argv[1])", b["records"])}["LEXAR"])
+    # a drive with no ID of its own can't be remembered: the yes still holds for the copy it was given for
+    restore(b, "sorted")
+    lexar = sc.new_drive(b, "LEXAR")
+    got = rows(b)
+    got[-1]["removable"] = True
+    set_rows(b, got)
+    code, out = driven(b, "kill-after-copy", 5, "", b["records"], "--to", lexar, "--asked")
+    check("(a drive with no ID of its own: the copy starts on their yes, and is killed part way)", "KILLED" in out and record(b).get("files"), out[-300:])
+    code, out = sc.second(b, lexar, "--json")
+    check("carrying that very copy on asks nothing again", code == 0 and fx.in_line(b, lexar)[0], out[-300:])
+    # a memory card is a memory card, yes or no
+    restore(b, "sorted")
+    card2 = sc.new_drive(b, "EOS_DIGITAL")
+    (card2 / "DCIM" / "100CANON").mkdir(parents=True)
+    code, out = sc.second(b, card2, "--asked", "--json")
+    check("a drive that looks like a card is refused whatever was said", code == 2 and last_json(out).get("state") == "onto_card"
+          and [x.name for x in card2.iterdir()] == ["DCIM"], out[-300:])
+    got = rows(b)
+    got[-1]["id"] = "ID-MINE"
+    set_rows(b, got)
+    code, out = t.run("studio_file.py", "set", "--mine", card2, env=b["env"])
+    code, out2 = sc.second(b, card2, "--json")
+    check("unless they said that very drive is theirs (set --mine)", code == 0 and fx.in_line(b, card2)[0], (out + out2)[-400:])
+    code, out = sc.second(b_restored(b, "sorted"), to, "--json")
+    check("ordinary: an ordinary drive takes the copy with nothing asked", code == 0 and fx.in_line(b, to)[0], out[-300:])
+
+
+def d7(b, to):
+    print("D7  The drive is asked to write everything down before the copy is called made")
+    restore(b, "sorted")
+    code, out = driven(b, "flush", 0, "", b["records"], "--to", to)
+    said = [x for x in out.splitlines() if x.startswith("FLUSH")]
+    check("once, on a place that is there, before the backup's list says there is a second copy", code == 0 and said == ["FLUSH made=False there=True"], f"{said} {out[-300:]}")
+    check("with one plain line before it", "Making sure everything is written to LaCie..." in out)
+    check("and the page's own line at the end is as it was", record(b).get("line", "").startswith("Second copy made on LaCie"), record(b).get("line"))
+    restore(b, "sorted")
+    code, out = driven(b, "flush-pull", 0, to, b["records"], "--to", to)
+    check("a drive that goes away at that moment: the copy is stopped, never made", code == 3 and not sc.manifest(b).get("second")
+          and record(b).get("state") == "stopped" and "stopped answering" in record(b).get("line", ""), out[-300:])
+    os.rename(str(to) + " (pulled out)", to)
+    code, out = sc.second(b, to)
+    check("and once it is back the copy is finished", code == 0 and fx.in_line(b, to)[0], out[-300:])
+
+
+def changed(b, card=None):
+    return ask(b, "s.changed_in_place(sys.argv[1], sys.argv[2], sys.argv[3] or None) if hasattr(s, 'changed_in_place') else 'not built'",
+               b["drive"], b["records"], card or "")
+
+
+def d8(b, to):
+    print("D8  Photos saved again, and photos that are damaged")
+    restore(b, "sorted")
+    none = {"saved_again": 0, "damaged": 0}
+    check("ordinary: every photo as it was copied: neither", changed(b) == none and changed(b, b["card"]) == none, f"{changed(b)} {changed(b, b['card'])}")
+    pics = sorted(p for p in b["drive"].rglob("*.JPG") if ".studio" not in p.parts)
+    before = os.stat(pics[0])
+    pics[0].write_bytes(pics[0].read_bytes() + b" edited")            # saved in place, now
+    check("one saved in place by an editing program: saved again, card in or out",
+          changed(b) == changed(b, b["card"]) == {"saved_again": 1, "damaged": 0}, f"{changed(b)} {changed(b, b['card'])}")
+    before = os.stat(pics[1])
+    pics[1].write_bytes(pics[1].read_bytes()[:40])
+    os.utime(pics[1], ns=(before.st_atime_ns, before.st_mtime_ns))
+    check("one cut short with its time unchanged: damaged, card in or out",
+          changed(b) == changed(b, b["card"]) == {"saved_again": 1, "damaged": 1}, f"{changed(b)} {changed(b, b['card'])}")
+    os.utime(pics[1], ns=(before.st_atime_ns, before.st_mtime_ns + 7200 * 10 ** 9))
+    check("the same, read two hours off (a drive that keeps wall-clock times, after a trip): still damaged",
+          changed(b) == changed(b, b["card"]) == {"saved_again": 1, "damaged": 1}, f"{changed(b)} {changed(b, b['card'])}")
+    pics[2].write_bytes(b"")
+    check("an empty one is damaged whatever its time says", changed(b) == {"saved_again": 1, "damaged": 2}, str(changed(b)))
+    os.rename(pics[3], b["base"] / "gone.jpg")
+    check("one that is not there is not counted here (not_in_place's)", changed(b) == {"saved_again": 1, "damaged": 2} and places(b)["in"][0] == 1)
+    check("a look only: nothing was put right or changed", pics[2].stat().st_size == 0 and pics[1].stat().st_size == 40)
+    for body in (b"", b"{ cut sho", json.dumps({"files": {}}).encode()):
+        restore(b, "sorted")
+        (b["records"] / "manifest.json").write_bytes(body)
+        (b["records"] / "manifest.prev.json").unlink() if (b["records"] / "manifest.prev.json").exists() else None
+        check("the list of files can't be read, or is empty: can't tell (None)", changed(b) is None, str(changed(b)))
+    restore(b, "sorted")
+    ids = [s["id"] for s in json.loads((b["records"] / "shoots.json").read_text(encoding="utf-8"))["shoots"]][:2]
+    t.run("join_shoots.py", b["records"], "--shoots", *ids, "--name", "Whole day", env=dict(b["env"], STUDIO_JOIN_CUT_FOR_TESTS="moves:3"))
+    check("a join is part way: can't tell (None)", changed(b) is None, str(changed(b)))
+    restore(b, "sorted")
+    m = json.loads((b["records"] / "manifest.json").read_text(encoding="utf-8"))
+    m.pop("finished")
+    (b["records"] / "manifest.json").write_text(json.dumps(m, indent=1), encoding="utf-8")
+    pics[0].write_bytes(b"x")
+    check("no finish on record and a time that proves nothing: can't tell (None), never 'saved again'", changed(b) is None, str(changed(b)))
+
+
+def d12(b, to):
+    print("D12  A rename that was finished later, with a note about it")
+    restore(b, "sorted")
+    log = b["records"] / "rename-log.json"
+    good = json.loads(log.read_text(encoding="utf-8"))
+    noted = json.loads(json.dumps(good))
+    noted["renames"][-1]["problems"] = ["one photo was saved again since the backup"]
+    log.write_text(json.dumps(noted), encoding="utf-8")
+    code, out = driven(b, "standing", 0, "", b["records"], "--to", to, "--check", "--json")
+    check("nothing stands from it any more: a second copy can be made", code == 0 and last_json(out).get("state") == "ready", out[-300:])
+    code, out = driven(b, "standing", 1, "", b["records"], "--to", to, "--check", "--json")
+    check("something still stands: refused, as before", code == 2 and last_json(out).get("state") == "mid_rename", out[-300:])
+    half = json.loads(json.dumps(good))
+    half["renames"][-1].pop("finished")
+    log.write_text(json.dumps(half), encoding="utf-8")
+    code, out = driven(b, "standing", 0, "", b["records"], "--to", to, "--check", "--json")
+    check("a rename that is half done is refused whatever stands", code == 2 and last_json(out).get("state") == "mid_rename", out[-300:])
+    log.write_text(json.dumps(noted), encoding="utf-8")
+    (b["records"] / "join-log.json").write_text(json.dumps({"joins": [{"moves": []}]}), encoding="utf-8")
+    code, out = driven(b, "standing", 0, "", b["records"], "--to", to, "--check", "--json")
+    check("and a join that is half done is not missed behind it", code == 2 and last_json(out).get("state") == "mid_join", out[-300:])
+    (b["records"] / "join-log.json").write_bytes(b"{ cut sho")
+    code, out = driven(b, "standing", 0, "", b["records"], "--to", to, "--check", "--json")
+    check("nor is a join log that can't be read", code == 2 and last_json(out).get("state") in ("mid_rename", "mid_join", "unsorted"), out[-300:])
+
+
+def a_disk(work, name, fs):
+    """A small disk of its own kind, in a file, attached inside the test's own folder (a Mac only, never under
+    /Volumes). (its folder, a function that takes it away), or (None, None)."""
+    if sys.platform != "darwin":
+        return None, None
+    img, at = work / f"{name}.sparseimage", work / f"mnt {name}"
+    at.mkdir()
+    try:
+        subprocess.run(["hdiutil", "create", "-size", "60m", "-type", "SPARSE", "-fs", fs, "-volname", name, str(img)],
+                       check=True, capture_output=True, timeout=90)
+        subprocess.run(["hdiutil", "attach", str(img), "-nobrowse", "-noautoopen", "-mountpoint", str(at)], check=True, capture_output=True, timeout=90)
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+
+    def away():
+        for more in ([], [], ["-force"]):
+            if subprocess.run(["hdiutil", "detach", str(at), *more], capture_output=True, timeout=90).returncode == 0:
+                return
+            time.sleep(1)
+    return at, away
+
+
+def follow_now(b):
+    return t.run("second_copy.py", "follow", b["records"], "--json", env=b["env"])
+
+
+def d21(b, to):
+    print("D21  A drive that tells capital letters apart")
+    import second_copy
+    names, d = second_copy.Names(), b["base"]
+    names.dirs = {str(d): {"x.jpg": ["x.JPG", "X.JPG"], "y.jpg": ["y.JPG"]}}
+    check("Names: two listed spellings are two files, one listed spelling is one",
+          hasattr(names, "apart") and names.apart(d / "x.JPG", d / "X.JPG") and not names.apart(d / "y.JPG", d / "Y.JPG")
+          and names.has(d / "X.JPG") == "X.JPG" and names.has(d / "Y.JPG") == "y.JPG" and not names.exact(d / "Y.JPG"))
+    at, away = a_disk(b["base"].parent, "Caps", "Case-sensitive APFS")
+    if not at:
+        sc.SKIPPED.append("D21 on a real case-sensitive disk")
+        print("  SKIP  D21 on a real case-sensitive disk   [none can be made here]", flush=True)
+        return
+    try:
+        restore(b, "sorted")
+        row = dict(rows(b)[-1], path=str(at), name="Caps", shown="Caps", id=None)
+        set_rows(b, rows(b) + [row])
+        env = b["env"]
+        code, out = t.run("rename_shoot.py", b["records"], "--shoot", "s2", "--files", "garcia", env=env)
+        code, out = sc.second(b, at)
+        folder = at / shoot_folder(b, "s2")
+        check("(a copy on it, one shoot's files called garcia_0001 and on)", code == 0 and sorted(x.name for x in folder.iterdir())[0].startswith("garcia_0001"), out[-300:])
+        # both ways round: which of the two spellings the folder lists last decided what the old code did
+        for was, new in (("garcia", "Garcia"), ("Garcia", "garcia")):
+            ours_then = {x.name: x.read_bytes() for x in folder.iterdir()}
+            for x in list(ours_then):
+                (folder / x.replace(was, new)).write_bytes(b"their own file, nothing to do with the backup")
+            code, out = t.run("rename_shoot.py", b["records"], "--shoot", "s2", "--files", new, env=env)
+            code, out = follow_now(b)
+            now = {x.name: x.read_bytes() for x in folder.iterdir()}
+            check(f"{was} to {new}: their files under the new spelling are not written over, and every file of the copy is as it was",
+                  all(now.get(k) == v for k, v in ours_then.items()) and sum(v.startswith(b"their own") for v in now.values()) == len(ours_then), str(sorted(now)))
+            check("and it is said that something is in the way", code == 1 and last_json(out).get("state") == "problem"
+                  and "something else already has a name" in last_json(out).get("words", ""), out[-300:])
+            for x in folder.iterdir():
+                if x.name.startswith(new):
+                    x.unlink()
+            code, out = follow_now(b)
+            check("once they are gone the copy takes the new capitals, on this drive too", code == 0 and fx.in_line(b, at)[0]
+                  and all(x.name.startswith(new) for x in folder.iterdir()), out[-300:])
+        # a whole folder that only changes its capitals, with a folder of theirs under that spelling
+        for kind in ("a folder of theirs with a file in it", "an empty folder of theirs"):
+            name = json.loads((b["records"] / "shoots.json").read_text(encoding="utf-8"))
+            s2 = next(s for s in name["shoots"] if s["id"] == "s2")
+            was = s2["folder"]
+            new = was.swapcase()
+            (at / new).mkdir()
+            if "file" in kind:
+                (at / new / "theirs.txt").write_bytes(b"theirs")
+            os.rename(b["drive"] / was, b["drive"] / new)
+            for rec in ("shoots.json", "index.json", "sort-log.json", "rename-log.json"):
+                p = b["records"] / rec
+                p.write_text(p.read_text(encoding="utf-8").replace(was + "/", new + "/").replace(f'"{was}"', f'"{new}"'), encoding="utf-8")
+            shown = lambda: {k: v for k, v in sc.tree(at).items() if not k.startswith(".")}  # noqa: E731
+            then = shown()
+            code, out = follow_now(b)
+            check(f"{kind}, under the shoot's new spelling: nothing on the drive is moved", code == 1 and shown() == then and (at / new).is_dir(), out[-300:])
+            shutil.rmtree(at / new)
+            code, out = follow_now(b)
+            check("and once it is gone the copy's folder takes the new capitals", code == 0 and new in os.listdir(at) and was not in os.listdir(at), out[-300:])
+    finally:
+        sc.follow_job_done(b)
+        away()
+    restore(b, "copied")
+    code, out = t.run("rename_shoot.py", b["records"], "--shoot", "s1", "--name", "RENAMED beach", env=b["env"])
+    code, out = follow_now(b)
+    check("ordinary: a rename that only changes capitals, on an ordinary drive, is followed as before", code == 0 and fx.in_line(b, to)[0], out[-300:])
+
+
+def t15(b, to):
+    print("T15  An accented name the drive spells its own way")
+    at, away = a_disk(b["base"].parent, "Old", "HFS+")
+    if not at:
+        sc.SKIPPED.append("T15 on a real Mac OS Extended disk")
+        print("  SKIP  T15 on a real Mac OS Extended disk   [none can be made here]", flush=True)
+        return
+    try:
+        st = at / ".studio" / "x"
+        (at / "Caf\u00e9").mkdir()
+        st.mkdir(parents=True)
+        (at / "Caf\u00e9" / "Zo\u00eb.JPG").write_bytes(b"12345")
+        listed = os.listdir(at / "Caf\u00e9")
+        rel = "Caf\u00e9/Zo\u00eb.JPG"
+        files = {"Zo\u00eb.JPG": {"size": 5, "sha256": "x"}}
+        (st / "manifest.json").write_text(json.dumps({"finished": "2026-12-01T10:00:00", "files": files}), encoding="utf-8")
+        (st / "index.json").write_text(json.dumps({"photos": [{"original": "Zo\u00eb.JPG", "file": rel}]}), encoding="utf-8")
+        check("(the drive lists the name in another spelling than the record's)", listed and listed != ["Zo\u00eb.JPG"], str(listed))
+        check("the photo is in place, not gone", ask(b, "s.not_in_place(sys.argv[1], sys.argv[2])", at, st) == [0, 1], str(ask(b, "s.not_in_place(sys.argv[1], sys.argv[2])", at, st)))
+        os.rename(at / rel, at / "Caf\u00e9" / "zo\u00eb.JPG")
+        check("ordinary: another name (other capitals) is still not that file", ask(b, "s.not_in_place(sys.argv[1], sys.argv[2])", at, st) == [1, 1])
+    finally:
+        away()
+
+
+def t22(b, to):
+    print("T22  The computer's own disk is full")
+    restore(b, "sorted")
+    code, out = sc.second(b, to, "--json", env=dict(b["env"], STUDIO_OWN_DISK_FREE_FOR_TESTS="1000000"))
+    check("said in plain words before anything is written", code == 2 and last_json(out).get("state") == "disk_full" and "own disk is full" in last_json(out).get("words", "")
+          and not any(to.iterdir()) and not rec_path(b).exists(), out[-300:])
+    code, out = sc.second(b, to, "--check", "--json", env=dict(b["env"], STUDIO_OWN_DISK_FREE_FOR_TESTS=str(60 * 1024 ** 2)))
+    check("ordinary: with room there nothing is said", code == 0 and last_json(out).get("state") == "ready", out[-300:])
+
+
+def t32(b, to):
+    print("T32  A file over 4 GB and a drive that can't hold one")
+    restore(b, "sorted")
+    got = rows(b)
+    next(r for r in got if r["name"] == "LaCie")["format"] = "FAT32"
+    set_rows(b, got)
+    code, out = sc.second(b, to, "--check", "--json")
+    check("ordinary: a FAT32 drive and no such file: ready", code == 0 and last_json(out).get("state") == "ready", out[-300:])
+    m = json.loads((b["records"] / "manifest.json").read_text(encoding="utf-8"))
+    key = next(k for k in m["files"] if k.endswith(".JPG"))
+    m["files"][key]["size"] = 6 * GB
+    (b["records"] / "manifest.json").write_text(json.dumps(m, indent=1), encoding="utf-8")
+    code, out = sc.second(b, to, "--json")
+    check("a 6 GB file: refused before a byte, and the drive is said to be the reason", code == 2 and last_json(out).get("state") == "too_big"
+          and last_json(out).get("words", "").startswith("LaCie is formatted in a way") and not any(to.iterdir()), out[-300:])
+    next(r for r in got if r["name"] == "LaCie")["format"] = "exFAT"
+    set_rows(b, got)
+    code, out = sc.second(b, to, "--check", "--json")
+    check("ordinary: a drive with no such limit is never refused for it", last_json(out).get("state") != "too_big", out[-300:])
+
+
 # ---------------------------------------------------------------- all of it
 
-PARTS = {"t38": t38, "t39": t39, "t7": t7, "d15": d15, "d20": d20, "d22": d22, "d2": d2, "t1": t1, "t34": t34, "n18": n18}
+PARTS = {"t38": t38, "t39": t39, "t7": t7, "d15": d15, "d20": d20, "d22": d22, "d2": d2, "t1": t1, "t34": t34, "n18": n18,
+         "d5": d5, "d7": d7, "d8": d8, "d12": d12, "d21": d21, "t15": t15, "t22": t22, "t32": t32}
 
 
 def main():

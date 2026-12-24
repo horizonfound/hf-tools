@@ -61,6 +61,8 @@ that name"; no two files are ever on record at one place), and for one stopped b
 --replace-lost   the drive the second copy is on is lost or dead: make a new one here (only after their plain yes).
           A copy whose drive IS plugged in needs no such word: what is missing from it is copied again, and when none
           of it is left a new one is made, there or on another drive (D2)
+--asked   the drive is in a card reader and they have said it is theirs and never formatted (D5: the panel's press, or
+          a plain yes in the chat): remembered for that drive when it has an ID of its own, and taken for this copy
 --always  only with REMEMBER_SECOND on: save this place as the second copy for every backup. Off since Nov 23
           (Nicole: the second drive is asked each time), so the option is taken and nothing is saved
 
@@ -225,6 +227,15 @@ OUR_WORDS = {
     # N18: another partition of the drive the photos are on
     "same_device": ("That is the same drive as your photos, under a second name. A copy there would not be a "
                     "second place. Pick a different drive."),
+    # D5: the computer itself names a card reader (or a card slot) for that drive, and nobody has said yes to it yet.
+    # The first line is the panel's, beside the drive; the second is added when the copy is asked for without a yes.
+    "in_reader": "{drive} is in a card reader. Use it for your second copy only if it is a drive you never format.",
+    "in_reader_say": " If it is, tell the Assistant.",
+    # D7: said (in the run's own lines, not on the page) before the drive is asked to write down all it was handed
+    "settling": "Making sure everything is written to {drive}...",
+    # T32: a drive in the old FAT32 format
+    "too_big": ("{drive} is formatted in a way that can't hold a file over 4 GB, and one file in this backup is {size}. "
+                "Pick another drive."),
 }
 
 
@@ -478,10 +489,25 @@ def free_words(gb):
     return f"{gb / 1000:.1f} TB free" if gb >= 1000 else f"{gb:,} GB free"
 
 
+def in_reader(place):
+    """(D5) The line to show beside a drive the computer itself names a card reader for, until they have said once that
+    it is a drive of theirs (studio_file.mark_asked, or mark_mine); else None. A drive that is only blank, small
+    or called Untitled is not asked about."""
+    import studio_file
+    v = volume_of(place)
+    if not v or v.get("system") or this_computer.removable(v) is not True:
+        return None
+    if studio_file.asked(v["path"]) or studio_file.mine(v["path"]):
+        return None
+    return OUR_WORDS["in_reader"].format(drive=v.get("shown") or v.get("name") or "That drive")
+
+
 def offered_drives(studio):
     """The drives a second copy of this backup could go on, for the report's panel: every drive plugged in
     (studio_file.drives(): never the computer's own disk, a memory card or Time Machine), leaving out the drive
-    the photos are on and the card. Each {"path", "name", "free"}; the page is only ever given name and free."""
+    the photos are on and the card. Each {"path", "name", "free"}; the page is only ever given name and free. A
+    drive in a card reader that they have not said yes to (D5) also has "confirm": True and "line", the one plain
+    line to show beside it: the press on it is their yes, and the copy is then started with --asked."""
     import studio_file
     studio = Path(studio)
     manifest = read_json(studio / "manifest.json", {}) or {}
@@ -496,7 +522,11 @@ def offered_drives(studio):
             continue
         if manifest.get("source") and within(manifest["source"], d["path"]):
             continue
-        out.append({"path": d["path"], "name": str(d["name"]), "free": free_words(int(d.get("free_gb") or 0))})
+        row = {"path": d["path"], "name": str(d["name"]), "free": free_words(int(d.get("free_gb") or 0))}
+        line = in_reader(d["path"]) if d.get("maybe_card") else None
+        if line:
+            row.update({"confirm": True, "line": line})
+        out.append(row)
     return out
 
 
@@ -750,11 +780,92 @@ def not_in_place(root, studio):
 
 
 def _is_file_exactly(path):
-    """Is there a file with exactly this name (the folder's own listing, never a case-blind look)?"""
+    """Is there a file with exactly this name (the folder's own listing, never a case-blind look)? A drive may
+    spell an accent its own way (T15: "\u00e9" kept as one letter comes back from a Mac OS Extended drive as e and an
+    accent): when the drive answers to the name and lists it in the other spelling, that is the file."""
     try:
-        return path.is_file() and path.name in os.listdir(path.parent)
+        if not path.is_file():
+            return False
+        names = os.listdir(path.parent)
     except OSError:
         return False
+    return path.name in names or this_computer.name_key(path.name) in {this_computer.name_key(n) for n in names}
+
+
+HOUR = 3600
+TIME_SLACK = 2.0        # seconds: a FAT drive keeps a file's time to the nearest two
+
+
+def _same_time(a, b):
+    """Are two file times the same moment? Within two seconds, or whole hours apart (up to 14): a card or a drive
+    that keeps its times as the clock on the wall read them gives other hours after a trip or a clock change."""
+    d = abs(a - b)
+    return d <= 14 * HOUR + TIME_SLACK and min(d % HOUR, HOUR - d % HOUR) <= TIME_SLACK
+
+
+def changed_in_place(root, studio, card=None):
+    """(D8) Of this backup's files that are where they belong on the photo drive at another size than the backup
+    recorded: {"saved_again": how many the photographer has saved again since (the file's time changed, and to
+    one after the backup finished), "damaged": how many nobody saved (the file is empty, or its time is still the
+    one it was copied with, by the card's own file when `card`, the top of the card, is given and by the time the
+    sort put on record)}. A file whose time is not later than the backup is never taken for an edit.
+
+    None when it can't be told: the list of files can't be read or is empty, a join or a rename is part way, a
+    folder would not list, or a file's time says nothing because the backup's own finish is not on record. A look
+    only: names, sizes and times; nothing is read or changed. A file that is not there at all is not_in_place's."""
+    root, studio = Path(root), Path(studio)
+    try:
+        manifest, _ = record_file.read(studio / "manifest.json")
+    except OSError:
+        return None
+    files = (manifest or {}).get("files")
+    if not isinstance(files, dict) or not files or not _log_state(studio) or join_in_hand(studio):
+        return None
+    try:
+        finished = datetime.fromisoformat(str(manifest.get("finished"))).timestamp()
+    except (ValueError, OverflowError, OSError):
+        finished = None
+    copied = {}             # the time each file had when the sort moved it (its copy still had the card's)
+    for m in (read_json(studio / "sort-log.json", {}) or {}).get("moves", []):
+        if isinstance(m, dict) and isinstance(m.get("ident"), list) and len(m["ident"]) == 3:
+            copied[m.get("from")] = m["ident"][2] / 1e9
+    view, names = main_view(root, studio, list(files)), Names()
+    out, unsure = {"saved_again": 0, "damaged": 0}, False
+    for key, entry in files.items():
+        cands = [root / rel for rel in view["places"].get(key, [])] + [studio / "from-the-card" / Path(*key.split("/"))]
+        if studio.name == "_studio":
+            cands.append(root / Path(*key.split("/")))
+        # the likeliest place that has it, and no other: an older log may name a place another photo has since taken
+        at = next((c for c in cands if names.exact(c)), None)
+        if at is None:
+            continue
+        try:
+            st = os.stat(at)
+        except OSError:
+            unsure = True
+            continue
+        if st.st_size == entry.get("size"):
+            continue
+        if st.st_size == 0:
+            out["damaged"] += 1
+            continue
+        known = [copied[key]] if key in copied else []
+        if card is not None:
+            try:
+                known.append(os.stat(Path(card) / Path(*key.split("/"))).st_mtime)
+            except OSError:
+                pass
+        if any(_same_time(st.st_mtime, x) for x in known):
+            out["damaged"] += 1
+        elif finished is None:
+            unsure = True
+        elif st.st_mtime >= finished:
+            out["saved_again"] += 1
+        else:
+            out["damaged"] += 1
+    if names.failed or (unsure and not out["damaged"]):
+        return None
+    return out
 
 
 def mirror_rel(loc, view, mirror_name):
@@ -783,7 +894,10 @@ class Names:
         k = str(folder)
         if k not in self.dirs:
             try:
-                self.dirs[k] = {fold(n): n for n in os.listdir(folder)}
+                got = {}
+                for n in os.listdir(folder):
+                    got.setdefault(fold(n), []).append(n)
+                self.dirs[k] = got
             except (FileNotFoundError, NotADirectoryError):
                 self.dirs[k] = None          # no such folder (yet)
             except OSError:
@@ -799,9 +913,23 @@ class Names:
         return self.of(top) is not None and not self.failed
 
     def has(self, path):
-        """The name, as it is spelled there, of whatever holds this name in its folder (in any spelling), or None."""
+        """The name, as it is spelled there, of whatever holds this name in its folder (in any spelling), or None.
+        On a drive that tells capital letters apart more than one may: this very spelling when it is there."""
         path = Path(path)
-        return (self.of(path.parent) or {}).get(fold(path.name))
+        got = (self.of(path.parent) or {}).get(fold(path.name)) or []
+        key = this_computer.name_key(path.name)
+        return next((n for n in got if n == path.name), None) or next((n for n in got if this_computer.name_key(n) == key), None) \
+            or (got[0] if got else None)
+
+    def apart(self, a, b):
+        """(D21) Are these two spellings of one name, in one folder, two separate files (or folders) there? Asked of
+        the drive's own listing, never worked out from the spelling: a drive that tells capital letters apart
+        can hold "garcia_1.JPG" and "Garcia_1.JPG", and to rename one to the other would write over it."""
+        a, b = Path(a), Path(b)
+        if a.parent != b.parent or fold(a.name) != fold(b.name):
+            return False
+        here = (self.of(a.parent) or {}).get(fold(a.name)) or []
+        return len(here) > 1 and not this_computer.same_entry(a, b, here)
 
     def exact(self, path):
         """True only when this very name, letter for letter, is in its folder (an accent may be spelled either
@@ -816,11 +944,13 @@ class Names:
         src, dst = Path(src), Path(dst)
         a = self.of(src.parent)
         if a is not None:
-            a.pop(fold(src.name), None)
+            left = [n for n in a.pop(fold(src.name), []) if this_computer.name_key(n) != this_computer.name_key(src.name)]
+            if left:
+                a[fold(src.name)] = left
         b = self.of(dst.parent)
         if b is None:
             self.dirs[str(dst.parent)] = b = {}
-        b[fold(dst.name)] = dst.name
+        b.setdefault(fold(dst.name), []).append(dst.name)
 
     def forget(self):
         self.dirs = {}
@@ -1255,6 +1385,17 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
         for name, n in count.items():
             out[name] += n
 
+    def theirs(top):
+        """Is there a folder of this name at the top that this copy did not make? (D21: on a drive that tells capital
+        letters apart, "SMITH" beside this copy's own "Smith" is somebody else's.)"""
+        holder = names.has(place / top)
+        if holder is None:
+            return False
+        if not ours(rec, top):
+            return True
+        mine = {this_computer.name_key(x) for x in rec["folders"]}
+        return this_computer.name_key(holder) not in mine and any(names.apart(place / holder, place / x) for x in rec["folders"])
+
     # 1. a whole shoot folder that only changed its name (or went up out of the day folder): one step, as on the photo drive
     under = {}
     for k in keys:
@@ -1271,18 +1412,26 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
         v = to.pop()
         if not v or v == u or not names.exact(place / u):
             continue
+        if names.apart(place / u, place / v):
+            stop(OUR_WORDS["follow_folder"].format(folder=Path(v).name))    # (D21) two folders, not one spelled two ways
+            continue
         holder = names.has(place / v)
         twin = holder is not None and Path(u).parent == Path(v).parent and fold(Path(u).name) == fold(Path(v).name)
         if holder is not None and not twin:
             continue                    # something has that name already: each file is looked at on its own, below
         top = Path(v).parts[0]
-        if len(Path(v).parts) > 1 and names.has(place / top) is not None and not ours(rec, top):
+        if len(Path(v).parts) > 1 and theirs(top):
             continue
         if not prove(only=ks):
             continue                    # (T7) a whole folder is renamed only when one of the copy's own files is
             #                             proved to be in it: a folder of that name that holds none of them is
             #                             not this copy's to rename. Its files are looked at one by one, below.
         steps.append({"from": u, "to": v})
+    if out["problems"]:                 # nothing has moved: nothing to pick up, and the log does not grow with each try
+        log["runs"].remove(run)
+        if log_dirty:
+            write_whole(log_path, log)
+        return out
     if steps:
         run["folders"] = steps
         write_whole(log_path, log)                                  # on record before anything moves
@@ -1299,7 +1448,7 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
                     continue
                 names.forget()
                 holder = names.has(dst)
-                if holder is not None and not (src.parent == dst.parent and fold(src.name) == fold(dst.name)):
+                if holder is not None and (names.apart(src, dst) or not (src.parent == dst.parent and fold(src.name) == fold(dst.name))):
                     continue            # it appeared since the look a moment ago: never taken over
                 this_computer.rename(src, dst)
             except OSError:
@@ -1341,13 +1490,15 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
             continue
         taken_to[key_to] = k
         top = Path(want[k]).parts[0]
-        if top != MIRROR_RECORDS and len(Path(want[k]).parts) > 1 and names.has(place / top) is not None and not ours(rec, top):
+        if top != MIRROR_RECORDS and len(Path(want[k]).parts) > 1 and theirs(top):
             stop(OUR_WORDS["follow_folder"].format(folder=top))
             continue
         sources["/".join(fold(x) for x in Path(at(k)).parts)] = k
         moves.append({"key": k, "from": at(k), "to": want[k]})
     for m in moves:                     # is anything in the way that is not one of this copy's own files about to move?
         dst = place / m["to"]
+        if names.apart(place / m["from"], dst):         # (D21) its new name, in other capitals, is another file's
+            stop(OUR_WORDS["follow_in_way"])
         if names.has(dst) is not None and "/".join(fold(x) for x in Path(m["to"]).parts) not in sources \
                 and not this_computer.same_file_twice(place / m["from"], dst):     # (its own second name: see one())
             stop(OUR_WORDS["follow_in_way"])
@@ -1379,7 +1530,9 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
         nonlocal dirty
         k = m["key"]
         src, dst = place / at(k), place / dst_rel
-        twin = src.parent == dst.parent and fold(src.name) == fold(dst.name)
+        twin = src.parent == dst.parent and fold(src.name) == fold(dst.name) and not names.apart(src, dst)
+        if twin and os.path.lexists(dst) and not os.path.samefile(src, dst) and not this_computer.same_entry(src, dst):
+            return None                 # (D21) a file of that spelling appeared since the look: never written over
         # the name it should take is already a second name of this very file (an earlier run was killed between
         # giving it that name and dropping the old one): only the old name is left to drop
         linked = not twin and this_computer.same_file_twice(src, dst)
@@ -1773,6 +1926,34 @@ def rec_ok(studio, second, key, entry):
         return False
 
 
+def gate(studio):
+    """What keeps a backup's shoots from being copied as they lie: settle.gates' answer, or None. (D12) settle.gates
+    may still take a rename that was finished later, with a note about it, for one that is unfinished: with
+    rename_shoot.standing there to ask, only a rename that is really part way, or whose trouble still stands, is
+    in the way. Anything that can't be told is in the way, as before."""
+    import settle
+    why = settle.gates(studio)
+    if not why or "rename" not in why:
+        return why
+    try:
+        import rename_shoot
+        standing = getattr(rename_shoot, "standing", None)
+        if standing is None or standing(studio):
+            return why
+        log, _ = record_file.read(Path(studio) / "rename-log.json", prev=False)
+        for e in log["renames"]:
+            if not e.get("finished") or not all(m.get("moved") or m.get("gone") or m.get("phantom") for m in e.get("moves", [])):
+                return why
+        jl = Path(studio) / "join-log.json"         # (settle.gates stopped at the rename, before it asked this)
+        if jl.exists():
+            for e in record_file.read(jl, prev=False)[0]["joins"]:
+                if not e.get("finished") or e.get("problems"):
+                    return "a join of two shoots is unfinished or had problems"
+        return None
+    except (Exception, SystemExit):  # noqa: BLE001
+        return why
+
+
 class Refused(Exception):
     def __init__(self, state, words):
         super().__init__(words)
@@ -1890,10 +2071,14 @@ def look_at(studio, rec, manifest, quick=False):
             if d not in dirs:
                 try:
                     with os.scandir(d) as it:
-                        dirs[d] = {fold(e.name): e for e in it}
+                        got = {}
+                        for e in it:                # (D21: this very spelling first, where two are two files)
+                            got.setdefault(fold(e.name), e)
+                            got[e.name] = e
+                        dirs[d] = got
                 except (FileNotFoundError, NotADirectoryError):
                     dirs[d] = {}
-            e = dirs[d].get(fold(p.name))
+            e = dirs[d].get(p.name) or dirs[d].get(fold(p.name))
             if e is None or not e.is_file():
                 return None
             return os.stat(e.path).st_size if this_computer.WINDOWS else e.stat().st_size
@@ -1999,10 +2184,15 @@ def hashes_of(entry):
     return {h for h in (entry.get("sha256"), entry.get("card_sha256")) if h}
 
 
-def preflight(arg, to, replace_lost=False):
+def preflight(arg, to, replace_lost=False, asked=False):
     """Everything asked before a byte is written. Returns the plan, or raises Refused(state, plain words).
     Makes and changes nothing. replace_lost: the photographer has said that the drive with the second copy this
-    backup has is lost or dead (only ever from the chat, after a plain yes): a new one may be made elsewhere."""
+    backup has is lost or dead (only ever from the chat, after a plain yes): a new one may be made elsewhere.
+    asked: they have said that this drive, which sits in a card reader, is theirs and never formatted (D5)."""
+    import studio_file
+    full = studio_file.own_disk_full()          # (T22) no room for the Assistant's own notes: said now, not half way
+    if full:
+        raise Refused("disk_full", full)
     try:
         root, studio = locate(arg)
     except SystemExit:
@@ -2075,9 +2265,8 @@ def preflight(arg, to, replace_lost=False):
             layout, main, second, mirror = LAYOUT_MAIN, True, place, place / MIRROR_RECORDS / mirror_name
     if main:
         # a copy that looks like the shoots needs the shoots: sorted, checked, and no rename half done
-        import settle
         try:
-            why = settle.gates(studio)
+            why = gate(studio)
         except (OSError, ValueError):
             why = "unreadable"
         if why:
@@ -2095,8 +2284,7 @@ def preflight(arg, to, replace_lost=False):
         raise Refused("onto_card", OUR_WORDS["onto_card"])
     # never onto a memory card: this backup's own or any other (one a camera has written to, wherever on it the
     # folder is). A card gets formatted, and may hold photos not backed up yet.
-    import studio_file
-    if studio_file.card_above(place) is not None:
+    if studio_file.card_for_place(place) is not None:
         raise Refused("onto_card", OUR_WORDS["a_card"])
     shoots = [x.get("folder") for x in (read_json(studio / "shoots.json", {}) or {}).get("shoots", []) if x.get("folder")]
     if (within(place, studio) or (studio.name == "_studio" and within(place, root))
@@ -2106,6 +2294,11 @@ def preflight(arg, to, replace_lost=False):
         raise Refused("same_drive", OUR_WORDS["same_drive"].format(drive=drive_name(root)))
     if this_computer.same_device(root, place) is True:      # (N18) another partition of the photo drive: one drive, not two
         raise Refused("same_drive", OUR_WORDS["same_device"])
+    # (D5) a drive in a card reader may be a card that is blank today: one plain yes, once, before the first copy onto
+    # it. A copy already begun in this very place is only being carried on: that was answered then.
+    line = None if asked or (isinstance(old, dict) and redo != "all" and same_copy_place(old, place)) else in_reader(place)
+    if line:
+        raise Refused("in_reader", line + OUR_WORDS["in_reader_say"])
     # records of that name already there, holding another backup's second copy
     theirs = read_json(mirror / "manifest.json")
     if isinstance(theirs, dict):
@@ -2144,7 +2337,7 @@ def preflight(arg, to, replace_lost=False):
         in_copy = {k for k in files if sound(old["files"].get(k))} - set(look["gone"]) - set(look["resized"])
 
     # room: what is still to copy, plus the margin the backup keeps
-    need = 0
+    need = biggest = 0
     for key, e in files.items():
         if key in in_copy:
             continue
@@ -2154,6 +2347,11 @@ def preflight(arg, to, replace_lost=False):
         except OSError:
             pass
         need += max(0, e.get("size") or 0)
+        biggest = max(biggest, e.get("size") or 0)
+    if biggest > this_computer.FAT_FILE_LIMIT:      # (T32; asked of the drive only when there is such a file)
+        most = this_computer.file_limit(place)
+        if most is not None and biggest > most:
+            raise Refused("too_big", OUR_WORDS["too_big"].format(drive=name, size=backup.human(biggest)))
     free = room_on(place)
     if need and free is not None and free < need * 1.05 + MARGIN:
         raise Refused("no_room", OUR_WORDS["no_room"].format(
@@ -2690,6 +2888,16 @@ def copy_all(plan, always=False):
         say(rec["line"])
         return 1, rec["line"]
 
+    # (D7) The files were read back from the computer's own memory as likely as from the drive: the drive is asked to
+    # put all it was handed onto the disk itself, once, before anything says this copy is made. (A PC flushes
+    # through a file, so it is given one this copy wrote.) A drive that went away meanwhile stops the copy.
+    say(OUR_WORDS["settling"].format(drive=name))
+    wrote = next((k for k, r in rec["files"].items() if r.get("ok") and r.get("from") in ("card", "drive")), None)
+    of_ours = second / Path(*(rec["files"][wrote].get("at") or wrote).split("/")) if wrote else mirror
+    this_computer.flush_drive(of_ours if this_computer.WINDOWS else mirror)
+    if this_computer.listing(place) is None:
+        return finish_stopped(rec, save, "stopped_dest", name, total)
+
     # Every file is copied and checked. Only now does the backup's own manifest learn of the second copy,
     # in one whole write, with the manifest before kept beside it once.
     if not where["studio"].is_dir():
@@ -2745,9 +2953,12 @@ def copy_all(plan, always=False):
         try:
             import studio_file
             sf = studio_file.load()
-            if studio_file.set_drive(sf.setdefault("drives", {}), "second", str(plan["place"])):
+            why = []
+            if studio_file.set_drive(sf.setdefault("drives", {}), "second", str(plan["place"]), why):
                 studio_file.save(sf)
                 say("Saved: every backup from now on gets a second copy there.")
+            elif why:
+                say(why[0])
         except Exception as e:  # noqa: BLE001  (the copy is made and checked; the setting can be said again)
             say(f"(could not save it as the usual second copy: {e.__class__.__name__})")
     rebuild_report(studio)                                 # the report now says there is a second copy
@@ -2939,6 +3150,8 @@ def main():
     ap.add_argument("--replace-lost", action="store_true",
                     help="the drive with this backup's second copy is lost or dead (ask first, and only on their yes): "
                          "make a new one here; the old one stays on record")
+    ap.add_argument("--asked", action="store_true",
+                    help="the drive is in a card reader, and they have said it is their own and never formatted (ask first)")
     a = ap.parse_args()
 
     def out(code, state, words):
@@ -2947,7 +3160,7 @@ def main():
         sys.exit(code)
 
     try:
-        plan = preflight(a.backup, a.to, replace_lost=a.replace_lost)
+        plan = preflight(a.backup, a.to, replace_lost=a.replace_lost, asked=a.asked)
     except Refused as r:
         nothing = r.state == "has_one"
         say(("" if nothing else "REFUSED, before anything was written: ") + r.words)
@@ -2956,6 +3169,9 @@ def main():
     if a.check:
         say("OK. " + ready + " Nothing written (a check).")
         out(0, "ready", ready)
+    if a.asked and in_reader(plan["place"]):
+        import studio_file
+        studio_file.mark_asked(plan["place"])       # (a drive with no ID of its own can't be remembered: asked again next time)
 
     HOME.mkdir(parents=True, exist_ok=True)
     lock = open(LOCK, "a+", encoding="utf-8")
