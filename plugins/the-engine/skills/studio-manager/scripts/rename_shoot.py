@@ -787,10 +787,14 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
 
     write_records(session, studio, shoot["id"], new_folder, moves, None if files_base else new_name)
     entry["finished"] = datetime.now().isoformat(timespec="seconds")
+    if not files_base:
+        entry["queue_told"] = False     # R5: owed from the moment it is on record as finished (queue_told_now takes it off)
     save_log(log_path, log)
     _cut_for_tests("before-kits")
     if tell_kits(session, studio, entry):     # ours (kit points): problem or not, the files are where the records say
         save_log(log_path, log)
+    if not files_base and update_queue(session, studio, shoot["id"], new_name, new_folder):     # (the same: problem or not)
+        queue_told_now(log, log_path, entry)    # not told (N16): the next rename, join or register of this backup tells it
     if entry["problems"]:
         say("  PROBLEMS (every move is in rename-log.json):")
         for p in entry["problems"][:10]:
@@ -799,9 +803,6 @@ def apply(session, studio, shoot, old_folder, new_folder, moves, new_name, dry, 
     if files_base:
         # how many photos and video clips took the name (their sidecars travel along and are not counted)
         say(f"  RENAMED {sum(1 for m in moves if m.get('original') and Path(m['from']).suffix.lower() != '.xmp')}")
-    elif not update_queue(session, studio, shoot["id"], new_name, new_folder):
-        entry["queue_told"] = False     # N16: the next rename, join or register of this backup tells it (queue_told_later)
-        save_log(log_path, log)
     say("  All done.")   # a second copy follows once, after the last rename of this run (work() -> mirror_follows)
 
 
@@ -1279,6 +1280,16 @@ def update_queue(session, studio, shoot_id, new_name, new_folder):
         return False
 
 
+def queue_told_now(log, log_path, entry):
+    """The editing queue has just heard of this rename: the note that it was owed comes off its log (R5). When that can't be
+    saved the note stays, and the queue is told the same thing once more another time, which changes nothing."""
+    entry.pop("queue_told", None)
+    try:
+        save_log(log_path, log)
+    except OSError:
+        pass
+
+
 def queue_told_later(session, studio):
     """N16 (v26 drive safety). Renames and joins of this backup that were done while the editing queue's list could
     not be saved are noted in their logs ("queue_told": false). Told now, oldest first; every row then takes the
@@ -1581,9 +1592,16 @@ def finish_unfinished(session, studio):
             save_record(studio / "names.json", names, ensure_ascii=False)
         resolve_phantoms(session, entry)
         entry["finished"] = datetime.now().isoformat(timespec="seconds") + " (finished on a later run)"
+        its_name = bool(new_folder) and not entry.get("files_only")
+        if its_name:
+            entry["queue_told"] = False     # R5
         save_log(log_path, log)
         if tell_kits(session, studio, entry):     # ours (kit points)
             save_log(log_path, log)
+        # it is on record as done, and its files are where the records say, problem or not: the queue follows (N16: whatever
+        # cut it off; R5: before, one file that could not be matched left the queue at the old name and folder for good)
+        if its_name and update_queue(session, studio, entry["shoot"], entry["to_name"], new_folder):
+            queue_told_now(log, log_path, entry)
         say(f"  {entry['verified']} of {len(real)} verified" + (f"; problems: {entry['problems'][:5]}" if entry["problems"] else ""))
         again = sum(1 for m in real if m.get("saved_again") and m.get("original") and not m.get("theirs"))
         if again:
@@ -1592,10 +1610,6 @@ def finish_unfinished(session, studio):
             if any(failed_file(q) for q in entry["problems"]):
                 say("  " + standing_words(standing_of(entry)))      # D12: in plain words, and again on every later run
             sys.exit(1)
-        # it is now done: the queue follows (N16: whatever cut it off; before, only a stop the first run had noted itself)
-        if new_folder and not entry.get("files_only") and not update_queue(session, studio, entry["shoot"], entry["to_name"], new_folder):
-            entry["queue_told"] = False
-            save_log(log_path, log)
         follow_second(studio)
     if stood:
         settle_standing(session, studio, log, log_path, stood)

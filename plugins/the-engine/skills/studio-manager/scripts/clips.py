@@ -597,6 +597,10 @@ OUR_WORDS = {
 LINK_WHY = "it is a link to a file kept somewhere else, so it is left as it is"
 SIZE_WHY = "not the size the backup recorded, so nothing in it was changed"
 TURN_WHY = "the rest of the file does not match the backup's record, so nothing in it was changed"
+PLAN_SIZE_WHY = "not the size the backup recorded, so it is left as it is"
+HALF_WHY = "the drive did not keep what was written, and the clip could not be put back as it was"
+# The reasons that mean the copy on the drive is not the file the backup checked: the card is kept (settle.keep_card asks)
+NOT_THE_COPY = (SIZE_WHY, TURN_WHY, PLAN_SIZE_WHY, HALF_WHY)
 UNDO_WHY = "it is no longer the clip the backup turned, so nothing in it was changed"
 NOTE_WHY = "its orientation note was changed by something else since the backup, so nothing in it was changed"
 GONE_WHY = "it is no longer in the backup's folder"
@@ -995,7 +999,7 @@ def _plan(night, known=None):
         except OSError:
             size = None
         if rec.get("size") is not None and size != rec.get("size"):
-            entry.update(status="left", why="not the size the backup recorded, so it is left as it is")
+            entry.update(status="left", why=PLAN_SIZE_WHY)
             plan.append(entry)
             continue
         try:
@@ -1190,6 +1194,20 @@ def _record_hash(records, original, current, new_sha, card_sha, turn):
         if (r.get("original") or r["file"]) == original or r["file"] == current:
             r["sha256"], r["card_sha256"], r["turned"] = new_sha, card_sha, turn
     _save_json(ip, ix)
+
+
+def _list_twice(records):
+    """B6 (review, Dec 24): the list of files is saved once per clip, so the version kept before it was always one clip
+    behind: a backup carried on from it had the last clip's card fingerprint for the turned file. After the last clip it is
+    saved once more, unchanged, so both say the same. Only where a version before is kept; never stops the step."""
+    path = Path(records) / "manifest.json"
+    before = record_file.prev_path(path)
+    try:
+        now = record_file.read(path, prev=False)[0]
+        if now is not None and before.exists() and record_file.look(before, wait=0)[1] != now:
+            _save_json(path, now)
+    except OSError:
+        pass
 
 
 def _on_record_as_turned(records, original):
@@ -1457,7 +1475,7 @@ def _apply(night, dry_run, undo, only, known=None, begun=None):
             return 1
 
         def half_written(t=t):
-            t.update(status="written", problem="the drive did not keep what was written, and the clip could not be put back as it was")
+            t.update(status="written", problem=HALF_WHY)
             print(f"PROBLEM: {name_of(t)}: {t['problem']}")
             return 1
 
@@ -1544,6 +1562,7 @@ def _apply(night, dry_run, undo, only, known=None, begun=None):
     log["status"] = "done with problems" if problems or [t for t in left if t.get("problem")] else ("undoing" if undo and only is None else "turning") if left else "done"
     log["finished"] = datetime.now().isoformat(timespec="seconds")
     _save_json(log_path, log)
+    _list_twice(records)
     return 1 if problems else 0
 
 

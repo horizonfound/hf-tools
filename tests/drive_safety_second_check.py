@@ -870,6 +870,7 @@ def d2(b, to):
     restore(b, "copied")
     shutil.rmtree(to)
     to.mkdir()
+    os.utime(b["records"] / "second-copy.json", (time.time() - 3600,) * 2)       # (the copy's own record was not written this very moment)
     st, q = sc.status_of(b), quick_of(b)
     check("the drive is in and empty: not made, 'I can't find it', in our words with no path (the drive has no ID: which one it is can't be told)",
           st.get("state") == "stopped" and st.get("lost") == "all" and st.get("line") == W["lost_other"].format(drive="LaCie") and st.get("behind") == "", str(st))
@@ -1825,6 +1826,53 @@ def the_pages(b, to):
           and "/" not in line and now() == [False, line], f"{line} {now()}")
 
 
+# Your backups open the whole time: its list of what is on the second drive is remembered, then the drive changes.
+WATCHING = """
+import json, os, subprocess, sys, time
+import backups_page as p, second_copy as s
+records, to, step = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+s.top_names(to)
+first = p._quick_look(records)
+r = subprocess.run([sys.executable] + step, capture_output=True, encoding="utf-8", errors="replace")
+said = []
+for _ in range(150):
+    said.append(p._quick_look(records))
+    if s.status(records)["state"] == "done" and not s.follow_open(records) if hasattr(s, "follow_open") else len(said) > 40:
+        break
+    time.sleep(0.1)
+said.append(p._quick_look(records))
+print(json.dumps({"code": r.returncode, "first": first, "said": sorted(set(said))}))
+"""
+
+
+def watched(b, to, *step):
+    return last_json(sc.py(WATCHING, b["records"], to, json.dumps([str(x) for x in step]), env=b["env"])[1])
+
+
+def looked_fresh(b, to):
+    print("O1, R4  Your backups never calls a healthy second copy gone from what it remembers of the drive")
+    restore(b, "sorted")
+    d = watched(b, to, t.SCRIPTS / "second_copy.py", b["records"], "--to", to)
+    check("a copy made onto a drive the page looked at a moment ago (a second card of the evening): never said to be gone",
+          d.get("code") == 0 and d.get("said") == [""], str(d))
+    restore(b, "copied")
+    both = "import subprocess, sys\nfor s, n in (('s1', 'Smith Family'), ('s2', 'Kim')):\n    r = subprocess.run([sys.executable, sys.argv[1], sys.argv[2], '--shoot', s, '--name', n])\nsys.exit(r.returncode)"
+    d = watched(b, to, "-c", both, t.SCRIPTS / "rename_shoot.py", b["records"])
+    check("a rename with the page open: the second copy, its folder under the new name, is never said to be gone",
+          d.get("code") == 0 and d.get("first") == "" and d.get("said") == [""], str(d))
+    check("(the ordinary end: the second drive has the new name)", sc.follow_job_done(b) and quick_of(b).get("state") == "done", str(quick_of(b)))
+
+    restore(b, "copied")
+    shoot = to / shoot_folder(b, "s1")
+    away = to / "somewhere else"
+    code, out = sc.py("import json, os, sys\nimport backups_page as p\na = p._quick_look(sys.argv[1])\nos.rename(sys.argv[2], sys.argv[3])\np._QUICK.clear()\np.second_copy = __import__('second_copy')\n"
+                      "p.second_copy._TOPS.clear()\nb = p._quick_look(sys.argv[1])\nos.rename(sys.argv[3], sys.argv[2])\np.second_copy._TOPS.clear()\nc = p._quick_look(sys.argv[1])\nprint(json.dumps({'a': a, 'b': b, 'c': c}))",
+                      b["records"], shoot, away, env=b["env"])
+    d = last_json(out)
+    check("one shoot's folder gone from the second drive: the row says so (R4), as the report does", d.get("a") == "" and "no longer there" in str(d.get("b")), out[-400:])
+    check("... and once it is back the row is right at the next look: 'gone' is never remembered", d.get("c") == "", str(d))
+
+
 def the_server(b, to):
     print("JOINED  The report's server: a drive in a card reader (serve_report.py)")
     import http.client
@@ -2238,7 +2286,7 @@ def one_accents_road(b, fs, said, look):
 PARTS = {"t38": t38, "t39": t39, "t7": t7, "d15": d15, "d20": d20, "d22": d22, "d2": d2, "t1": t1, "t34": t34, "n18": n18,
          "d5": d5, "d7": d7, "d8": d8, "d12": d12, "d21": d21, "t15": t15, "t22": t22, "t32": t32,
          "erased": erased, "evening": same_evening, "unproved": unproved_again, "mend": nothing_to_mend, "folder": in_a_folder,
-         "reader": reader_before, "small": small_ones, "night": night_and_job, "pages": the_pages, "server": the_server,
+         "reader": reader_before, "small": small_ones, "night": night_and_job, "pages": the_pages, "fresh": looked_fresh, "server": the_server,
          "turned": turned_later, "notes": their_notes, "moved": drive_moved, "old": made_before, "road": whole_road, "accents": accents_road}
 
 

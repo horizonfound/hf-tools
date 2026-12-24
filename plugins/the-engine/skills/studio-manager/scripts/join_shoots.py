@@ -1003,6 +1003,7 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
     write_records(session, studio, entry)
     cut_for_tests("after-records")
     entry["finished"] = now()
+    entry["queue_told"] = False             # R5: owed from the moment it is on record as finished
     write_json(log_path, log)
     cut_for_tests("before-kits")
     if rename_shoot.tell_kits(session, studio, entry):     # ours (kit points): the kits that point at these files follow them
@@ -1022,9 +1023,12 @@ def carry_out(session, studio, log, log_path, entry, deep=False):
     # The files are where the records now say, problem or not, so everything that shows the shoots follows them:
     # the editing queue's list and the report. (Before, a problem at the check left both showing the joined-away
     # shoots, with folders that were gone, for good.)
-    if not update_queue(session, studio, entry):
-        entry["queue_told"] = False         # N16: the next rename, join or register of this backup tells it
-        write_json(log_path, log)
+    if update_queue(session, studio, entry):
+        entry.pop("queue_told", None)       # (not told, N16: the note stays, and the next rename, join or register of this backup tells it)
+        try:
+            write_json(log_path, log)
+        except OSError:
+            pass                            # the join is done; the note stays, and the queue is told the same once more another time
     if entry["problems"]:
         after(session, studio, second=False)   # the second copy is not brought in line with a join that has a problem
         say(f"  PROBLEMS (every move is in {LOG}):")
@@ -1074,9 +1078,12 @@ def look_again(session, studio, log, log_path, entry):
             return False
     for m in entry["moves"]:
         if any(m is g for g in gone):
+            if not m.get("gone"):
+                m["gone_since"] = True          # it was there when the join ended; only this later look misses it (settle.keep_card)
             note_culled(entry, m)
         else:
             m.pop("gone", None)
+            m.pop("gone_since", None)
             m["checked"] = True
             if any(m is x for x in again) and not m.get("saved_again"):
                 m["saved_again"] = now()
@@ -1107,6 +1114,18 @@ def still_standing(entry):
     names = list(dict.fromkeys(names))
     return WORDS["still"].format(name=entry.get("name"), n=rename_shoot._files(len(names)),
                                  files=", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else ""))
+
+
+def unproved(studio):
+    """How many files the newest finished join could not prove at its end (they are not the files the backup took, or not
+    there): for the page's line. 0 when none, or when it can't be told."""
+    try:
+        joins = [e for e in (the_log(studio) or {}).get("joins") or [] if isinstance(e, dict)]
+    except (Stop, OSError, AttributeError):
+        return 0
+    if not joins or not joins[-1].get("finished"):
+        return 0
+    return len({str(q) for q in joins[-1].get("problems") or []})
 
 
 def not_saved(e, midway=True):

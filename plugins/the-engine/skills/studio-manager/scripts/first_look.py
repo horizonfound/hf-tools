@@ -109,6 +109,11 @@ OUR_V35 = {
     "one_left": ("{folders} still there, because {it} something in it that I didn't put there. Your photos are not in "
                  "it any more, and nothing in it was touched."),
     "one_working": "Putting them in one folder...",
+    # the check at the end of the join found files that are not the ones the backup took (R3): never "nothing was lost"
+    "one_unproved_one": ("They're in one folder now, but 1 file could not be matched with the backup. "
+                         "Keep your memory card as it is, and tell the Assistant."),
+    "one_unproved": ("They're in one folder now, but {n} files could not be matched with the backup. "
+                     "Keep your memory card as it is, and tell the Assistant."),
     "one_cant": "That didn't work just now. Tell the Assistant and it'll sort it out.",
     "one_not_live": "Ask the Assistant to show the report, and this button will work.",
     "folder_working": "Renaming the folder...",

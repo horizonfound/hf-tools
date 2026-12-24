@@ -278,15 +278,23 @@ def unlisted_in(studio):
 
 
 def damaged_in(studio):
-    """T24 (v26 drive safety). The line to say when photos of this backup on the drive no longer match what came off the
-    card and may be damaged (settle.settled_notes: the backup was not put away because of it), else "". The
-    card must then be kept, whatever the list of files says about the day they were copied."""
+    """T24 (v26 drive safety). The line to say when the Assistant has found that photos of this backup on the drive no longer
+    match what came off the card, or are not there any more (settle.keep_card, the one place that answers it), else
+    "". The card must then be kept, whatever the list of files says about the day they were copied."""
     try:
         import settle
-        got = settle.settled_notes(studio)
-        return " ".join(str(got["words"][-1]).split()) if got.get("damaged") else ""      # (its line comes last; a folder's says folder)
+        return " ".join(settle.keep_card(studio)["line"].split())
     except (Exception, SystemExit):  # noqa: BLE001  (can't be told: as before)
         return ""
+
+
+def gone_from(studio):
+    """Are files of this backup not on the drive any more, by what the Assistant's own steps found (settle.keep_card)?"""
+    try:
+        import settle
+        return bool(settle.keep_card(studio)["missing"])
+    except (Exception, SystemExit):  # noqa: BLE001
+        return False
 
 
 def settle_said(tail):
@@ -535,8 +543,9 @@ def left_alone(rec):
             break
     if whole and not this_jobs(p, studio, road):
         whole = False       # D18: a finished backup was found, but nothing proves it is this job's
-    if not whole:
-        rec.update({"state": "problem", "line": OUR_WORDS["died"], "finished": now()})
+    kept = damaged_in(studio) if whole else ""         # (whole when it was copied; not to be called Done now)
+    if not whole or kept:
+        rec.update({"state": "problem", "line": (kept and no_path(kept, p)) or OUR_WORDS["died"], "finished": now()})
         return rec, True
     second_ok = None
     if p.get("second"):
@@ -687,6 +696,9 @@ def words(rec=None):
             out.append(f"Second copy on {rec['second']}: " + ("made and checked." if rec.get("second_ok") else "not finished."))
         if rec.get("line"):
             out.append(rec["line"])
+        kept = damaged_in(rec["records"]) if rec.get("records") else ""
+        if kept:
+            out.append(kept)
     else:
         out.append("The backup started from the home page stopped: " + (rec.get("line") or OUR_WORDS["died"]))
         args = carry_on_args(rec)
@@ -1369,6 +1381,8 @@ class Job:
         if code == 1:
             # T24, T25: photos on the drive that may be damaged, or the last step's own reason, before "see the report"
             told_why = (damaged_in(studio) if studio is not None else "") or settle_said(tail)
+            if studio is not None and gone_from(studio):
+                self.rec["gone"] = True     # (Try again then copies the card afresh: the page never says it won't)
             if told_why:
                 return self.problem(no_path(told_why, self.p) or OUR_WORDS["problem"])
             last = next((w for w in (no_path(x, self.p) for x in reversed(tail) if "Close it and say go" in x) if w), None)

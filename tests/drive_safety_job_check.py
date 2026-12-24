@@ -1068,14 +1068,19 @@ def d6_checks(work):
            "out({'whole': 'partial' in whole, 'part': part.get('partial'), 'got': bool(got), 'n': n, 'after': len(cards.load()['cards'])})")
     check("a card that lists whole carries no mark at all, one with a shut folder says partial", r.get("whole") is False and r.get("part") is True, str(r))
     check("... it is not put in the card list (the backup is not stopped by that); listing whole again, it is", r.get("got") is True and r.get("n") == 0 and r.get("after") == 1, str(r))
-    m = {"files": {"DCIM/100CANON/IMG_1001.JPG": {"dest": {"ok": True}}}, "problems": []}
+    one = "DCIM/100CANON/IMG_1001.JPG"
+    (sess / one).parent.mkdir(parents=True)
+    (sess / one).write_bytes((card / one).read_bytes())     # (its one photo is on the drive: since B3 the look is for that too)
+    m = {"files": {one: {"size": (card / one).stat().st_size, "dest": {"ok": True}}}, "problems": []}
     (sess / "_studio" / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
     ask = f"import eject_card\nout({{'ok': eject_card.backed_up({str(card)!r})}})"
-    check("Eject my card, the ordinary day: backed up", py(env, ask).get("ok") is True)
+    r = py(env, ask)
+    check("Eject my card, the ordinary day: backed up", r.get("ok") is True, str(r))
     check("... with a folder that won't list: not backed up", py(env, NO_LIST + "shut('101CANON')\n" + ask).get("ok") is False)
     held = "import night\nnight.held_backup = lambda root, studio, card=None: (%r, 1)\n"
     check("... its copies on the drive known to be damaged by now (the copy lane's look): not backed up", py(env, held % "damaged" + ask).get("ok") is False)
-    check("... any other answer of that look changes nothing", py(env, held % "gone" + ask).get("ok") is True)
+    check("... or some of them not there any more (B3): not backed up", py(env, held % "gone" + ask).get("ok") is False)
+    check("... any other answer of that look changes nothing", all(py(env, held % x + ask).get("ok") is True for x in ("safe", "join", "cant-tell")))
     (sess / "_studio" / "manifest.json").write_text(json.dumps(dict(m, unlisted=["DCIM/101CANON"])), encoding="utf-8")
     check("... and when the backup itself says a folder would not list: not backed up", py(env, ask).get("ok") is False)
 
@@ -1616,6 +1621,110 @@ def j_damaged(work):
     check("... and any other line is none of them", py(env, "import backup_job as b\nout(b.settle_said(['Say go and more', '']))") is None)
 
 
+# the last step, stopped as a pulled drive stops it: its list of moves is written, nothing is moved yet
+CUT_SETTLE = """
+import os, sys
+if os.path.basename((sys.argv or [""])[0]) == "settle.py":
+    def hook(ev, args):
+        if ev in ("os.rename", "os.link") and str(args[1]).rstrip("/").endswith(os.environ["CUT_AT"]):
+            os._exit(9)
+    sys.addaudithook(hook)
+"""
+
+
+def j_missing(work):
+    print("B1, B3 joined. A photo that is not on the drive any more when the backup is put away")
+    base, home, env, slot, dest = plain_day(work, "j-missing")
+    B.card_at(slot, [(D4.replace(hour=16), 3)], first_number=2001, folder="DCIM/101CANON", housekeeping=False)
+    hook = base / "hook"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(CUT_SETTLE, encoding="utf-8")
+    from datetime import datetime
+    chat = ["--source", slot, "--dest", dest, "--name", "monday card", "--date", datetime.now().strftime("%Y-%m-%d"), "--by-time", "--no-second"]
+    code, out = run("night.py", *chat, env=dict(env, PYTHONPATH=str(hook), CUT_AT="Shoot 2"))
+    p = next((p for p in dest.rglob("IMG_2002.JPG") if p.parent.name.startswith("Shoot 2")), None)      # (never a picture in the records)
+    check("(cut off while the shoots were put away)", code != 0 and p is not None and not settled_done(dest), f"{code} {p} {out[-300:]}")
+    good, st0 = p.read_bytes(), os.stat(p)
+    p.unlink()
+    before = on_card(slot)
+    st = go_job(env, slot, dest)
+    v = view(env)
+    line = "1 file from this backup is no longer on your drive: IMG_2002.JPG. Keep the card as it is."
+    check("Try again: never Done, never every photo checked, never safe to format: the photo is named and the card is kept",
+          st.get("state") == "problem" and str(st.get("line")).startswith(line) and v.get("safe_format") is not True and v.get("checked") is not True
+          and "Done" not in str(v.get("head")) and str(v.get("head")).startswith(line), f"{st} {v}")
+    check("... with Try again, and no word that nothing is copied again", v.get("again") == "Try again" and "not copied again" not in str(v.get("sub")), str(v))
+    recs = settled_records(dest)
+    check("the backup is put away all the same", bool(recs) and (recs[-1] / "settled.json").exists(), str(recs))
+    rec = recs[-1]
+    page = (rec / "report.html").read_text(encoding="utf-8").split("<body", 1)[-1]
+    check("the report says the same, never safe to format", line in page and "safe to format" not in page and "Keep the card for now" in page, page[:300])
+    ask = f"import eject_card, backup_job, backups_page, backup_popup, name_shoots, this_computer\nthis_computer.WINDOWS = False\neject_card.is_card = lambda p: True\neject_card.let_go = lambda p: (False, 'NEVER')\nout({{'eject': eject_card.eject({str(slot)!r}), 'ok': eject_card.backed_up({str(slot)!r}), 'line': backup_job.damaged_in({str(rec)!r}), 'rows': sorted(set(x['checked'] for x in backups_page.data()['rows'])), 'recent': [x['checked'] for x in backup_popup.recent_backups()], 'names': name_shoots.facts({str(rec)!r})['safe']}})"
+    r = py(env, ask)
+    check("Your backups, the box and Name your shoots: not checked", str(r.get("line")).startswith(line) and r.get("rows") == [False] and r.get("recent") == [False] and r.get("names") is False, str(r))
+    check("Eject my card refuses, in words of its own that say how to go on", r.get("ok") is False and "no longer where the backup put them (moved, renamed or deleted since)" in str(r.get("eject")) and "eject the card in" in str(r.get("eject")), str(r))
+    code, out = run("night.py", *chat, "--check", env=env)
+    check("the check before a backup: never already safe", "already safe" not in out and "no longer where the backup put" in out, out[:400])
+    back = next(x for x in dest.iterdir() if x.name.startswith("Shoot 2")) / "IMG_2002.JPG"
+    back.write_bytes(good)
+    os.utime(back, ns=(st0.st_atime_ns, st0.st_mtime_ns))
+    r = py(env, ask.replace("eject_card.eject(", "bool("))
+    check("the photo put back: everything is as on an ordinary day", r.get("ok") is True and r.get("line") == "" and r.get("rows") == [True] and r.get("recent") == [True] and r.get("names") is True, str(r))
+    back.unlink()
+    st = go_job(env, slot, dest)
+    v = view(env)
+    check("Try again with it still gone: the card is copied afresh, and that one is Done and safe", st.get("state") == "done" and v.get("safe_format") is True and v.get("checked") is True
+          and len(settled_records(dest)) == 2 and photos_on(dest).count("IMG_2002.JPG") == 1, f"{st} {v}")
+    check("the card is exactly as it was", on_card(slot) == before)
+
+
+def j_eject(work):
+    print("D2. Eject my card on an ordinary day: a test shot deleted, a shoot folder renamed in Finder")
+    out_line = "Your card is out. Pull it from the reader, and put the next one in."
+    base, home, env, slot, dest = plain_day(work, "j-eject", photos=6)
+    B.card_at(slot, [(D4.replace(hour=16), 3)], first_number=2001, folder="DCIM/101CANON", housekeeping=False)
+    st = go_job(env, slot, dest)
+    before = on_card(slot)
+    ask = (f"import eject_card, this_computer\nthis_computer.WINDOWS = False\neject_card.is_card = lambda p: True\neject_card.let_go = lambda p: (True, '')\n"
+           f"out(eject_card.eject({str(slot)!r}))")
+    n = len(json.loads((settled_records(dest)[-1] / "manifest.json").read_text(encoding="utf-8"))["files"])      # (the camera's own small file too)
+    r = py(env, ask)
+    check("nothing touched since the backup: the card is out, word for word as ever", st.get("state") == "done" and r == [0, out_line], f"{st} {r}")
+    few = " {n} of this card's {t} files {are} no longer where the backup put {them} (moved, renamed or deleted since). If that wasn't you, keep the card as it is and tell the Assistant."
+    folders = sorted({p.parent for p in dest.rglob("IMG_*.JPG") if ".studio" not in p.parts})
+    big = max(folders, key=lambda f: len(list(f.iterdir())))
+    k = len(list(big.glob("IMG_*.JPG")))
+    big.rename(big.with_name("Beach finals"))
+    r = py(env, ask)
+    check("a shoot folder renamed in Finder (more than half the card): the card is out, one line says how many are elsewhere",
+          k * 2 > n and r == [0, out_line + few.format(n=k, t=n, are="are", them="them")], f"{k} of {n} {r}")
+    shot = big.with_name("Beach finals") / sorted(x.name for x in big.with_name("Beach finals").glob("*.JPG"))[0]
+    kept = shot.read_bytes()
+    big.with_name("Beach finals").rename(big)
+    (big / shot.name).unlink()
+    r = py(env, ask)
+    check("one test shot deleted: the card is out, and it says so", r == [0, out_line + few.format(n=1, t=n, are="is", them="it")], str(r))
+    other = sorted(big.glob("*.JPG"))[0]
+    was, s = other.read_bytes(), other.stat()
+    other.write_bytes(b"")
+    os.utime(other, ns=(s.st_atime_ns, s.st_mtime_ns))
+    r = py(env, ask)
+    check("... and another photo there is empty now: never ejected", r[0] == 2, str(r))
+    other.write_bytes(was)
+    os.utime(other, ns=(s.st_atime_ns, s.st_mtime_ns))
+    for f in folders:
+        for x in f.glob("*.JPG"):
+            x.unlink()
+    r = py(env, ask)
+    check("all of them gone: refused, and it never says more than it knows", r[0] == 2 and "no longer where the backup put them (moved, renamed or deleted since)" in r[1]
+          and "no longer on your drive" not in r[1], str(r))
+    check("(nothing on the card changed in any of it)", on_card(slot) == before and bool(kept))
+
+
+def settled_done(dest):
+    return any((x / "settled.json").exists() for x in (Path(dest) / ".studio").iterdir()) if (Path(dest) / ".studio").is_dir() else False
+
+
 def j_rename(work):
     print("Rename on Your backups, joined with the rename's own words, and T6's other drive")
     base, home, env = world(work, "j-rename")
@@ -1720,7 +1829,7 @@ def j_waits(work):
 
 
 def joined_checks(work):
-    for fn in (j_waits, j_beat, j_waiting, j_outcomes, j_unlisted, j_not_listed, j_reader, j_damaged, j_rename, j_kinds, j_ledger, j_second_limit, j_updated):
+    for fn in (j_waits, j_beat, j_waiting, j_outcomes, j_unlisted, j_not_listed, j_reader, j_damaged, j_missing, j_eject, j_rename, j_kinds, j_ledger, j_second_limit, j_updated):
         try:
             fn(work)
         except Exception:  # noqa: BLE001

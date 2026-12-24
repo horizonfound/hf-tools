@@ -34,6 +34,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -83,6 +84,11 @@ OUR_WORDS = {
     # ... and when a folder was backed up, not a memory card
     "damaged_folder": ("{n} photo{s} or video clip{s} on your drive no longer match{es} what was in the folder you backed up, "
                        "and may be damaged. Keep that folder as it is, and tell the Assistant."),
+    # files of the backup that are not on the drive any more, found so by one of its own steps (keep_card below)
+    "missing": ("{n} file{s} from this backup {is_} no longer on your drive: {names}. Keep the card as it is. If you took "
+                "{it} out yourself, nothing is wrong. If not, back the card up again to get {it} back."),
+    "missing_folder": ("{n} file{s} from this backup {is_} no longer where the backup put {it}: {names}. Keep the folder you backed "
+                       "up as it is. If you took {it} out yourself, nothing is wrong. If not, back that folder up again to get {it} back."),
     # T24: a rename or a join made since this settle was cut off was itself cut off
     "rename_cut": ("A rename or a join of these shoots was cut off part way, so I haven't moved anything more. "
                    "Nothing is lost. Finish that rename first, then say go."),
@@ -324,12 +330,10 @@ def queue_follows(log, log_path, records):
     """Run follow_queue for a settle that is done. A failure is one plain line and a note in the settle log
     ("queue_follow": retry), which the next run of the settle on this backup tries again; a success clears it."""
     ok, said = follow_queue(log.get("session_was"), records)
-    if ok is None:
-        return
     waiting = (log.get("queue_follow") or {}).get("state") == "retry"
-    if ok and not waiting:
-        return      # the ordinary day: nothing is written
-    if ok:
+    if (ok or ok is None) and not waiting:
+        return      # nothing was owed: nothing is written
+    if ok or ok is None:
         log.pop("queue_follow", None)
     else:
         log["queue_follow"] = {"state": "retry", "when": now(), "detail": said}
@@ -354,7 +358,7 @@ def kits_follow(log, log_path):
     except (Exception, SystemExit):  # noqa: BLE001  (the settle is done; Find my photos is the way back)
         return
     if not unread and not waiting:
-        return          # the ordinary day: nothing is written
+        return          # nothing was owed: nothing is written
     if unread:
         log["kits_follow"] = {"state": "retry", "when": now(), "kits": unread}
         say(OUR_WORDS["kits_not_followed"])
@@ -378,16 +382,31 @@ def note_words(gone, saved):
     return out
 
 
+def from_a_folder(studio):
+    """Was this backup made from a folder, not a memory card? (Its lines then never speak of a card.)"""
+    try:
+        return (record_file.read(Path(studio) / "manifest.json")[0] or {}).get("source_kind") == "folder"
+    except (OSError, AttributeError, TypeError):
+        return False
+
+
 def damaged_words(damaged, studio=None):
     """The line about them. With the backup's records at hand, one that was made from a folder never speaks of a card."""
     n, key = len(damaged), "damaged"
-    if studio is not None:
-        try:
-            if (record_file.read(Path(studio) / "manifest.json")[0] or {}).get("source_kind") == "folder":
-                key = "damaged_folder"
-        except (OSError, AttributeError):
-            pass
+    if studio is not None and from_a_folder(studio):
+        key = "damaged_folder"
     return OUR_WORDS[key].format(n=n, s="" if n == 1 else "s", es="es" if n == 1 else "")
+
+
+NAMED = 3                       # at most this many missing files are named in the line; the rest are counted
+
+
+def missing_words(missing, studio):
+    """The line about files of the backup that are not on the drive any more: how many, and their names (never a path)."""
+    n, names = len(missing), [Path(x).name for x in missing]
+    names = ", ".join(names[:NAMED]) + (f" and {n - NAMED:,} more" if n > NAMED else "")
+    return OUR_WORDS["missing_folder" if from_a_folder(studio) else "missing"].format(
+        n=f"{n:,}", s="" if n == 1 else "s", is_="is" if n == 1 else "are", it="it" if n == 1 else "them", names=names)
 
 
 # How sort.py's log names a photo whose bytes it could not prove once it was in its shoot folder (its own problem lines).
@@ -409,24 +428,240 @@ def unproved_in_sort(studio):
     return out
 
 
+# ---------------------------------------------------------------- may this backup be called safe?
+#
+# ONE place answers it: keep_card(studio). Every page and command that says "every photo checked", "safe to format" or
+# "backed up" asks it (home_base.backup_status, backup_job.damaged_in, report_page.damage_line, night.held_backup and,
+# through those, the home card, the Done bar, Your backups, the report, Name your shoots, a shoot's page and Eject my card).
+# The backup's list of files says every copy was proved the day it was made; this says whether one of the Assistant's own
+# steps has found, since then, a copy that is not the card's file any more, or no copy at all:
+#   the settle (its log and settled.json) and the sort (its log), a rename, a join, the turning of a clip, and the look at
+#   the photos when the card is put in again (DAMAGE_FOUND, a note of ours in the backup's records).
+# What a rename, a join, a turned clip, that look or a finished settle put on record is looked at again every time it is
+# asked: it stops counting the moment the file on the drive is the card's file again, byte for byte, or is plainly one
+# they saved again themselves. On an ordinary day none of those records names anything, and nothing on the drive is looked at.
+
+DAMAGE_FOUND = "damage-found.json"      # {"files": [the backup's own names for them], "when"}
+READ_AGAIN_MOST = 500 * 1024 * 1024     # a bigger file is not read by a page to clear it: the step that found it does that
+READ_AGAIN_SECONDS = 8.0                # nor does one answer read for longer than this in all; what is left still counts
+KEEP_SECONDS = 5.0                      # an answer that says "keep the card" is remembered this long (pages ask often)
+NOT_WHERE = "not where it should be after the move: "
+RENAME_FAILED = ("could not verify ", "hash mismatch after the rename: ", "no hash to check against: ")
+JOIN_FAILED = ("not the same file after the join: ", "no hash to check against: ")
+# ... and their lines for a file that was not there at all: (before the place, after it, which of the move's places it is)
+NOT_THERE_NOW = (("after the rename, ", " is not there", "to"), ("after the join, ", " is not there", "to"), ("missing: ", "", "from"))
+_FOUND, _READ, _KEEP = {}, {}, {}
+
+
+def _stamp(path):
+    try:
+        st = os.stat(path)
+        return st.st_mtime_ns, st.st_size, st.st_ino
+    except OSError:
+        return None
+
+
+def _record(path, want=dict):
+    """A record for a look only: the version before when the newest can't be read; {} when neither can."""
+    state, obj = record_file.look(path, wait=0.3)
+    if record_file.cant_read(state):
+        obj = record_file.look(record_file.prev_path(path), wait=0)[1]
+    return obj or {}
+
+
+def note_found(studio, files):
+    """Put on record, in the backup's own records, that copies of these files (by the backup's own names for them) were
+    found damaged by a look that keeps no log of its own (the card put in again). Best effort, never raises."""
+    try:
+        path = Path(studio) / DAMAGE_FOUND
+        was = _record(path).get("files") or []
+        new = [f for f in files if f not in was]
+        if new:
+            record_file.write_whole(path, {"files": was + new, "when": now()})
+    except (OSError, TypeError, AttributeError):
+        pass
+
+
+def _found_since(studio):
+    """What the Assistant's own steps have on record against this backup's copies: [(kind, place or name, the backup's own
+    name for it or None)], kind "damaged" or "missing"; [] on an ordinary day. Read again only when one of the
+    records has changed."""
+    names = ("settled.json", "rename-log.json", "join-log.json", "clip-rotations.json", DAMAGE_FOUND)
+    key = tuple(_stamp(studio / n) for n in names)
+    was = _FOUND.get(str(studio))
+    if was and was[0] == key:
+        return was[1]
+    out = [("missing", rel, None) for rel in (_record(studio / "settled.json") if key[0] else {}).get("gone") or []]
+
+    def failed(moves, lines, starts):
+        for q in map(str, lines):
+            kind, side, at = "damaged", "to", next((q[len(x):] for x in starts if q.startswith(x)), None)
+            if at is None:
+                kind = "missing"
+                side, at = next(((s, q[len(a):len(q) - len(z)]) for a, z, s in NOT_THERE_NOW if q.startswith(a) and q.endswith(z)), ("to", None))
+            m = next((m for m in moves or [] if isinstance(m, dict) and m.get(side) == at and not m.get("phantom")), None) if at else None
+            if m and m.get("original"):             # (one of the backup's own files; their own sidecar is no copy of the card's)
+                out.append((kind, at, m["original"]))
+
+    def lost(moves):
+        # D1: on the list when the moves were written down, and not there when a cut-off rename or join was finished: missing, as a
+        # settle has it. (One culled before is on no list of moves. "gone_since": found gone only by a later look: a quiet note.)
+        out.extend(("missing", m["from"], m["original"]) for m in moves or [] if isinstance(m, dict) and m.get("gone")
+                   and not m.get("gone_since") and not m.get("phantom") and m.get("original") and m.get("from"))
+
+    for e in (_record(studio / "rename-log.json") if key[1] else {}).get("renames") or []:
+        if isinstance(e, dict):
+            # ("stood": what a later rename looked at again. One it found damaged and that is gone now still counts.)
+            failed(e.get("moves"), list(e.get("problems") or []) + [x.get("problem") for x in e.get("stood") or [] if isinstance(x, dict)
+                                                                     and x.get("how") == "no longer there"], RENAME_FAILED)
+            lost(e.get("moves"))
+    for e in (_record(studio / "join-log.json") if key[2] else {}).get("joins") or []:
+        if isinstance(e, dict):
+            failed(e.get("moves"), e.get("problems") or [], JOIN_FAILED)
+            # (what a later look cleared: only one that was found damaged and is gone now still counts)
+            failed([m for m in e.get("moves") or [] if isinstance(m, dict) and m.get("gone")], e.get("problems_were") or [], JOIN_FAILED)
+            lost(e.get("moves"))
+    for t in (_record(studio / "clip-rotations.json") if key[3] else {}).get("turns") or []:
+        if isinstance(t, dict) and t.get("original") and (t.get("problem") in clips.NOT_THE_COPY or t.get("why") in clips.NOT_THE_COPY):
+            out.append(("damaged", t.get("file") or t["original"], t["original"]))
+    for name in (_record(studio / DAMAGE_FOUND) if key[4] else {}).get("files") or []:
+        out.append(("damaged", str(name), str(name)))
+    if len(_FOUND) > 2000:
+        _FOUND.clear()
+    _FOUND[str(studio)] = (key, out)
+    return out
+
+
+def _still_unsettled(studio):
+    """(damaged, missing) as the settle's and the sort's own logs have them, while the backup could not be put away
+    because of it. The next run of the step decides again, so its word is taken as it is."""
+    if (studio / "settled.json").exists():
+        return [], []
+    log = record_file.look(studio / "settle-log.json")[1] or {}
+    damaged = list(log.get("damaged") or [])
+    damaged += [f for f in unproved_in_sort(studio) if f not in damaged]
+    missing = [str(p)[len(NOT_WHERE):] for p in log.get("problems") or [] if str(p).startswith(NOT_WHERE)]
+    lost = [f for f in log.get("folders") or [] if any(str(p).startswith(f"{f}: both or neither of ") for p in log.get("problems") or [])]
+    if lost and Path(str(log.get("parent"))).is_dir():          # a whole shoot folder that is in neither of its places
+        here = [Path(log[k]) for k in ("session_was", "parent") if log.get(k)]
+        missing += [rel for rel in log.get("ident") or {} if Path(rel).parts[0] in lost and not any(os.path.lexists(p / rel) for p in here)]
+    return damaged, missing
+
+
+def _names_of(studio, on_list):
+    """Every place a file of this backup has had in the shoot folders -> the backup's own names for what was there."""
+    out, at = {}, {}
+    for m in _record(studio / "sort-log.json").get("moves") or []:
+        if m.get("from") and m.get("to"):
+            at[on_list(m["from"]) or m["from"]] = m["to"]
+    for p in _record(studio / "index.json").get("photos") or []:
+        if p.get("file"):
+            at.setdefault(on_list(p.get("original") or p["file"]) or p.get("original") or p["file"], p["file"])
+    for k, rel in at.items():
+        out.setdefault(Path(rel).as_posix(), set()).add(k)
+    for _done, moves, _staging in later_moves(studio, ""):
+        for k, rel in at.items():
+            if rel in moves:
+                at[k] = moves[rel]
+                out.setdefault(moves[rel], set()).add(k)
+    return out
+
+
+def _look_now(studio, found):
+    """What of that still stands on the drive this moment: (damaged, missing), each by the name it has. Raises when it
+    can't be told (then everything found still stands)."""
+    import rename_shoot
+    import second_copy
+    manifest = record_file.read(studio / "manifest.json")[0] or {}
+    files = manifest["files"]
+    root = Path(locate(studio)[0])
+    on_list = clips.spelled_on_list(files)
+    names, asked = None, {}
+    for kind, rel, key in found:
+        if key is None:
+            names = _names_of(studio, on_list) if names is None else names
+            for k in names.get(rel) or ():          # (none: a sidecar of their own, never on the card)
+                asked.setdefault(k, (kind, rel))
+        else:
+            asked.setdefault(on_list(key) or key, (kind, rel))
+    asked = {k: v for k, v in asked.items() if k in files}
+    if not asked:
+        return [], []
+    view = second_copy.main_view(root, studio, list(files))
+    owner = {Path(p["file"]).as_posix(): on_list(p.get("original") or p["file"]) for p in _record(studio / "index.json").get("photos") or [] if p.get("file")}
+    until, damaged, missing = time.monotonic() + READ_AGAIN_SECONDS, [], []
+    try:
+        finished = int(datetime.fromisoformat(str(manifest.get("finished"))).timestamp() * 1e9)
+    except (ValueError, OverflowError, OSError):
+        finished = 1 << 62
+    for key, (kind, rel) in asked.items():
+        want, there, good = files[key], False, False
+        spots = [root / x for x in view["places"].get(key) or [] if owner.get(Path(x).as_posix()) in (None, key)]
+        for at in dict.fromkeys(spots + [studio / "from-the-card" / Path(*key.split("/")), root / Path(*key.split("/"))]):
+            try:
+                st = os.stat(at)
+            except OSError:
+                continue
+            there = True
+            if st.st_size == want.get("size") and want.get("sha256"):
+                k = (str(at), st.st_ino, st.st_size, st.st_mtime_ns)
+                if k not in _READ and st.st_size <= READ_AGAIN_MOST and time.monotonic() < until:
+                    try:
+                        _READ[k] = sha256_of(at)
+                    except OSError:
+                        pass
+                good = _READ.get(k) == want["sha256"]
+            good = good or looks_edited(at, st, [0, want.get("size") or 0, rename_shoot.sorted_at(studio).get(key) or finished])
+            if good:
+                break
+        if not good:
+            (damaged if there else missing).append(rel)
+    return damaged, missing
+
+
+def keep_card(studio):
+    """May this backup be called safe today? {"damaged": [...], "missing": [...], "line": ""}: with line "" nothing any of the
+    Assistant's steps has found stands against it; else the card must be kept (or the folder it was made from) and line
+    says why, in plain words with no path. Whether the copy itself was finished and checked is the backup's own list of
+    files' to say; both must hold before anything is called safe. Never raises."""
+    out = {"damaged": [], "missing": [], "line": ""}
+    try:
+        studio = Path(studio)
+        damaged, missing = _still_unsettled(studio)
+        found = _found_since(studio)
+        if found:
+            was = _KEEP.get(str(studio))
+            if was and was[0] is found and time.monotonic() - was[1] < KEEP_SECONDS:
+                now_bad, now_gone = was[2]
+            else:
+                try:
+                    now_bad, now_gone = _look_now(studio, found)
+                except (Exception, SystemExit):  # noqa: BLE001  (it can't be told: what was found stands)
+                    now_bad = [rel for kind, rel, _ in found if kind == "damaged"]
+                    now_gone = [rel for kind, rel, _ in found if kind == "missing"]
+                _KEEP[str(studio)] = (found, time.monotonic(), (now_bad, now_gone))
+            damaged += [x for x in dict.fromkeys(now_bad) if x not in damaged]
+            missing += [x for x in dict.fromkeys(now_gone) if x not in missing]
+        out.update(damaged=damaged, missing=missing,
+                   line=" ".join(([damaged_words(damaged, studio)] if damaged else []) + ([missing_words(missing, studio)] if missing else [])))
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        pass
+    return out
+
+
 def settled_notes(studio):
-    """For the report (T24): {"gone": [...], "saved_again": [...], "damaged": [...], "words": [...]}. The first two
-    from a settled backup's settled.json; "damaged" from the settle's log and the sort's, only while the backup could
-    not be put away because of it (then the card must be kept). The lists are empty on an ordinary day. Never raises."""
+    """For the report (T24): {"gone": [...], "saved_again": [...], "damaged": [...], "missing": [...], "keep": "", "words": [...]}. The first two
+    from a settled backup's settled.json; the next three are keep_card's answer (the card must be kept while "keep" says
+    something, and that line then comes last in "words"). The lists are empty on an ordinary day. Never raises."""
     try:
         d = record_file.look(Path(studio) / "settled.json")[1] or {}
         gone, saved = list(d.get("gone") or []), list(d.get("saved_again") or [])
     except (OSError, ValueError, AttributeError, TypeError):
         gone, saved = [], []
-    damaged = []
-    try:
-        if not (Path(studio) / "settled.json").exists():
-            damaged = list((record_file.look(Path(studio) / "settle-log.json")[1] or {}).get("damaged") or [])
-            damaged += [f for f in unproved_in_sort(studio) if f not in damaged]
-    except (OSError, ValueError, AttributeError, TypeError):
-        pass
-    return {"gone": gone, "saved_again": saved, "damaged": damaged,
-            "words": note_words(gone, saved) + ([damaged_words(damaged, studio)] if damaged else [])}
+    keep = keep_card(studio)
+    quiet = [] if keep["missing"] else gone         # (the line that says to keep the card names them already)
+    return {"gone": gone, "saved_again": saved, "damaged": keep["damaged"], "missing": keep["missing"], "keep": keep["line"],
+            "words": note_words(quiet, saved) + ([keep["line"]] if keep["line"] else [])}
 
 
 def stopped(log, log_path, e, words):
@@ -848,6 +1083,11 @@ def finish(log, log_path):
         log["notes"] = {"gone": gone, "saved_again": saved_again}
     log["status"] = "done" if not log["problems"] else "done with problems"
     log["finished"] = datetime.now().isoformat(timespec="seconds")
+    if not log["problems"]:
+        # Owed from here: the post kits and the editing queue are told last, after settled.json says this is over. Cut off
+        # in between, nothing said they never were. Each note goes when its telling is done (kits_follow, queue_follows).
+        for k in ("kits_follow", "queue_follow"):
+            log.setdefault(k, {"state": "retry", "when": log["finished"]})
     save_log(log_path, log)
     if not log["problems"]:
         record_file.write_whole(records / "settled.json", settled_note(log), prev=True)    # (T19) whole or not at all

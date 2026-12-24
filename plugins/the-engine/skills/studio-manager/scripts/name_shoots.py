@@ -745,6 +745,20 @@ _STAND = {}
 
 
 def standing_line(studio):
+    """What still stands from a rename of this backup, or from its newest join (R3: join_shoots.unproved), as the one line
+    the page says in place of "All set" and of "Nothing is lost"; "" when nothing does."""
+    line = _rename_line(studio)
+    if line or not (Path(studio) / "join-log.json").exists():
+        return line
+    try:
+        n = join_shoots.unproved(studio)
+        import first_look
+        return "" if not n else first_look.OUR_V35["one_unproved_one"] if n == 1 else first_look.OUR_V35["one_unproved"].format(n=f"{n:,}")
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
+
+
+def _rename_line(studio):
     """The one plain line for a rename of this backup that finished with a file it could not check, and that no
     later run has settled yet (rename_shoot.standing; D12, v26 drive safety); "" when there is none. Read again
     only when the rename log has changed. Said every time, in place of "All set" and of "Nothing is lost"."""
