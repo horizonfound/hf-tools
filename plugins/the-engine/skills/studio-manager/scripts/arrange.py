@@ -966,7 +966,10 @@ def _own_output():
 
 
 def start_previews(kit):
-    """From the server: make the copies in a process of their own, so no request waits on them."""
+    """From the server: make the copies in a process of their own, so no request waits on them.
+    (STUDIO_NO_PREVIEWS_JOB_FOR_TESTS: for the tests only, one that makes the copies itself and must know when they are done.)"""
+    if os.environ.get("STUDIO_NO_PREVIEWS_JOB_FOR_TESTS"):
+        return False
     with _LOCK:
         old = _children.get(str(kit))
         if old is not None and old.poll() is None:

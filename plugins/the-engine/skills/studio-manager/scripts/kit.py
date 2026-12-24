@@ -132,6 +132,13 @@ REC_WORDS = {
                "A reel made from the chat may show as not made; its CapCut project is untouched."),
     "way_on_lost": ("  Tell them first what the fresh one won't know: a name they gave the post kit, the photos picked for it, which "
                     "saved slides and stories its page shows, and a reel made from the chat (its CapCut project is untouched)."),
+    "mended_prev_none": "The record of \"{kit}\" was missing. Put it back from the save just before.",
+    "mended_none": ("The record of \"{kit}\" was missing, so a fresh one was written. Its photos, their numbers, the reels on its "
+                    "reel page and its designs are as they were. The fresh one doesn't know a name they gave the post kit, the photos that "
+                    "were picked for it, or which saved slides and stories its page shows: they can rename it and save the slides again. "
+                    "A reel made from the chat may show as not made; its CapCut project is untouched."),
+    "mended_date": "It doesn't know the day of the shoot either: neither the folder's name nor the photos say, so it is listed as made today.",
+    "no_record": "\"{kit}\" has no record and nothing of a post kit in it. Nothing was changed.",
     "why": "this post kit's own record can't be read",
     "reads": "The record of \"{kit}\" reads fine. Nothing was changed.",
 }
@@ -1279,19 +1286,24 @@ def update_rec(kit, change):
 
 def mend(kit):
     """A post kit's record that is DAMAGED (not merely in use): the damaged bytes are kept beside it under a ".damaged-"
-    name and the version before is put back or, with none, a fresh small record is written from what is beside it.
-    "ok" (it reads: nothing done), "prev", "fresh"; RecordUnread when it won't open just now. Writes nothing else."""
+    name and the version before is put back or, with none, a fresh small record is written from what is beside it. The
+    same for one that is GONE while the rest of the post kit's own files are there ("gone").
+    "ok" (it reads: nothing done), "prev" ("prev_gone": it was missing), "fresh", "gone", "none" (no post kit's files here: nothing done);
+    RecordUnread when it won't open just now. Writes nothing else."""
     kit = Path(kit)
     with _held(kit / ".kit" / "kit.lock", REC_LOCK_WAIT):
         rec, how = _look_rec(kit)
-        if how in ("ok", "none"):
+        if how == "ok":
             return "ok"
+        if how == "none" and not any((kit / ".kit" / n).is_file() for n in ("sheet.json", "single-post", "vault.json", "kit-points.json")):
+            return "none"
         if how == "busy":
             raise RecordUnread(kit, False)
-        if how == "damaged":
+        if how in ("damaged", "none"):
             rec = _fresh_rec(kit)
+        there = rec_path(kit).exists()
         save_rec(kit, rec)
-        return "prev" if how == "prev" else "fresh"
+        return ("prev" if there else "prev_gone") if how == "prev" else "gone" if how == "none" else "fresh"
 
 
 def _fresh_rec(kit):
@@ -1313,8 +1325,9 @@ def _fresh_rec(kit):
         return {"name": "My vault", "vault": True, "folder": folder, "source": "vault", "made": rec["made"]}
     if (hid / "single-post").is_file():
         rec["single"] = True
-        if (hid / "single-posts.json").is_file():
-            rec["singles"] = True
+        import single_posts
+        if (hid / "single-posts.json").is_file() or single_posts._marked(kit):
+            rec["singles"] = True                   # the standing Single posts kit's own mark, also before its first post
     if (hid / "kit-points.json").exists():
         rec["points"] = True
     state, lst = record_file.look(hid / "sheet.json", dict, 0.0)
@@ -1325,6 +1338,11 @@ def _fresh_rec(kit):
         at = lst.get("folder")
         if isinstance(at, str) and at and not (kit / "Photos").is_dir():
             rec["photos_dir"] = at                  # a post kit whose photos stayed where they were exported
+    if rec["date"] is None and state == "ok" and not rec.get("singles"):       # a folder named their own way: the day the photos were taken
+        found = [Path(x["file"]) for x in lst.get("photos") or [] if isinstance(x, dict) and isinstance(x.get("file"), str)]
+        taken = sorted(t for t in ((exif_read.read(f) or {}).get("taken") for f in found[:200] if f.is_file() and not this_computer.cloud_only(f)) if t)
+        if taken:
+            rec["date"] = str(taken[0])[:10]
     return rec
 
 
@@ -4137,7 +4155,10 @@ def main():
     kit = find_kit(a.words)
     if a.cmd == "mend":
         got = mend(kit)
-        say(REC_WORDS[{"ok": "reads", "prev": "mended_prev", "fresh": "mended"}[got]].format(kit=kit.name))
+        say(REC_WORDS[{"ok": "reads", "prev": "mended_prev", "prev_gone": "mended_prev_none", "fresh": "mended", "gone": "mended_none", "none": "no_record"}[got]].format(kit=kit.name))
+        now = load_rec(kit) if got in ("fresh", "gone") else {}
+        if now and not now.get("date") and not now.get("vault") and not now.get("singles"):
+            say(REC_WORDS["mended_date"])
         return 0
     if a.cmd == "told":
         said = a.text

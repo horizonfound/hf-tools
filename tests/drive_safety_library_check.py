@@ -1637,6 +1637,98 @@ out([[i["id"] for i in items], left, [h["at"]["w"] for h in held], u["ok"], u["w
     check("...put back, it is all as it was", bool(got) and got["photos"] == day["photos"], text)
 
 
+def P2_OUT(work):
+    group("P2. A photo the library lost track of, taken out with Remove and put back")
+    base, v, env = _library(work, "p2-out")
+    f = v / ".kit" / "vault-points.json"
+    code, text, day = py(ASK_LIBRARY, env)
+    # the ordinary day first: out and back, in the words it always had
+    run("vault.py", "out", "--photo", "4", env=env)
+    code, text = run("vault.py", "back", "--photo", "4", env=env)
+    code2, text2, got = py(ASK_LIBRARY, env)
+    check("an ordinary day: Back in your vault, and it is", "Back in your vault." in text and bool(got) and sorted(got["photos"]) == sorted(day["photos"]) and got["at"] == {}, text + text2)
+    keep = f.read_bytes()
+    f.unlink()                                  # the last save lost: 4 and 5 are lost track of
+    py(ASK_LIBRARY, env)
+    run("vault.py", "out", "--photo", "4", env=env)
+    code, text, got = py(ASK_LIBRARY, env)
+    check("a lost one taken out: off the list", bool(got) and "p4" not in got["photos"] and "p5" in got["photos"], text)
+    run("vault.py", "relist", env=env)
+    code, text = run("vault.py", "back", "--photo", "4", env=env)
+    code2, text2, got = py(ASK_LIBRARY, env)
+    check("...Put it back says it has lost track of it, not that it is back", code == 0 and "lost track of where this one is" in text and "Back in your vault" not in text, text)
+    check("...and it is on the list again under its number, with that line", bool(got) and sorted(got["photos"]) == sorted(day["photos"]) and "lost track" in got["at"].get("p4", ""), text2)
+    code, text = run("vault.py", "show", env=env)
+    check("...the chat names both, and the folder", "2 photos on the list (4, 5)" in text and str(base / "exports" / "Two") in text, text)
+    run("vault.py", "add", base / "exports" / "Two", env=env)
+    code, text, got = py(ASK_LIBRARY, env)
+    check("...added again: all five, as they were", bool(got) and sorted(got["photos"]) == sorted(day["photos"]) and got["at"] == {}, text)
+    kept = json.loads((v / ".kit" / "sheet.json").read_text(encoding="utf-8"))
+    check("...and nothing of it is left behind in the list", not [x for x in kept["retired"] if x.get("lost")] and not [x for x in kept["photos"] if "lost" in x], kept)
+    f.write_bytes(keep)
+
+
+def N26_GONE(work):
+    group("N26: the Single posts kit's record is gone, or was put right by kit.py mend")
+    base, drives, env = world(work, "n26-gone")
+    content = drives["PHOTODRV"] / "The Assistant" / "Your Content"
+    code, text, got = py(N26_START + r"""
+import kit as kit_mod
+k = SP.standing_kit()
+SP.make_empty("photos")
+SP.make_empty("photos")
+kit_mod.update_rec(k, lambda r: r.__setitem__("numbered", 0))    # a second save, so there is a version before
+out({"n": len(SP.all_posts()), "kits": kits()})
+""", env)
+    hid = content / "Single posts" / ".kit"
+    if code != 0 or not got or got["n"] != 2 or not (hid / "kit.prev.json").is_file():
+        check("the pretend Single posts kit was made", False, text)
+        return
+    good, mark = (hid / "kit.json").read_bytes(), hid / "single-post"
+    look = r"""
+import kit as kit_mod
+k = content / "Single posts"
+looked = [kits(), SP.is_standing_kit(k), (k / ".kit" / "kit.json").exists()]
+made = stopped(lambda: SP.make_empty("photos"))[0]
+rec = kit_mod.load_rec(k)
+out({"looked": looked, "made": made, "listing": listing(), "n": len(SP.all_posts()), "singles": rec.get("singles"), "there": (k / ".kit" / "kit.json").is_file()})
+"""
+    n = 2
+    for label, prev, marked in (("a good version before it", True, True), ("a good version before it, its mark gone too", True, False),
+                                ("no version before, its mark there", False, True)):
+        keep = (hid / "kit.prev.json").read_bytes()
+        (hid / "kit.json").unlink()
+        if not prev:
+            (hid / "kit.prev.json").unlink()
+        if not marked:
+            mark.unlink()
+        code, text = run("single_posts.py", "list", env=env)
+        check(f"record gone, {label}: the list still has the posts (it said 'No single posts yet.')", code == 0 and "No single posts" not in text and text.count("Photo reel") >= n, text)
+        code, text, got = py(N26_START + look, env)
+        ok = code == 0 and got is not None
+        check("...it is still the Single posts kit, and looking wrote nothing", ok and got["looked"] == [["Single posts"], prev, False], got or text)
+        n += 1
+        check("...the next single post joins them, no second folder, and the record is there again",
+              ok and got["made"] == "made" and got["listing"] == ["Single posts"] and got["n"] == n and got["singles"] is True and got["there"], got or text)
+        check("...the line says it was missing, not damaged", ok and "was missing, so it was written again." in text and "damaged" not in text, text)
+        (hid / "kit.json").write_bytes(good)
+        (hid / "kit.prev.json").write_bytes(keep)
+        mark.write_text("singles", encoding="utf-8")
+
+    # one with no post in it yet, damaged, no version before: kit.py mend must leave it the Single posts kit
+    base, drives, env = world(work, "n26-mend")
+    content = drives["PHOTODRV"] / "The Assistant" / "Your Content"
+    py(N26_START + "SP.standing_kit()\n", env)
+    f = content / "Single posts" / ".kit" / "kit.json"
+    f.write_bytes(f.read_bytes()[:40])
+    for p in f.parent.glob("kit.prev*"):
+        p.unlink()
+    code, text = run("kit.py", "mend", "Single posts", env=env)
+    c2, t2, got = py(N26_START + 'out({"made": stopped(lambda: SP.make_empty("photos"))[0], "listing": listing()})', env)
+    check("kit.py mend on one with no post yet: it is still the Single posts kit (the next post made a 'Single posts 2')",
+          code == 0 and got == {"made": "made", "listing": ["Single posts"]}, (text, got or t2))
+
+
 def P5(work):
     group("P5. The library's own record can't be read: never new and empty, never an ordinary post kit")
     base, v, env = _library(work, "p5")
@@ -1686,7 +1778,7 @@ def P5(work):
 
 def main():
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else None
-    groups = [T50, N26, D13, N23, T2, JOIN_POINTS, JOIN_FOUNDATION, P2, P5]
+    groups = [T50, N26, N26_GONE, D13, N23, T2, JOIN_POINTS, JOIN_FOUNDATION, P2, P2_OUT, P5]
     work = Path(tempfile.mkdtemp(prefix="drive-safety-library-")).resolve()
     try:
         for g in groups:

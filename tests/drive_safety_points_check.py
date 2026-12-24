@@ -1028,10 +1028,13 @@ def check_t11(w, KP, NB):
     # the small copies: after the way back, with the photos out of reach, no page shows the other shoot's pictures
     import arrange
     import kit as K
-    # no search words in the background here: that job makes small copies of its own, of whichever photos are at the place
-    # while it works, and on a slow computer it would still be at it while these photos are taken away
+    # no background job here: each makes small copies of its own, of whichever photos are at the place while it works, and
+    # on a slow computer it would still be at it while these photos are taken away (GitHub's PC: a copy made again just
+    # after `back` had set it aside, or a photo still open when it was to go). Neither the search words nor the box's
+    # own `arrange.py previews` is started; the copies are made here (KP.warm).
     for env in (os.environ, w.env):
         env.pop("PHOTO_WORDS_PRETEND", None)
+        env["STUDIO_NO_PREVIEWS_JOB_FOR_TESTS"] = "1"
     for same_facts in (False, True):
         kit, src, _ = w.kit(f"Copies {same_facts}", 2, 0)
         KP.warm(kit)
@@ -1073,6 +1076,7 @@ def check_t11(w, KP, NB):
 
     for env in (os.environ, w.env):
         env["PHOTO_WORDS_PRETEND"] = "1"
+        env.pop("STUDIO_NO_PREVIEWS_JOB_FOR_TESTS", None)
 
     # found and named together; a rename of the Assistant's after the press
     kit, src, _ = w.kit("Mixed", 3, 0)

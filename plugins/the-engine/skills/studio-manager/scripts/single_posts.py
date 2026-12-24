@@ -213,7 +213,7 @@ def is_standing(rec):
 
 
 def is_standing_kit(kit):
-    return is_standing(_json(Path(kit) / ".kit" / "kit.json"))
+    return is_standing(posts.kit_rec(kit)[0])       # one damaged or gone beside a good version before: that one says it
 
 
 # N26 (v26 drive safety). The standing kit is known by the mark in its record. When that record is there and can't
@@ -246,7 +246,8 @@ def _marked(d):
 
 def _unread_standing(d):
     """A folder whose kit record did not read as a record just now: (True, None) when it is the standing kit and its
-    record is there and still can't be read after reading it again; (True, the record) when the second read got the
+    record is there and still can't be read after reading it again, or is GONE (the Assistant never takes it away)
+    beside its own mark file or a version before that says so; (True, the record) when the second read got the
     standing kit's record (it was only a moment); (False, None) for every other folder (no record at all, another
     kit's, or neither marked nor named for the standing kit)."""
     d = Path(d)
@@ -261,7 +262,7 @@ def _unread_standing(d):
         _WAITED.pop(str(p), None)
         return (True, rec) if is_standing(rec) else (False, None)
     if state == "missing":
-        return False, None
+        return _marked(d) or is_standing(record_file.look(record_file.prev_path(p), want=dict, wait=0.0)[1]), None
     if wait:
         if len(_WAITED) > 50:
             _WAITED.clear()
@@ -304,8 +305,9 @@ def _standing_found():
 
 
 def _mended(kit):
-    """N26: the standing kit's record is DAMAGED for good (cut short, not merely in use), so without this every new
-    single post would be refused for ever. Only for a folder that carries the kit's own mark file, and only after the
+    """N26: the standing kit's record is DAMAGED for good (cut short, not merely in use) or gone, so without this every
+    new single post would be refused for ever. Only for a folder that carries the kit's own mark file (or, its record
+    gone, whose version before says it is the standing kit), and only after the
     record has been read again under its lock: the damaged bytes are kept beside it under a ".damaged-" name, and
     the version before (when there is a good one) or the small record the kit was made with is written. The single
     posts themselves are in a record of their own (single-posts.json), which this never touches. True when the
@@ -313,7 +315,8 @@ def _mended(kit):
     import record_file
     kit = Path(kit)
     p = kit / ".kit" / "kit.json"
-    if not _marked(kit):
+    marked = _marked(kit)
+    if not marked and p.exists():
         return False
     try:
         with record_file.held(kit / ".kit" / "kit.lock", 10.0) as got:
@@ -322,9 +325,11 @@ def _mended(kit):
             state, rec = record_file.look(p, want=dict, wait=READ_AGAIN)
             if state == "ok":
                 return is_standing(rec)
-            if state != "damaged":
+            if state not in ("damaged", "missing"):
                 return False
             _state, rec = record_file.look(record_file.prev_path(p), want=dict, wait=0.0)
+            if not marked and (state != "missing" or not is_standing(rec)):
+                return False
             if not is_standing(rec):
                 rec = {"name": kit.name, "date": _now()[:10], "folder": kit.name, "single": True, MARK: True,
                        "source": "single-posts", "photos": [], "made": _now()}
@@ -333,7 +338,8 @@ def _mended(kit):
     except OSError:
         return False
     _WAITED.pop(str(p), None)
-    say(f"The record of \"{kit.name}\" was damaged. The damaged one is kept beside it, and a fresh one was written.")
+    say(f"The record of \"{kit.name}\" was missing, so it was written again." if state == "missing" else
+        f"The record of \"{kit.name}\" was damaged. The damaged one is kept beside it, and a fresh one was written.")
     return True
 
 
