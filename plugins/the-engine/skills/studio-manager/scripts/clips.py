@@ -580,6 +580,10 @@ OUR_WORDS = {
                          "Run this again in a moment: it picks up where it stopped."),
     "undo_waiting": ("A rename is still at work on this computer, so no video clip was put back. Nothing was changed. "
                      "Try again in a moment."),
+    "part_way": ("This backup's folders are part way through being renamed, joined or put in their place, so no video clip "
+                 "was turned this time. Nothing was changed. Once that is finished, run this again."),
+    "undo_part_way": ("This backup's folders are part way through being renamed, joined or put in their place, so no video "
+                      "clip was put back. Nothing was changed. Once that is finished, run this again."),
     "owed": ("{n} video clip{s} filmed with the camera on its side {were} not turned upright in this backup, because a "
              "rename was at work on this computer at that moment. {they_are} exactly as the camera wrote {them}."),
     "keep_card": ("Keep the card. A clip's copy on the drive is not what the backup checked, so the Assistant changed "
@@ -1181,15 +1185,38 @@ def _only(plan, only):
     return hits, [t for t in hits if t.get("status") == "written" or (t.get("status") == "checked" and t.get("turn"))]
 
 
-def _skipped(night, undo, waiting):
-    """A rename still had the files when the wait ran out (N10). An undo says so and changes nothing. The backup's
-    own turn is skipped for this run with one plain line, the log notes the clips as owed (`waiting`: how many the
+def _part_way(records):
+    """Was a rename, a join, the sort or the putting away of this backup cut off, and is it still to be finished
+    (N10, T24, T34)? Then its clips are part way between two places. A turn that ran now would call the ones it can't
+    find "left as they are" and the whole step finished, so they would stay on their side for good; and one it did
+    turn no longer has the time and the bytes the cut-off work wrote down for it, so the rename that finishes later
+    would say the photographer had saved it again. Never raises."""
+    try:
+        import second_copy                      # here, not at the top: it imports half the Assistant
+        if second_copy.join_in_hand(records):
+            return True
+    except Exception:  # noqa: BLE001  (without it: the two logs below, and every write is proved all the same)
+        pass
+    records = Path(records)
+    state, log = record_file.look(records / "settle-log.json")
+    if state == "ok" and log.get("status") in ("planned", "folders moved", "records moving"):
+        return True
+    if (records / "settled.json").exists():
+        return False
+    state, log = record_file.look(records / "sort-log.json")
+    return state == "ok" and bool(log.get("moves")) and not log.get("finished")
+
+
+def _skipped(night, undo, waiting, part_way=False):
+    """A rename still had the files when the wait ran out (N10), or this backup's own folders are part way between
+    two places (part_way). An undo says so and changes nothing. The backup's own turn is skipped for this run with
+    one plain line, the log notes the clips as owed (`waiting`: how many the
     look found to turn, None when it could not say), and the backup carries on: it is never a stopped backup. The
     next run of the step turns them, proved as every turn is."""
     if undo:
-        print(OUR_WORDS["undo_waiting"])
+        print(OUR_WORDS["undo_part_way" if part_way else "undo_waiting"])
         return 1
-    print(OUR_WORDS["nothing_waiting" if waiting == 0 else "waiting"])
+    print(OUR_WORDS["part_way" if part_way else "nothing_waiting" if waiting == 0 else "waiting"])
     if not waiting:
         return 0
     try:
@@ -1210,18 +1237,20 @@ def _skipped(night, undo, waiting):
 
 
 def _look_first(night):
-    """(known, waiting): the slow look at which way up each clip is, taken BEFORE the rename lock, so a rename of
+    """(known, waiting, away): the slow look at which way up each clip is, taken BEFORE the rename lock, so a rename of
     another shoot never waits for it. Only reads. The plan is made again under the lock (the files may have moved),
-    with these answers kept. ({}, None) when it can't be done now: then all of it happens under the lock."""
+    with these answers kept. ({}, None, 0) when it can't be done now: then all of it happens under the lock. `away`:
+    how many clips known to need a turn are not at their place right now (their folder is part way between two)."""
     known = {}
     try:
         from where import locate
         if record_file.look(rotations_file(locate(night)[1]))[0] not in ("ok", "missing"):
-            return {}, None                     # a log to be put back together: read the clips once, not twice
-        plan = _plan(night, known)[2]
-        return known, len([t for t in plan if t.get("status") in ("planned", "written")])
+            return {}, None, 0                  # a log to be put back together: read the clips once, not twice
+        root, _records, plan = _plan(night, known)[:3]
+        away = [t for t in plan if t.get("status") == "left" and t.get("turn") and not t.get("asked") and not os.path.lexists(root / t["file"])]
+        return known, len([t for t in plan if t.get("status") in ("planned", "written")]), len(away)
     except (OSError, ValueError, KeyError):
-        return known, None
+        return known, None, 0
 
 
 def apply_rotations(night, dry_run=False, undo=False, only=None):
@@ -1241,10 +1270,17 @@ def apply_rotations(night, dry_run=False, undo=False, only=None):
         held = None
     if held is None:
         return _guarded(night, False, undo, only)
-    known, waiting = ({}, None) if undo else _look_first(night)
+    known, waiting, away = ({}, None, 0) if undo else _look_first(night)
     with held(wait=wait) as got:
         if not got:
             return _skipped(night, undo, waiting)
+        try:
+            from where import locate
+            between = _part_way(locate(night)[1])
+        except (Exception, SystemExit):  # noqa: BLE001  (the step itself says what is wrong with the folder)
+            between = False
+        if between:
+            return _skipped(night, undo, None if waiting is None else waiting + away, part_way=True)
         return _guarded(night, False, undo, only, known)
 
 
@@ -1468,6 +1504,7 @@ def _apply(night, dry_run, undo, only, known=None, begun=None):
     log["finished"] = datetime.now().isoformat(timespec="seconds")
     _save_json(log_path, log)
     return 1 if problems else 0
+
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "upright":

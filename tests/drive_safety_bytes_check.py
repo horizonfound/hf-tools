@@ -18,6 +18,9 @@ alone:
   t19  the first-look records are saved whole with the same bytes, and picks that can't be read are never "no picks"
   review  what two reviewers found in the above: an undo cut off anywhere and then a plain run, half-written notes,
        a lost log over clips never turned, a linked folder, a full drive, the lock not held for the slow look
+  conn    the other areas' own code joined to this one, nothing standing in: a real rename, join, sort and settle cut off
+       part way; the report, its page server, Name your shoots and the client note finding the pictures; the same
+       card, the photo drive and a second copy asked about clips that were turned
   t3   the newly listed raw kinds count as photos; one that can't be shown is a gap, never an error
 
 Everything is pretend: a scratch STUDIO_HOME per backup, no drives looked at (STUDIO_DRIVES_FOR_TESTS names an
@@ -38,6 +41,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -699,9 +703,9 @@ def n8(work):
                                   ("s2", "Blue family/IMG_0010.JPG", tall, blue), ("s2", "Blue family/IMG_0030.JPG", tall, blue)])
     code, out = run("sneak_peeks.py", "--night", root, env=env)
     got = listing(st) if (st / "sneak-peeks").is_dir() else []
-    check("a photo name picked in two shoots gets one picture per shoot, each in its shoot's own folder; every other picture is where it always was, and the old place still holds one of the shared name for a script that looks only there",
-          code == 0 and got == ["IMG_0010.jpg", "IMG_0020.jpg", "IMG_0030.jpg", "s1/IMG_0010.jpg", "s2/IMG_0010.jpg"], out[-400:] + str(got))
-    if len(got) == 5:
+    check("a photo name picked in two shoots gets one picture per shoot, each in its shoot's own folder and nowhere else; every other picture is where it always was",
+          code == 0 and got == ["IMG_0020.jpg", "IMG_0030.jpg", "s1/IMG_0010.jpg", "s2/IMG_0010.jpg"], out[-400:] + str(got))
+    if len(got) == 4:
         a, b = jpeg_size(st / "sneak-peeks" / "s1" / "IMG_0010.jpg"), jpeg_size(st / "sneak-peeks" / "s2" / "IMG_0010.jpg")
         check("each shoot's picture is of its own photo (s1's is the wide one, s2's the tall one)",
               bool(a and b) and a[0] > a[1] and b[0] < b[1], f"{a} {b}")
@@ -748,6 +752,300 @@ st = Path({str(st2)!r})
 out([sneak_peeks.preview_path(st, sid, f).relative_to(st).as_posix() for sid, f in [("s1", "Red family/IMG_0010.JPG"), ("s2", "Blue family/IMG_0012.JPG")]])
 """, env=env)
     check("and preview_path answers with the old place for it", paths == ["sneak-peeks/IMG_0010.jpg", "sneak-peeks/IMG_0012.jpg"], text[-400:])
+
+
+# ---------------------------------------------------------------- joined: the other areas' real code
+
+def http(port, address):
+    import http.client
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+    try:
+        c.request("GET", address)
+        r = c.getresponse()
+        return r.status, r.read()
+    finally:
+        c.close()
+
+
+def conn_pictures(work):
+    """Two shoots whose camera started its numbers again: the whole road, with every area's own code."""
+    base = work / "cp"
+    home, drive, card = base / "home", base / "drive", base / "CARD"
+    for d in (home, drive):
+        d.mkdir(parents=True)
+    (base / "none.json").write_text("[]", encoding="utf-8")
+    env = {"STUDIO_HOME": home, "STUDIO_DRIVES_FOR_TESTS": base / "none.json"}
+    ok, _text = py("import pictures\nout(pictures.ready()[0])", env=env)
+    if not ok:
+        return skip("the first-look pictures through every page", "no small pictures can be made here (Pillow)")
+    sys.path.insert(0, str(HERE))
+    import pc_smoke as smoke  # noqa: E402
+    shapes = {"100CANON": (600, 400), "101CANON": (400, 600)}       # s1's photos are wide, s2's are tall
+    for n, (folder, (w, h)) in enumerate(shapes.items()):
+        d = card / "DCIM" / folder
+        d.mkdir(parents=True)
+        for i in range(6):
+            when = datetime(2026, 6, 4 + n, 9, 0, 0) + timedelta(seconds=45 * i)
+            (d / f"IMG_{10 + i:04d}.JPG").write_bytes(smoke.jpeg_bytes(w, h, lambda bx, by: (90, 120, 40 + 90 * n), smoke.exif_blob(when)))
+    before = {p.name + p.parent.name: sha(p) for p in card.rglob("*.JPG")}
+    run("studio_file.py", "set", "--drive", drive, "--offered", "1", "--file-names", "original", env=env)
+    args = ("night.py", "--source", card, "--name", "two shoots", "--date", "2026-11-11")
+    code, out = run(*args, env=env)
+    st = drive / "2026-11-11 two shoots" / "_studio"
+    if code != 4:
+        return check("the backup of two shoots reaches its one look", False, out[-600:])
+    groups = read(st / "groups.json")["groups"]
+    (st / "shoots.json").write_text(json.dumps({"decided_by": "test", "shoots": [
+        {"id": f"s{i}", "suggested": name, "groups": [g["id"]], "photos": g["count"], "recap": "Test frames.", "why": "test"}
+        for i, (g, name) in enumerate(zip(groups, ("Red family", "Blue family")), 1)]}), encoding="utf-8")
+    code, out = run(*args, env=env)
+    check("(the backup asks for the first-look picks)", code == 7 and len(groups) == 2, out[-400:])
+    code, out = run("peek_sheets.py", "pick", st, "s1=1,2,3", "s2=1,2,3", "--by", "photographer", env=env)
+    code, out = run(*args, env=env)
+    st = drive / ".studio" / "2026-11-11 two shoots"
+    check("(and is put away)", code == 0 and (st / "settled.json").is_file(), out[-500:])
+    if not (st / "settled.json").is_file():
+        return
+
+    def seen():
+        """Which way round each shoot's pictures are, in every place that shows one."""
+        got, text = py(f"""
+import first_look, report_page, name_shoots, client_note
+st = Path({str(st)!r})
+shoots = json.loads((st / "shoots.json").read_text(encoding="utf-8"))["shoots"]
+groups = {{g["id"]: g for g in json.loads((st / "groups.json").read_text(encoding="utf-8"))["groups"]}}
+out({{"report": {{k: [str(st / "sneak-peeks" / v) for v in vs] for k, vs in first_look.peeks_by_shoot(st).items()}},
+     "namer": {{s["id"]: [str(p) for p in name_shoots.shoot_pics(st, s, groups)] for s in shoots}},
+     "note": {{s["id"]: [p["preview"] for p in client_note.facts(str(st), s["id"])["sneak_peeks"]] for s in shoots}},
+     "falls": report_page.fall_pictures(st)}})
+""", env=env)
+        if not got:
+            return {}, [], text
+        def way(p):
+            size = jpeg_size(p) if Path(p).is_file() else None
+            return "none" if not size else "wide" if size[0] > size[1] else "tall"
+        return {where: {sid: [way(p) for p in ps] for sid, ps in got[where].items()} for where in ("report", "namer", "note")}, got["falls"], text
+
+    own = {"s1": ["wide"] * 3, "s2": ["tall"] * 3}
+    got, falls, text = seen()
+    check("the report, Name your shoots and the client note each show both shoots their OWN pictures, though the photo names are the same",
+          got == {"report": own, "namer": own, "note": own}, (str(got) + text)[-900:])
+    page = (st / "report.html").read_text(encoding="utf-8")
+    addresses = sorted({a.split("'")[0] for a in page.split("src='")[1:] if a.startswith("sneak-peeks/")})
+    check("the report's own page points at each shoot's pictures by their place in the records",
+          len([a for a in addresses if a.startswith("sneak-peeks/s1/")]) == 3 and len([a for a in addresses if a.startswith("sneak-peeks/s2/")]) == 3, str(addresses))
+    going = subprocess.Popen([sys.executable, str(SCRIPTS / "serve_report.py"), str(st), "--port", "18765"], env=base_env(env),
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, encoding="utf-8")
+    try:
+        line = going.stdout.readline()
+        port = int(line.split("127.0.0.1:")[1].split("/")[0]) if "127.0.0.1:" in line else 0
+        answers = [http(port, "/" + a) for a in addresses + [f for f in falls if f.startswith("sneak-peeks/")]] if port else []
+        check("and the report's page server hands every one of them over, one folder deeper too",
+              len(answers) >= 6 and all(c == 200 and body[:2] == b"\xff\xd8" for c, body in answers), str([c for c, _ in answers]) + line)
+    finally:
+        going.terminate()           # the one this test started
+        going.wait(20)
+
+    # Red family's photos take new file names; then Blue family's picks are chosen again
+    code, out = run("rename_shoot.py", st, "--shoot", "s1", "--files", "Garcia", env=env)
+    got, _f, text = seen()
+    check("after File names Rename each shoot still shows its own", code == 0 and got.get("report") == own and got.get("note") == own, out[-300:] + str(got) + text[-300:])
+    code, out = run("peek_sheets.py", "pick", st, "s2=4,1,2", "--by", "photographer", env=env)
+    code2, out2 = run("sneak_peeks.py", "--night", st, env=env)
+    got, _f, text = seen()
+    check("Blue family picked again: its pictures are its own, never one left behind under the camera's name by the other shoot",
+          code == code2 == 0 and got.get("report") == own, out + out2 + str(got))
+    code, out = run("rename_shoot.py", st, "--shoot", "s2", "--name", "Lopez", env=env)
+    code2, out2 = run("peek_sheets.py", "pick", st, "s2=5,6,1", "s1=5,6,1", "--by", "photographer", env=env)
+    run("sneak_peeks.py", "--night", st, env=env)
+    folder = {s["id"]: s["folder"] for s in read(st / "shoots.json")["shoots"]}
+    picks = read(st / "sneak-peeks.json")["picks"]
+    got, _f, text = seen()
+    check("picked from pages drawn before both shoots were renamed: every pick is a photo of the shoot it is for",
+          code == code2 == 0 and len(picks) == 6 and all(p["file"].startswith(folder[p["shoot"]] + "/") and (drive / p["file"]).is_file() for p in picks)
+          and got.get("report") == own, out2[-300:] + str(picks) + str(folder))
+    code, out = run("join_shoots.py", st, "--shoots", "s1", "s2", "--name", "Both", env=env)
+    got, _f, text = seen()
+    check("then put in one folder: all six pictures are still found, three of each shoot's",
+          code == 0 and sorted((got.get("report") or {}).get("s1", [])) == ["tall"] * 3 + ["wide"] * 3, out[-500:] + str(got))
+    check("the card is exactly as it was", {p.name + p.parent.name: sha(p) for p in card.rglob("*.JPG")} == before)
+
+    # T19: the list of the numbered pages can't be read
+    was = (st / "peek-sheets.json").read_bytes()
+    (st / "peek-sheets.json").write_bytes(was[: len(was) // 2])
+    picks = (st / "sneak-peeks.json").read_bytes()
+    said = [run("peek_sheets.py", *a, env=env) for a in (("pick", st, "s1=1", "--by", "photographer"), ("closer", st, "s1=1"), ("auto", st), ("faces", st, "s1=1"))]
+    check("a damaged list of the numbered pages is said in one plain line, never a program error, and the picks are left alone",
+          all(c == 1 and "Traceback" not in o and "Make the pages again" in o for c, o in said) and (st / "sneak-peeks.json").read_bytes() == picks, str(said)[-600:])
+
+
+def conn_part_way(work):
+    """Clips are never turned (or put back) while a real rename, join, sort or settle of their backup is half done."""
+    def ready(tag, settled=True):
+        b = Backup(work, tag)
+        b.decide()
+        turns = (b.st / "clip-sheets.json").read_bytes()
+        for p in b.st.glob("clip-rotations*.json"):
+            p.unlink()
+        (b.st / "clip-sheets.json").write_text("{}", encoding="utf-8")      # nobody could tell while the backup ran
+        if settled:
+            code, out = b.night()
+            b.st = b.drive / ".studio" / b.session.name
+            if code:
+                check("(the backup is put away)", False, out[-500:])
+        (b.st / "clip-sheets.json").write_bytes(turns)
+        for p in b.st.glob("clip-rotations*.json"):
+            p.unlink()
+        return b
+
+    def held_off(b, what, clips_now):
+        was = {p: sha(p) for p in clips_now()}
+        code, out = b.rotate()
+        log = b.log() if (b.st / "clip-rotations.json").is_file() else {}
+        check(f"while {what} is half done the turn steps aside: one plain line, exit 0, not a byte changed, and the step is not called done",
+              code == 0 and "part way through" in out and {p: sha(p) for p in clips_now()} == was and log.get("status") != "done", out[-400:] + str(log)[:200])
+        code, out = b.rotate("--undo")
+        check("... and an --undo says so too and changes nothing (exit 1)", code == 1 and "part way through" in out and {p: sha(p) for p in clips_now()} == was, out[-300:])
+
+    def then_turns(b, what):
+        code, out = b.rotate()
+        check(f"once {what} is finished the same command turns every clip, each proved", code == 0 and all(b.is_turned(i) for i in range(3)) and b.card_untouched(), out[-500:])
+
+    b = ready("pr")
+    code, out = run("rename_shoot.py", b.st, "--shoot", "s1", "--files", "Green", env=dict(b.env, STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{work / 'cut-pr'}"))
+    check("(a real rename is cut off after its first file)", code == 9 and len(list(b.drive.rglob("Green_*.MP4"))) == 1, f"{code} {out[-300:]}")
+    held_off(b, "a rename", lambda: sorted(b.drive.rglob("*.MP4")))
+    code, out = run("rename_shoot.py", b.st, "--shoot", "s1", "--files", "Green", env=b.env)
+    check("the rename then finishes, and never says the photographer saved a clip again", code == 0 and "saved again" not in out
+          and len(list(b.drive.rglob("Green_*.MP4"))) == 3, out[-500:])
+    then_turns(b, "the rename")
+
+    b = ready("ps", settled=False)
+    run("sort.py", b.session, env=b.env)
+    run("first_look.py", b.session, env=b.env)
+    run("report_page.py", b.session, env=b.env)
+    _got, text = py(f"""
+import settle, this_computer
+real, n = this_computer.rename, [0]
+def once(*a, **k):
+    n[0] += 1
+    if n[0] > 1: os._exit(9)
+    return real(*a, **k)
+this_computer.rename = once
+sys.argv = ["settle.py", {str(b.session)!r}]
+settle.main()
+""", env=b.env)
+    check("(a real settle is cut off after the shoot's folder went up)", (b.st / "settle-log.json").is_file() and not (b.st / "settled.json").exists()
+          and not list(b.session.rglob("*.MP4")), text[-300:])
+    held_off(b, "putting the shoots in their place", lambda: sorted(b.drive.rglob("*.MP4")))
+    code, out = b.night()
+    b.st = b.drive / ".studio" / b.session.name
+    check("the backup, run again, finishes and is put away", code == 0 and (b.st / "settled.json").is_file(), out[-500:])
+    if this_computer_is_a_mac():
+        check("... and its report still says the clips are on their side, so they are not forgotten",
+              "3 video clips filmed with the camera on its side were not turned upright in this backup" in (b.st / "report.html").read_text(encoding="utf-8"))
+    then_turns(b, "that")
+
+    b = ready("pt", settled=False)
+    code, out = run("sort.py", b.session, env=b.env)
+    log = read(b.st / "sort-log.json")
+    log.pop("finished", None)
+    (b.st / "sort-log.json").write_text(json.dumps(log, indent=1), encoding="utf-8")     # as a stop before its last save leaves it
+    held_off(b, "the sort", lambda: sorted(b.session.rglob("*.MP4")))
+    code, out = run("sort.py", b.session, env=b.env)
+    check("the sort then finishes", code == 0 and bool(read(b.st / "sort-log.json").get("finished")), out[-400:])
+    then_turns(b, "the sort")
+
+
+def conn_join(work):
+    """A join of two shoots of clips, cut off by its own test switch, with clips still to turn."""
+    b = Backup(work, "pj")
+    groups = read(b.st / "groups.json")
+    files = [f for g in groups["groups"] for f in g["files"]]
+    one = dict(groups["groups"][0])
+    groups["groups"] = [dict(one, id="g01", files=files[:2], count=2), dict(one, id="g02", files=files[2:], count=1)]
+    (b.st / "groups.json").write_text(json.dumps(groups), encoding="utf-8")
+    (b.st / "shoots.json").write_text(json.dumps({"decided_by": "test", "shoots": [
+        {"id": "s1", "suggested": "Chair", "groups": ["g01"], "photos": 2, "recap": "x", "why": "x"},
+        {"id": "s2", "suggested": "Table", "groups": ["g02"], "photos": 1, "recap": "x", "why": "x"}]}), encoding="utf-8")
+    code, out = b.night()
+    b.st = b.drive / ".studio" / b.session.name
+    check("(two shoots of clips are put away, and turned)", code == 0 and b.rotate()[0] == 0 and all(b.is_turned(i) for i in range(3)), out[-400:])
+    code, out = run("join_shoots.py", b.st, "--shoots", "s1", "s2", "--name", "Set", env=dict(b.env, STUDIO_JOIN_CUT_FOR_TESTS="moves:1"))
+    was = {p: sha(p) for p in b.drive.rglob("*.MP4")}
+    code2, out2 = b.rotate("--undo")
+    check("while a join is half done an --undo changes nothing and says why, and no clip is called gone",
+          code != 0 and code2 == 1 and "part way through" in out2 and "no longer in" not in out2 and {p: sha(p) for p in b.drive.rglob("*.MP4")} == was, out[-200:] + out2[-300:])
+    code, out = run("join_shoots.py", b.st, "--finish", env=b.env)
+    check("the join finishes over turned clips: every clip is proved, none is said to be another file", code == 0 and "STILL NEEDS" not in out and "PROBLEM" not in out
+          and all(b.is_turned(i) for i in range(3)), out[-500:])
+    code, out = b.rotate("--undo")
+    check("and the clips can then be put back as the card has them, in their new folder", code == 0 and all(b.is_cards(i) for i in range(3)), out[-400:])
+
+
+def conn_turned(work):
+    """What the backup's other parts say about a backup whose clips were turned."""
+    b = Backup(work, "ct")
+    b.decide()
+    code, out = b.night()
+    b.st = b.drive / ".studio" / b.session.name
+    b.rotate()
+    check("(put away, its clips turned)", code == 0 and all(b.is_turned(i) for i in range(3)), out[-300:])
+    for ledger in (True, False):
+        if not ledger:
+            for p in b.home.glob("cards*.json"):
+                p.unlink()              # T21: the list of cards is lost; the card is known by the backup on the drive
+        code, out = b.night()
+        check("the same card put in again is already safe, nothing copied" + ("" if ledger else ", with the list of cards lost too"),
+              code == 0 and "This card is already safe" in out and len(list(b.drive.rglob("*.MP4"))) == 3, out[-500:])
+    got, text = py(f"""
+import backup, second_copy
+out([second_copy.changed_in_place(Path({str(b.drive)!r}), Path({str(b.st)!r}), Path({str(b.card)!r})), second_copy.not_in_place(Path({str(b.drive)!r}), Path({str(b.st)!r})),
+     second_copy.join_in_hand(Path({str(b.st)!r}))])
+""", env=b.env)
+    check("asked about the photo drive: none missing, none damaged, none saved again", got == [{"saved_again": 0, "damaged": 0}, [0, 3], False], text[-400:])
+    second = work / "SECOND-ct"
+    second.mkdir()
+    Path(b.env["STUDIO_DRIVES_FOR_TESTS"]).write_text(json.dumps([
+        {"path": str(p), "name": p.name, "free": 10 ** 12, "size": 2 * 10 ** 12, "id": "ID-" + p.name} for p in (b.drive, second)]), encoding="utf-8")
+    code, out = run("second_copy.py", b.st, "--to", second, env=b.env)
+    check("a second copy holds the upright clips, byte for byte what is on the photo drive",
+          code == 0 and sorted(sha(p) for p in second.rglob("*.MP4")) == sorted(sha(p) for p in b.drive.rglob("*.MP4")), out[-400:])
+    code, out = run("rename_shoot.py", b.st, "--shoot", "s1", "--name", "Garden", env=b.env)
+    check("a rename after a turn proves every clip, here and on the second copy", code == 0 and "3 of 3 checked" in out and "PROBLEM" not in out
+          and all(b.is_turned(i) for i in range(3)) and {p.parent.name for p in second.rglob("*.MP4")} == {b.path(0).parent.name}, out[-500:])
+    page = run("report_page.py", b.st, env=b.env)
+    check("the report counts the turned clips", page[0] == 0 and "have been turned upright" in (b.st / "report.html").read_text(encoding="utf-8"), page[1][-300:])
+
+    # the real lock, both ways round: a rename that starts while a turn is reading waits its turn, and both finish
+    b.rotate("--undo")
+    slow = subprocess.Popen([sys.executable, "-c", PRELUDE + f"""
+import clips, time
+real = clips._hash_two
+def slowly(*a, **k):
+    Path({str(work / 'reading')!r}).write_text("x")
+    time.sleep(0.7)
+    return real(*a, **k)
+clips._hash_two = slowly
+sys.exit(clips.apply_rotations({str(b.st)!r}))
+"""], env=base_env(b.env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    until = time.time() + 60
+    while not (work / "reading").exists() and slow.poll() is None and time.time() < until:
+        time.sleep(0.02)
+    during = slow.poll() is None
+    code, out = run("rename_shoot.py", b.st, "--shoot", "s1", "--name", "Chair again", env=dict(b.env, STUDIO_RENAME_WAIT_FOR_TESTS="60"))
+    text = slow.communicate(timeout=60)[0].decode("utf-8", "replace")
+    check("a real rename started while clips are being turned waits for the turn, and every clip is turned, renamed and on record",
+          during and slow.returncode == 0 and code == 0 and all(b.is_turned(i) for i in range(3)) and "Chair again" in str(b.path(0)) and "PROBLEM" not in out + text, out[-300:] + text[-300:])
+    check("the card is exactly as it was", b.card_untouched())
+
+
+def conn(work):
+    print("\nJoined: the other areas' real code")
+    conn_pictures(work)
+    conn_part_way(work)
+    conn_join(work)
+    conn_turned(work)
 
 
 # ---------------------------------------------------------------- the halves of other lanes' entries
@@ -1128,8 +1426,16 @@ out([code, seen])
     s.decide()
     for p in s.st.glob("clip-rotations*.json"):
         p.unlink()
-    with holding(s.home):
-        code, out = s.night()
+    # the lock is held only until the turning step has stepped aside: putting the shoots in their place waits for it
+    # too now (T25), and the rename is over by then
+    with holding(s.home) as held:
+        going = subprocess.Popen([sys.executable, str(SCRIPTS / "night.py"), "--source", str(s.card), "--name", "turn card", "--date", "2026-11-11"],
+                                 env=base_env(dict(s.env, STUDIO_RENAME_WAIT_FOR_TESTS="3")), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        until = time.time() + 120
+        while held and this_computer_is_a_mac() and going.poll() is None and time.time() < until and not (s.st / "clip-rotations.json").exists():
+            time.sleep(0.05)
+    out = going.communicate(timeout=600)[0].decode("utf-8", "replace")
+    code = going.returncode
     s.st = s.drive / ".studio" / s.session.name
     page = s.st / "report.html"
     said = page.is_file() and "were not turned upright in this backup" in page.read_text(encoding="utf-8")
@@ -1166,7 +1472,7 @@ def this_computer_is_a_mac():
     return sys.platform == "darwin"
 
 
-GROUPS = {"ordinary": ordinary, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3, "review": review}
+GROUPS = {"ordinary": ordinary, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3, "review": review, "conn": conn}
 
 
 def main():
