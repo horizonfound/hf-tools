@@ -139,6 +139,8 @@ def load():
             return q
         except ValueError:
             sys.exit(f"STOP: {QFILE} could not be read. Nothing changed.")
+        except PermissionError as e:    # it would not open: "not now" (exit 3 from a command), as update() already says,
+            raise Busy(str(e)) from None      # so a backup's last step is done later and never called a failure
     return {"shoots": [], "picks": {}, "manual_order": False}
 
 
@@ -871,7 +873,24 @@ def register(night, wait=None):
         q = update(change, wait=REGISTER_WAIT if wait is None else wait, page=False)
     finally:
         staged.clear()
+    if late:
+        told(root, studio)
     return out["added"], q
+
+
+def told(root, studio):
+    """The backup's own logs are told that the list has heard (N16, rename_shoot.queue_told_later, which writes "queue_told":
+    true in them), so no later register looks again. After the list is saved and outside its lock, since that takes it
+    itself; and only with the lock every rename and join holds, or a rename at work now could lose a line of its log
+    to this. Not had at once: left for the next time, the list itself is right already. Never stops a register."""
+    try:
+        import join_shoots
+        import rename_shoot
+        with join_shoots.held(0) as got:
+            if got:
+                rename_shoot.queue_told_later(root, studio)
+    except (Exception, SystemExit):  # noqa: BLE001
+        pass
 
 
 def queue_not_told(studio):
@@ -1214,14 +1233,13 @@ def posts_for_page(sid):
 def nights_known(place=None):
     """Every night's records the Studio can find: from the card ledger, and the hidden .studio folders where shoots
     settle (the photo drive's, under whatever name it is plugged in today, and `place`'s when one is given)."""
-    from where import today as now_at
     out = []
     try:
         import cards
         for entry in cards.load().get("cards", {}).values():
             for x in entry.get("sessions", []):
-                at = now_at(x["folder"], x["drive"]) if isinstance(x.get("drive"), dict) else None
-                out.append(str(at) if at else x["folder"])
+                # (the card list's own look, T6: it follows the drive, so a day folder that was put away since is found too)
+                out.append(cards.folder_today(x) or x["folder"])
     except Exception:  # noqa: BLE001
         pass
     places = [place] if place else []

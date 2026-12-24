@@ -664,7 +664,8 @@ def sheet(kit, quick=False, way=None):
     say(r.stdout.strip())
     if r.returncode != 0:
         say(r.stderr.strip())
-        return 1
+        # reel.py's own refusal of a list that stopped reading after the look above: the same answer as this one's
+        return 2 if before and r.returncode == 2 and "Nothing was renumbered." in r.stdout else 1
     m = re.search(r"List: (.+)", r.stdout)
     if m and Path(m.group(1).strip()).exists():
         listing = json.loads(Path(m.group(1).strip()).read_text(encoding="utf-8"))
@@ -740,6 +741,9 @@ def numbered(kit):
     p = kit / ".kit" / "sheet.json"
     if not p.exists():
         say("STOP: make the sheet first (kit.py sheet), so the picks have numbers.")
+        sys.exit(2)
+    if list_unread(kit):                       # v26 drive safety, T46: the refusal kit.py sheet gives, not a Python error
+        say("STOP: " + LIST_WORDS["unread"].strip())
         sys.exit(2)
     return {x["n"]: x for x in _vault_rows(kit, json.loads(p.read_text(encoding="utf-8"))["photos"])}
 
@@ -898,6 +902,8 @@ def cmd_picks(kit, a):
             say(f"STOP: {e} The reel's pick was not changed."); return 1
         except arrange_busy() as e:  # noqa: F841
             say("STOP: this shoot's reel page is being written by something else right now. The reel's pick was not changed. Try again in a moment."); return 2
+        except reel_page.RecordUnreadable as e:     # D14: it went bad between which_reel's look and the save; nothing is written over it
+            say(f"STOP: {reel_page.chat_words(kit, e)} The reel's pick was not changed."); return 2
         say("Picks: " + (line + ", " if line else "") + f"reel {n} (for \"{name}\", one of this shoot's {len(vs)} reels)")
         _say_photo_note(kit, later)
         return 0

@@ -928,7 +928,7 @@ def set_bad_copy_aside(dst, aside=None):
     try:
         where.mkdir(parents=True, exist_ok=True)
         for i in range(1, 100):
-            cand = where / (dst.name + MISMATCH + ("" if i == 1 else f" {i}"))
+            cand = where / fits(dst.name, MISMATCH + ("" if i == 1 else f" {i}"))
             if this_computer.rename_new(dst, cand):
                 return True
     except OSError:
@@ -950,6 +950,24 @@ def drop_part(part):
         os.unlink(part)
 
 
+def part_name(dst):
+    """The name a copy has while it is being made: the photo's own and ".studio-partial", as always. Only when that is
+    longer than a drive takes (N5: a name of 241 letters or more, which the drive itself takes), the backup's own short
+    one (backup.short_scratch: it ends the same way, so everything that passes over a half-made copy passes over it)."""
+    if fits(dst.name, ".studio-partial") == dst.name + ".studio-partial":
+        return dst.with_name(dst.name + ".studio-partial")
+    import backup
+    return backup.short_scratch(dst)
+
+
+def fits(name, ending):
+    """name + ending; the name cut short (backup.aside_name) only when the two together are longer than a drive takes."""
+    if len((name + ending).encode("utf-16-le", "surrogatepass")) // 2 <= 255:
+        return name + ending
+    import backup
+    return backup.aside_name(name, ending)
+
+
 def copy_checked(src, dst, aside=None):
     """Copy src to dst the way the backup does: hash while writing to a partial file, rename into place,
     read the copy back and compare. Returns the hash, or None if the copy did not match (the partial is removed;
@@ -968,7 +986,7 @@ def copy_checked(src, dst, aside=None):
     except OSError as ex:
         ex.copying = str(src)                    # could_not says so when it is only in iCloud and can't be fetched
         raise
-    part = dst.with_name(dst.name + ".studio-partial")
+    part = part_name(dst)
     if dst.exists():
         # A copy that was cut off between getting its real name and losing its partial one (rename_new) is one
         # file under both names. The partial name goes; the file stays, under its real name. Only ever when the
