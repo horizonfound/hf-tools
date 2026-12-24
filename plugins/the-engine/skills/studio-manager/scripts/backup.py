@@ -721,7 +721,13 @@ def run_copy(label, files, src_root, dest_root, manifest, dry, save=None, budget
             problems.append(f"{rel} would not copy ({e.__class__.__name__}: {e}). Stopped this copy.")
             entry[label] = {"ok": False, "note": str(e), "left": identity(dst), **kept}
             break
-        entry["sha256"] = src_hash
+        if label == "dest" and "turned" in entry:
+            # a clip an earlier step turned upright in this very copy, copied afresh: it is as the card has it again,
+            # so the records no longer say it is turned
+            entry.pop("turned", None)
+            entry.pop("card_sha256", None)
+        if entry.get("card_sha256") != src_hash:     # (a second copy of a turned clip: the first copy's own fingerprint stays)
+            entry["sha256"] = src_hash
         if src_hash != dst_hash:
             problems.append(f"{rel} copied but the check failed (the copy does not match the original). Stopped.")
             entry[label] = {"ok": False, "note": "hash mismatch", "left": identity(dst), **kept}

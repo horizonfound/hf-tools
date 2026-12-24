@@ -2061,7 +2061,7 @@ def whole_road(b, to):
             check("(the pretend backup is sorted and put away on that drive)", False, f"{code} {out[-600:]}")
             return
         m, ix = sc.manifest(w), json.loads((w["records"] / "index.json").read_text(encoding="utf-8"))
-        check("(the drive really spells the names another way than the card)", not {p["original"] for p in ix["photos"]} & set(m["files"]))
+        check("(the drive really spells the names another way than the card)", not {x.name for x in at.rglob("Zo*.JPG")} & {Path(k).name for k in m["files"]})   # v26 drive safety: asked of the drive itself; the index keeps the card's own spelling since the sort area's T15
         n = len(m["files"])
         check("every photo is in place", places(w) == {"in": [0, n], "hand": False}, str(places(w)))
         code, out = t.run(*night[:3], "--no-peeks", env=env)

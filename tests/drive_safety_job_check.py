@@ -1641,6 +1641,11 @@ def j_rename(work):
     shutil.copytree(str(base / "away"), str(drive))
     set_rows(base, **{"G PAPA": {"id": "STRANGER"}})
     r = py(env, f"import backups_page as b\nout(b.rename({{'id': {ident!r}, 'name': 'Borealis'}})[0])")
+    rows = json.loads((rec / "manifest.json").read_text(encoding="utf-8"))
+    (rec / "manifest.json").write_text(json.dumps(dict(rows, unlisted=["DCIM/101CANON"])), encoding="utf-8")
+    s = py(env, "import backups_page as b\nout([[bool(b._found(r)), bool(b._records_of(r))] for r in __import__('edit_queue').load()['shoots']])")
+    (rec / "manifest.json").write_text(json.dumps(rows), encoding="utf-8")
+    check("... while a look finds this very backup there, as the editing queue does", s == [[True, False]], str(s))
     check("another drive at that path today: nothing on it is renamed, and it says to plug in the photo drive", r.get("ok") is False and "G PAPA" in str(r.get("words"))
           and not any(x.name.startswith("Borealis") for x in (drive / "CLIENT WORK").iterdir()), str(r))
 
@@ -1697,8 +1702,25 @@ def j_updated(work):
     check("... Try again with the new version finishes it, nothing copied twice", st.get("state") == "done" and len(photos_on(dest)) == 3, f"{st} {photos_on(dest)}")
 
 
+def j_waits(work):
+    print("T25 joined. The last step met a rename that was still at work (exit 3): run again, and said as it is")
+    line = "import settle\nprint(' '.join(settle.OUR_WORDS['busy'].split()), flush=True)\n"
+    count = "n = Path(__import__('os').environ['STUDIO_HOME']) / 'runs.txt'\nn.write_text((n.read_text() if n.exists() else '') + 'x')\n"
+    for name, first in (("once", "if len(n.read_text()) > 1:\n    sys.exit(subprocess.run([sys.executable, str(HERE / 'night_real.py'), *sys.argv[1:]]).returncode)\n"), ("still", "")):
+        base, home, env, slot, dest = plain_day(work, "j-waits-" + name, 3)
+        d = scripts_with_night(base, count + first + line + "sys.exit(3)")
+        run_in(d, "backup_job.py", "start", "--source", slot, "--dest", dest, env=env)
+        st = wait(env)
+        runs = len((home / "runs.txt").read_text())
+        if name == "once":
+            check("the second run finishes it", st.get("state") == "done" and runs == 2 and len(photos_on(dest)) == 3, f"{runs} {st}")
+        else:
+            check("still at work the second time: the line names what is at work, with Try again, never a general one", st.get("state") == "problem" and runs == 2
+                  and "video clips are being turned upright" in str(st.get("line")) and "Press Try again" in str(st.get("line")), f"{runs} {st}")
+
+
 def joined_checks(work):
-    for fn in (j_beat, j_waiting, j_outcomes, j_unlisted, j_not_listed, j_reader, j_damaged, j_rename, j_kinds, j_ledger, j_second_limit, j_updated):
+    for fn in (j_waits, j_beat, j_waiting, j_outcomes, j_unlisted, j_not_listed, j_reader, j_damaged, j_rename, j_kinds, j_ledger, j_second_limit, j_updated):
         try:
             fn(work)
         except Exception:  # noqa: BLE001

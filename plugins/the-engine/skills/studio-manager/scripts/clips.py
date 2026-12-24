@@ -667,7 +667,16 @@ def turned(records):
     log, how = _read_log(records)
     if how == "cant":
         return _turned_by_manifest(records)
-    return [t for t in log.get("turns", []) if t.get("turn") and t.get("status") == "checked"]
+    got = [t for t in log.get("turns", []) if t.get("turn") and t.get("status") == "checked"]
+    if got:
+        # a clip copied afresh from the card since (backup.py) is as the card has it: its record says so, the log does not
+        try:
+            files = (record_file.read(Path(records) / "manifest.json", missing={})[0] or {}).get("files") or {}
+            got = [t for t in got if not isinstance(files.get(t.get("original")), dict) or files[t["original"]].get("turned")
+                   or "card_sha256" in files[t["original"]]]
+        except (OSError, AttributeError):
+            pass
+    return got
 
 
 def turned_words(records):

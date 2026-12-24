@@ -490,6 +490,15 @@ def held_backup(root, studio, card=None):
     return "safe", None
 
 
+def part_missing(studio):
+    """D6, D13: do a finished backup's own records say that part of the card (or folder) was never copied?"""
+    try:
+        m = record_file.read(Path(studio) / "manifest.json")[0] or {}
+        return bool(m.get("unlisted") or m.get("not_here"))
+    except OSError:
+        return False             # (held_backup has just said what an unreadable list means)
+
+
 def damaged_words(n):
     return OUR_WORDS["damaged"].format(n=f"{n:,}", are="is" if n == 1 else "are", they="it is" if n == 1 else "they are",
                                        they2="it was" if n == 1 else "they were", them="it" if n == 1 else "them")
@@ -1209,6 +1218,11 @@ def main():
                 # The card is copied afresh (a backup of the same day's name takes the next free one).
                 say(f"This card was backed up on {held['when'][:10]}, but {gone_words(gone, total, held['root'])}. Copying the card again.")
                 held = None
+            elif part_missing(held["studio"]):
+                # D6, D13: that backup's own records say part of the card (or folder) could not be read, whatever the card
+                # list says. Never "already safe": it goes on as a card the list does not know, and the folder it is in,
+                # or a fresh copy, is what is found below.
+                held = None
         if held:
             root, held_studio = Path(held["root"]), Path(held["studio"])
             # done means settled: the shoots moved up into their place and the day folder gone. first-look.html
@@ -1603,6 +1617,9 @@ def main():
     if cut_off or any(not p.get("original") for p in index["photos"] if p.get("taken")):
         say("5. Sorting into folders")
         if run("sort.py", session) != 0:
+            # The report on the drive was written when the copy ended and says the card is safe to format. The sort may
+            # just have found a photo that does not check out: the report is written again and says so.
+            run("report_page.py", session)
             sys.exit(1)
     else:
         say("5. Already sorted")

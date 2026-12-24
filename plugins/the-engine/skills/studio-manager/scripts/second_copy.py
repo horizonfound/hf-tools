@@ -2083,7 +2083,10 @@ def gate(studio):
     try:
         import rename_shoot
         standing = getattr(rename_shoot, "standing", None)
-        if standing is None or standing(studio):
+        rows = [] if standing is None else standing(studio)
+        if standing is not None and rows and all(isinstance(x, dict) and x.get("unreadable") for x in rows):
+            raise record_file.Unreadable(Path(studio) / "rename-log.json")      # (said as that, never as "part way")
+        if standing is None or rows:
             return why
         log, _ = record_file.read(Path(studio) / "rename-log.json", prev=False)
         for e in log["renames"]:
@@ -2095,6 +2098,8 @@ def gate(studio):
                 if not e.get("finished") or e.get("problems"):
                     return "a join of two shoots is unfinished or had problems"
         return None
+    except record_file.Unreadable:
+        raise
     except (Exception, SystemExit):  # noqa: BLE001
         return why
 

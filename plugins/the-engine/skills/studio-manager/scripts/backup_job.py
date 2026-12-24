@@ -284,7 +284,7 @@ def damaged_in(studio):
     try:
         import settle
         got = settle.settled_notes(studio)
-        return " ".join(str(settle.damaged_words(got["damaged"])).split()) if got.get("damaged") else ""
+        return " ".join(str(got["words"][-1]).split()) if got.get("damaged") else ""      # (its line comes last; a folder's says folder)
     except (Exception, SystemExit):  # noqa: BLE001  (can't be told: as before)
         return ""
 
@@ -1378,7 +1378,8 @@ class Job:
             return self.problem(last.replace("say go", "press Try again") if last
                                 else OUR_WORDS["problem"] if studio is not None and has_report(studio) else OUR_WORDS["problem_no_report"])
         if code != 0:
-            return self.problem(OUR_WORDS["died"])
+            # (3 again after the second try: a rename, a join or a clip being turned was still at work; said as it is)
+            return self.problem((settle_said(tail) if code == 3 else None) or OUR_WORDS["died"])
         if studio is None:
             return self.problem(OUR_WORDS["died"])
         lines = []

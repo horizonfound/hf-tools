@@ -1595,6 +1595,15 @@ def n17(work):
     check("held from the press until the last one is done, and let go of after",
           ans.get("b4") == [] and ans.get("at") == ["renames"] and ans.get("seen") and all(x == ["renames"] for x in ans["seen"])
           and ans.get("left") == [] and ans.get("end") == [] and ans.get("st") == {"s1": "done", "s2": "done"}, ans)
+    ans = snip(w, "import serve_report, fresh, time\nseen, let = [], []\nserve_report.HOLD_AGAIN = 0.05\nreal = serve_report.subprocess.run\n"
+                  "old = fresh.hold.release\ndef release(self):\n    old(self); let.append(fresh.holding())\nfresh.hold.release = release\n"
+                  "def run(*a, **k):\n    a0 = [h.since for h in fresh._holds.values()]; time.sleep(0.6); ('rename_shoot' in str(a[0])) and seen.append([a0, [h.since for h in fresh._holds.values()]]); return real(*a, **k)\n"
+                  "serve_report.subprocess.run = run\nfrom where import locate\ns, st = locate(sys.argv[1])\nq = serve_report.Renames(sys.argv[1], st)\n"
+                  "q.ask('s1', 'One'); q.ask('s2', 'Two')\nq.worker.join(120)\ntime.sleep(0.2)\n"
+                  "print(json.dumps({'seen': seen, 'let': let, 'end': fresh.holding()}))", b["records"])
+    check("a rename longer than a hold is believed keeps a fresh one, and there is no instant between two renames with none",
+          len(ans.get("seen") or []) == 2 and all(len(x) == 2 and x[0] and x[1] and x[1][0] > x[0][0] for x in ans["seen"])
+          and all(x == ["renames"] for x in ans["let"][:-1]) and ans.get("end") == [], ans)
 
 
 REPORT = """

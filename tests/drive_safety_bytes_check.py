@@ -1472,7 +1472,27 @@ def this_computer_is_a_mac():
     return sys.platform == "darwin"
 
 
-GROUPS = {"ordinary": ordinary, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3, "review": review, "conn": conn}
+def recopied(work):
+    print("\nA turned clip copied afresh from the card is not on record as turned any more")
+    b = Backup(work, "re")
+    code, out = b.rotate()
+    check("(the three clips are turned in the backup's own folder)", all(b.is_turned(i) for i in range(3)), out[-300:])
+    b.path(1).unlink()
+    code, out = run("backup.py", "--source", b.card, "--dest", b.drive, "--name", "turn card", "--date", "2026-11-11", env=b.env)
+    m = b.manifest(1)
+    check("the clip that was gone is copied again, as the card has it, and its record says exactly that", code == 0 and b.is_cards(1)
+          and "turned" not in m and "card_sha256" not in m and m["sha256"] == b.before[b.files[1]], f"{m} {out[-300:]}")
+    check("the other two are still turned, and the count the report gives is two", b.is_turned(0) and b.is_turned(2) and b.facts().get("turned") == 2, str(b.facts()))
+    second = work / "second-re"
+    second.mkdir()
+    code, out = run("backup.py", "--source", b.card, "--dest", b.drive, "--name", "turn card", "--date", "2026-11-11", "--second", second, env=b.env)
+    check("a second copy made of turned clips never changes the photo drive's own fingerprints", b.is_turned(0) and b.is_turned(2)
+          and "damaged" not in out and "do not match" not in out, out[-400:])
+    code, out = b.rotate()
+    check("and the step runs on: no clip is damaged or lost by it", code == 0 and "PROBLEM" not in out and (b.is_turned(1) or b.is_cards(1)) and b.is_turned(0), out[-400:])
+
+
+GROUPS = {"ordinary": ordinary, "recopied": recopied, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3, "review": review, "conn": conn}
 
 
 def main():

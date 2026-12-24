@@ -53,6 +53,7 @@ from urllib.parse import quote
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
+import record_file  # noqa: E402  (a backup's own records, read patiently)
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
 JOB_FILE = HOME / "backup-job.json"
@@ -277,6 +278,9 @@ OUR_WORDS = {
     "p_second": "Making your second copy on {drive}",
     "p_done_eye": "Done · every photo checked",
     "p_done_head": "All {total} files from <em>{name}</em> are backed up",
+    # N1 (v26 drive safety): a folder that was backed up had folders in it that are left out on purpose (hidden ones, links),
+    # so "All N files from" it is not true; the report names them
+    "p_done_head_left": "Everything else in the folder, {total} files, is backed up",
     "p_safe": "Your card is safe to format when you're ready.",
     "p_done_head_plain": "All {total} files are backed up",
     "p_in": "In {where}",
@@ -1166,6 +1170,8 @@ def job_view(rec=None):
             v.update(total=_int(rec.get("total")), fin=str(rec.get("finished") or ""), pics=len(done_pics(records)),
                      name=(v["names"][0] if len(v["names"]) == 1 else " ".join(str(p.get("shoot_name") or "").split()))[:80],
                      final=" › ".join(x for x in [where, sf[0][0] if len(sf) == 1 else ""] if x))
+            if from_folder and _left_out(records):
+                v["left_out"] = True
         elif records is None:
             # the backup's records can't be read just now (the drive is unplugged, most likely): that is not
             # "something needs a look". Said as what it is, with nothing claimed and nothing to open.
@@ -1193,6 +1199,14 @@ def job_view(rec=None):
     elif _again_ask(rec) is not None:       # the page's own job: Try again starts the same backup again
         v.update(again=W("try_again"), sub=W("problem_again"), sub_open=W("problem_again"))
     return v
+
+
+def _left_out(records):
+    """Did this folder's backup leave folders out on purpose (its list's "left_out", N1)? The report names them."""
+    try:
+        return bool(record_file.read(Path(records) / "manifest.json", wait=0.3)[0].get("left_out"))
+    except (OSError, AttributeError):
+        return False
 
 
 def has_report(records):
@@ -1992,7 +2006,7 @@ const BK = (function(){
     if (panMode === key) return; panMode = key; panSeq = -1; mid.textContent = ''; delete mid.dataset.run;
     const x = btn('bkpx', '\u00d7'); x.setAttribute('aria-label', BW.p_close); x.onclick = () => { store.set('bkPanShut', v.fin); pan.hidden = true; }; mid.append(x);
     mid.append(el('p', 'bkeye dn', BW.p_done_eye));
-    const h = el('h3'); if (v.name) rich(h, BW.p_done_head, {name: v.name, total: fmtN(v.total)}); else h.append(fill(BW.p_done_head_plain, {total: fmtN(v.total)})); mid.append(h);
+    const h = el('h3'); if (v.left_out) h.append(fill(BW.p_done_head_left, {total: fmtN(v.total)})); else if (v.name) rich(h, BW.p_done_head, {name: v.name, total: fmtN(v.total)}); else h.append(fill(BW.p_done_head_plain, {total: fmtN(v.total)})); mid.append(h);
     if (v.safe_format) mid.append(el('p', 'bkleft', BW.p_safe));
     if (v.which_card) mid.append(el('p', 'bkleft bkwhich', v.which_card));
     if (v.final) { const w = el('p', 'bkwhere'); rich(w, fill(BW.p_in, {where: '\u0000'}).replace('\u0000', '<b>{where}</b>'), {where: v.final});
