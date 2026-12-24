@@ -207,8 +207,13 @@ def copy_checks(work):
     else:
         v21 = one_backup(old, card, work, "v21")
         for what, key in (("printed lines", "out"), ("copied bytes", "files"), ("list of files", "manifest"), ("records", "records"), ("exit code", "code")):
-            check(f"version 21's backup.py on the same card: the same {what} as v41's with nothing asked for", v21[key] == plain[key],
-                  "" if key in ("files", "manifest") else f"{v21[key]!r}\n   vs\n{plain[key]!r}")
+            now = plain[key]
+            if key == "out":        # v26 drive safety: D7, one line more, said while the drive really writes the copy down
+                now = "".join(x for x in now.splitlines(True) if not x.startswith("Making sure everything is written to "))
+            elif key == "records":  # v26 drive safety: T19, the list of files keeps the version before beside it
+                now = [x for x in now if x != "manifest.prev.json"]
+            check(f"version 21's backup.py on the same card: the same {what} as v41's with nothing asked for", v21[key] == now,
+                  "" if key in ("files", "manifest") else f"{v21[key]!r}\n   vs\n{now!r}")
 
     print("the progress file can never stop a copy")
     # a folder in its place; a place that isn't there; a folder nothing can be written in

@@ -72,6 +72,8 @@ SAYS = {
 }
 # The whole lines, ours, all drafts.
 OUR_WORDS = {
+    "only_a_folder": ("{drive} isn't plugged in right now. There is only a plain folder with its name, on this computer's "
+                      "own disk, so nothing was copied. Plug the drive in, then start the backup again."),
     "cant_tell": (SAYS["cant_tell"] + ": that backup's list of files can't be read right now. Nothing was copied. "
                   "Say 'copy it again' for a fresh copy."),
     "damaged": (SAYS["damaged"] + " {n} of its photos on your drive {are} damaged: {they} not the size {they2} copied "
@@ -490,6 +492,15 @@ def held_backup(root, studio, card=None):
     return "safe", None
 
 
+def part_missing(studio):
+    """D6, D13: do a finished backup's own records say that part of the card (or folder) was never copied?"""
+    try:
+        m = record_file.read(Path(studio) / "manifest.json")[0] or {}
+        return bool(m.get("unlisted") or m.get("not_here"))
+    except OSError:
+        return False             # (held_backup has just said what an unreadable list means)
+
+
 def damaged_words(n):
     return OUR_WORDS["damaged"].format(n=f"{n:,}", are="is" if n == 1 else "are", they="it is" if n == 1 else "they are",
                                        they2="it was" if n == 1 else "they were", them="it" if n == 1 else "them")
@@ -811,6 +822,36 @@ def folder_for(source, dest, date, name, auto, again=False):
     return session, None, cand, "Too many backups share this name today. Give this card a name of its own."
 
 
+def backups_already_on(place):
+    """The settings are lost, or this is another computer (v_h2): the drive just chosen for a "first" backup may
+    hold a folder with earlier backups in it, the folder they picked then. (that folder, its name), or None.
+    Only when it is certain: ONE place on that same drive holds backups, and it is a folder on it. A drive with none
+    (every real first backup), or with more than one such place, is chosen exactly as before. Looks only."""
+    try:
+        top = next((d["path"] for d in studio_file.drives() if studio_file._inside(place, d["path"])), None)
+        rows = [f for f in studio_file.find_existing() if f.get("backups") and studio_file._inside(f["path"], top)] if top else []
+        if len(rows) == 1 and not this_computer.same_place(rows[0]["path"], place) and not this_computer.same_place(rows[0]["path"], top):
+            return rows[0]["path"], Path(rows[0]["path"]).name
+    except Exception:  # noqa: BLE001  (a look that fails chooses nothing: as before)
+        pass
+    return None
+
+
+def only_a_folder(drives, dest):
+    """The saved photo drive is not plugged in, and a plain folder with its name sits where it would be (a Mac can
+    leave one behind): a backup into it lands on the computer's own disk and is called safe on the drive (proof
+    p2). True only when both are known for certain: the drive on file had an ID of its own (never kept for the
+    computer's own disk), and today that very path is on the computer's own disk. An ID that can't be read is
+    neither, and nothing is stopped for it. A PC tells drives by their letter (studio_file.drive_moved)."""
+    if this_computer.WINDOWS or not drives.get("session_id") or not dest or not same_place(drives.get("session"), dest):
+        return False
+    try:
+        row, _ = this_computer._volume_at(dest)
+        return bool(row and row.get("system")) and Path(dest).is_dir()
+    except Exception:  # noqa: BLE001  (can't tell: as before)
+        return False
+
+
 def second_copy_after(session, second, asked=False):
     """The second copy onto the drive named for this backup (--second), made AFTER the backup itself is whole,
     sorted and settled (Nov 19 review: made inside the copy, any trouble with that optional drive, read-only,
@@ -1129,7 +1170,7 @@ def main():
             drives = dict(drives, session=a.dest)
             say(studio_file.OUR_WORDS["followed"].format(name=today.get("name") or "Your drive"))
     second_missed = None
-    first_choice = None
+    first_choice, found_before = None, False
     if a.source and a.second is None and drives.get("second") and not a.no_second:
         a.second = drives["second"]
         # The second drive they saved is not plugged in today (Dustin, Nov 19): the backup no longer stops for it.
@@ -1157,6 +1198,10 @@ def main():
         # could not be written to, or had no room, stayed on file and stopped every later backup).
         got = studio_file.choose_defaults(write=False, source=a.source)
         if got["state"] == "would":
+            back = backups_already_on(got["place"])
+            if back:        # v_h2: the settings are gone, the backups are not: on with the folder they are in
+                got = dict(got, place=back[0], where=f"in {back[1]}")
+                found_before = True
             a.dest = first_choice = got["place"]
             say(f"First backup: your photos {'would ' if a.check else ''}go to {got['drive']}, {got['where']}.")
         elif got["state"] in ("ask-which", "ask-none", "ask-sure"):
@@ -1208,6 +1253,11 @@ def main():
                 # backed up before, but the photos are not all where that backup put them: never "already safe".
                 # The card is copied afresh (a backup of the same day's name takes the next free one).
                 say(f"This card was backed up on {held['when'][:10]}, but {gone_words(gone, total, held['root'])}. Copying the card again.")
+                held = None
+            elif part_missing(held["studio"]):
+                # D6, D13: that backup's own records say part of the card (or folder) could not be read, whatever the card
+                # list says. Never "already safe": it goes on as a card the list does not know, and the folder it is in,
+                # or a fresh copy, is what is found below.
                 held = None
         if held:
             root, held_studio = Path(held["root"]), Path(held["studio"])
@@ -1337,7 +1387,9 @@ def main():
         # On a PC, the usual drive's letter may belong to another drive today (often the memory card itself).
         # Asked first, so not even the preflight's test file lands on the wrong drive. Never on a Mac (None there).
         moved = [w for w in (studio_file.drive_moved(drives, "session") if dest_from_file else None,
-                             studio_file.drive_moved(drives, "second") if second_from_file else None) if w]
+                             studio_file.drive_moved(drives, "second") if second_from_file else None,
+                             OUR_WORDS["only_a_folder"].format(drive=drives.get("session_label") or "Your photo drive")
+                             if only_a_folder(drives, a.dest) else None) if w]
         if not moved and not a.by_time and Path(a.source).is_dir() and Path(a.dest).is_dir():
             # D4: a drive the Assistant already uses, with a camera folder at its top. The one yes-or-no question,
             # once (a yes is remembered by the drive's own ID), before the preflight's test file. A backup started
@@ -1369,8 +1421,8 @@ def main():
                 say(f"  - {p}")
             sys.exit(2)
         if first_choice and not a.check:
-            saved = studio_file.choose_defaults(drive=first_choice, source=a.source)
-            if saved["state"] not in ("chose", "set"):
+            saved = studio_file.adopt(place=first_choice) if found_before else studio_file.choose_defaults(drive=first_choice, source=a.source)
+            if saved["state"] not in ("chose", "set", "saved", "same"):
                 say("STOP, before anything is copied:")
                 say(f"  - {saved.get('why') or 'I could not save where your photos go.'}")
                 sys.exit(2)
@@ -1603,6 +1655,9 @@ def main():
     if cut_off or any(not p.get("original") for p in index["photos"] if p.get("taken")):
         say("5. Sorting into folders")
         if run("sort.py", session) != 0:
+            # The report on the drive was written when the copy ended and says the card is safe to format. The sort may
+            # just have found a photo that does not check out: the report is written again and says so.
+            run("report_page.py", session)
             sys.exit(1)
     else:
         say("5. Already sorted")

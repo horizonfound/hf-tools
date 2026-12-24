@@ -34,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sort import safe_folder, prefix_for, sha256_of, forward_slashes, say  # noqa: E402
+import clips  # noqa: E402  (spelled_on_list: the one way a name is looked up in the backup's list of files)
 import record_file  # noqa: E402  (a record read as "there", "not there" or "can't be read", never guessed)
 import studio_file  # noqa: E402
 from sneak_peeks import TOOL as STUDIO_TOOL  # noqa: E402
@@ -478,18 +479,8 @@ def on_record(files):
     under the one entry that is the same name with its accents spelled another way: a Mac OS Extended drive hands
     "Séance Zoë" back in pieces, the card had it whole, and every rename and join of such a shoot was refused for
     want of a record that was there. Two entries it could be: none (never a guess)."""
-    spelled = {}
-
-    def look(name):
-        got = files.get(name)
-        if got or not name:
-            return got
-        if not spelled:
-            for k in files:
-                spelled.setdefault(this_computer.name_key(k), []).append(k)
-        same = spelled.get(this_computer.name_key(name)) or []
-        return files[same[0]] if len(same) == 1 else None
-    return look
+    on_list = clips.spelled_on_list(files)
+    return lambda name: files.get(on_list(name))
 
 
 def plan_rename(session, studio, shoot_id, new_name, files_base=None):

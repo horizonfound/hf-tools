@@ -84,6 +84,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import backup  # noqa: E402  (copy_with_hash, sha256_of, identity, ours_to_redo, onto_itself, DIFFERS: used, never copied)
+import clips  # noqa: E402  (spelled_on_list: the one way a name is looked up in the backup's list of files)
 import cards  # noqa: E402  (the ledger: is the card that is in the card of this very backup?)
 import record_file  # noqa: E402  (one way to save a record whole and keep the version before; one way to read it back)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
@@ -606,18 +607,9 @@ def missed(studio):
 def as_listed(keys):
     """(T15) A function from a place as another record spells it to the backup's list of files' own spelling of it: as it is
     when it is on the list; else the one entry that is the same name with its accents spelled another way
-    (this_computer.name_key; the sort and the settle look names up the same way). Never one of two."""
-    keys, spelled = set(keys), {}
-
-    def one(rel):
-        if not keys or not rel or rel in keys:
-            return rel
-        if not spelled:
-            for k in keys:
-                spelled.setdefault(this_computer.name_key(k), []).append(k)
-        same = spelled.get(this_computer.name_key(rel)) or []
-        return same[0] if len(same) == 1 else rel
-    return one
+    (clips.spelled_on_list, which every part looks names up by). Never one of two."""
+    on_list = clips.spelled_on_list(set(keys))
+    return lambda rel: on_list(rel) or rel
 
 
 def drive_places(root, studio, keys=()):
@@ -1767,6 +1759,7 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
         for parent in Path(was_at).parents:
             if parent.as_posix() not in (".", "") and parent.parts[0] != MIRROR_RECORDS and ours(rec, parent.parts[0]):
                 left.add(parent.as_posix())
+    import settle       # here, not at the top: settle's own imports come later
     aside = place / MIRROR_RECORDS / mirror_name / "set-aside"
     for rel in sorted(left, key=lambda r: -len(Path(r).parts)):
         d = place / rel
@@ -1777,7 +1770,7 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
             for x in entries:
                 (aside / rel).mkdir(parents=True, exist_ok=True)
                 this_computer.rename_new(x, aside / rel / x.name)
-            this_computer.rmdir(d)
+            settle.rmdir_any_spelling(d)        # (T15) an accented one too, on exFAT
         except OSError:
             continue
     names.forget()
@@ -2072,31 +2065,16 @@ def rec_ok(studio, second, key, entry):
 
 
 def gate(studio):
-    """What keeps a backup's shoots from being copied as they lie: settle.gates' answer, or None. (D12) settle.gates
-    may still take a rename that was finished later, with a note about it, for one that is unfinished: with
-    rename_shoot.standing there to ask, only a rename that is really part way, or whose trouble still stands, is
-    in the way. Anything that can't be told is in the way, as before."""
+    """What keeps a backup's shoots from being copied as they lie: settle.gates' answer, or None. (settle.gates asks
+    rename_shoot.standing itself since D12, so its answer is taken as it is.) A list of renames that can't be read
+    is raised as that, never said as "part way through being renamed"."""
     import settle
     why = settle.gates(studio)
-    if not why or "rename" not in why:
-        return why
-    try:
-        import rename_shoot
-        standing = getattr(rename_shoot, "standing", None)
-        if standing is None or standing(studio):
-            return why
-        log, _ = record_file.read(Path(studio) / "rename-log.json", prev=False)
-        for e in log["renames"]:
-            if not e.get("finished") or not all(m.get("moved") or m.get("gone") or m.get("phantom") for m in e.get("moves", [])):
-                return why
-        jl = Path(studio) / "join-log.json"         # (settle.gates stopped at the rename, before it asked this)
-        if jl.exists():
-            for e in record_file.read(jl, prev=False)[0]["joins"]:
-                if not e.get("finished") or e.get("problems"):
-                    return "a join of two shoots is unfinished or had problems"
-        return None
-    except (Exception, SystemExit):  # noqa: BLE001
-        return why
+    if why and "rename" in why:
+        rows = settle.standing(studio)
+        if rows and all(isinstance(x, dict) and x.get("unreadable") for x in rows):
+            raise record_file.Unreadable(Path(studio) / "rename-log.json")
+    return why
 
 
 def stands(studio):
@@ -2912,7 +2890,8 @@ def copy_all(plan, always=False):
         """(there: a file this copy did not make. A clip turned upright on the photo drive since is right either way up, and
         is not ours to put aside; one this copy made is copied afresh, the way up it has there now.)"""
         try:
-            return backup.sha256_of(kept) in ({entry.get("sha256")} if main and not there else hashes_of(entry))
+            with moving(kept) as beat:      # (T4) one very long clip read again: said, so nobody takes it for a stopped drive
+                return backup.sha256_of(kept, beat=beat) in ({entry.get("sha256")} if main and not there else hashes_of(entry))
         except OSError as e:
             # One file that will not read while its drive still answers has failed its read-back: set aside and
             # copied afresh, or the copy would stop at it every time. A drive that is not answering stops it.
@@ -3099,7 +3078,9 @@ def copy_all(plan, always=False):
                 same = False
                 try:
                     right = {entry.get("sha256")} if main else hashes_of(entry)     # a mirror holds what the photo drive holds
-                    same = dst.is_file() and dst.stat().st_size == size and backup.sha256_of(dst) in right
+                    if dst.is_file() and dst.stat().st_size == size:
+                        with moving(dst) as beat:       # (T4)
+                            same = backup.sha256_of(dst, beat=beat) in right
                 except OSError:
                     pass
                 if same:

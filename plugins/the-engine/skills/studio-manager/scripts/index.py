@@ -52,16 +52,11 @@ def hash_finder(files):
     one name on record that is the same name spelled another way (T15): a Mac OS Extended or exFAT drive lists
     "Zoë" with its accent as a letter of its own, whatever way the backup wrote it. Two records that would answer
     to one spelling answer nothing."""
-    exact = {k: v.get("sha256") for k, v in files.items()}
-    alike = {}
-    for k in exact:
-        alike.setdefault(this_computer.name_key(k), []).append(k)
+    on_list = clips.spelled_on_list(files)
 
     def find(rel):
-        if rel in exact:
-            return exact[rel]
-        same = alike.get(this_computer.name_key(rel)) or []
-        return exact[same[0]] if len(same) == 1 else None
+        name = on_list(rel)
+        return files[name].get("sha256") if name is not None else None
     return find
 
 

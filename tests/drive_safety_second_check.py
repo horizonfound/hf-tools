@@ -37,7 +37,8 @@ pretend card, one whole pretend backup made by night.py itself. No browser, no p
 
     python3 tests/drive_safety_second_check.py [t38 t39 t7 d15 d20 d22 d2 t1 t34 n18 d5 d7 d8 d12 d21 t15 t22 t32
                                                     erased evening unproved mend folder reader small
-                                                    night pages server turned notes moved old road]
+                                                    night pages server turned notes moved old road
+                                                    accents]
 
   And, on the joined code, with nothing standing in: the second copy beside the real code of the areas that call it or
   that it calls (night.py, cards.py, backup_job.py, backups_page.py, serve_report.py, rename_shoot.py, join_shoots.py,
@@ -2021,6 +2022,14 @@ def made_before(b, to):
         second_copy.MOVING_SECONDS, second_copy.say = was, real
     code, out = sc.second(b_restored(b, "sorted"), to)
     check("ordinary: a copy of ordinary files prints none of it", code == 0 and "large file" not in out, out[-300:])
+    restore(b, "killed")
+    slow = ("import time, backup, second_copy\nsecond_copy.MOVING_SECONDS = 0.1\nreal = backup.sha256_of\n"
+            "def slowly(p, *a, beat=None, **k):\n    print('READ', flush=True)\n    for i in range(4):\n        time.sleep(0.08)\n        beat and beat()\n    return real(p, *a, beat=beat, **k)\n"
+            "backup.sha256_of = slowly\nsys.argv = ['second_copy.py', *sys.argv[1:]]\nsys.exit(second_copy.main())\n")
+    code, out = sc.py(slow, b["records"], "--to", to, env=b["env"])
+    first = (out.split("reading again what was already copied", 1)[-1].split("READ") + ["", ""])[1]     # the first file read again, up to the next
+    check("T4: a very long file being read AGAIN, when a stopped copy is carried on, says it is moving too", code == 0
+          and "still on a large file (checking it)" in first, f"{code} {out[-600:]}")
 
 
 def whole_road(b, to):
@@ -2061,7 +2070,7 @@ def whole_road(b, to):
             check("(the pretend backup is sorted and put away on that drive)", False, f"{code} {out[-600:]}")
             return
         m, ix = sc.manifest(w), json.loads((w["records"] / "index.json").read_text(encoding="utf-8"))
-        check("(the drive really spells the names another way than the card)", not {p["original"] for p in ix["photos"]} & set(m["files"]))
+        check("(the drive really spells the names another way than the card)", not {x.name for x in at.rglob("Zo*.JPG")} & {Path(k).name for k in m["files"]})   # v26 drive safety: asked of the drive itself; the index keeps the card's own spelling since the sort area's T15
         n = len(m["files"])
         check("every photo is in place", places(w) == {"in": [0, n], "hand": False}, str(places(w)))
         code, out = t.run(*night[:3], "--no-peeks", env=env)
@@ -2100,11 +2109,137 @@ def whole_road(b, to):
         away()
 
 
+def accents_road(b, to):
+    """T15, everything at once, on real small disks of the two kinds that spell an accent their own way: a card whose FOLDER
+    and photo names carry accents, with sidecars and sideways clips, is backed up, turned, sorted, settled, met again,
+    copied to a second drive of the same kind, renamed (the folder, then the files), joined, and its clips put back."""
+    for fs, said in (("HFS+", "Mac OS Extended"), ("ExFAT", "exFAT")):
+        for look in ("shoots", "time"):
+            one_accents_road(b, fs, said, look)
+
+
+def one_accents_road(b, fs, said, look):
+    import unicodedata
+    from datetime import datetime
+    import drive_safety_bytes_check as by
+    print(f"JOINED  T15, folders, photos, sidecars and clips with accents, on {said} drives ({'named by the look' if look == 'shoots' else 'sorted by time'})")
+    nfc = lambda x: unicodedata.normalize("NFC", str(x))  # noqa: E731
+    base = b["base"].parent / f"accents-{fs.strip('+')}-{look}"
+    base.mkdir()
+    at, away = a_disk(base, "Main", fs, "8g")
+    second, away2 = a_disk(base, "Two", fs, "8g") if at else (None, None)
+    if not at or not second:
+        sc.SKIPPED.append(f"T15, the road with accented folders and clips on {said}")
+        print("  SKIP  the whole of it   [no such disk can be made here]", flush=True)
+        if at:
+            away()
+        return
+    try:
+        home, drives, card = base / "home", base / "drives.json", base / "CARD"
+        home.mkdir()
+        row = {"total": 4000 * GB, "free": 2000 * GB, "system": False, "removable": False}
+        drives.write_text(json.dumps([dict(row, path=str(p), name=n, shown=n, id="ID-" + n) for p, n in ((at, "Main"), (second, "Two"))]), encoding="utf-8")
+        env = dict(b["env"], STUDIO_HOME=str(home), STUDIO_DRIVES_FOR_TESTS=str(drives))
+        d = card / "DCIM" / nfc("S\u00e9ance Zo\u00eb")
+        for i, p in enumerate(t.make_card(card, groups=(3, 3))):
+            d.mkdir(exist_ok=True)
+            os.rename(p, d / nfc(f"Zo\u00eb_{i:04d}.JPG"))
+        (d / nfc("Zo\u00eb_0000.xmp")).write_bytes(b"<x:xmpmeta>a rating</x:xmpmeta>")
+        for i, minute in enumerate((1, 2, 45)):         # two clips with the first photos, one with the second
+            by.clip_at(d / nfc(f"Cl\u00e9_{i}.MP4"), datetime(2026, 6, 4, 9, minute, 10).astimezone(), pad=i + 1)
+        before = {nfc(p.relative_to(card).as_posix()): p.read_bytes() for p in card.rglob("*") if p.is_file()}
+        t.run("studio_file.py", "set", "--drive", at, "--offered", "1", env=env)
+        night = ["night.py", "--source", card, "--name", nfc("s\u00e9ance card"), "--date", "2026-11-19", "--no-peeks"] + (["--by-time", "--no-second"] if look == "time" else [])
+        day = nfc("2026-11-19 s\u00e9ance card")
+        st, records = at / day / "_studio", at / ".studio" / day
+        turns = {"Cl\u00e9_0.MP4": 90, "Cl\u00e9_1.MP4": 270, "Cl\u00e9_2.MP4": 90}
+        if look == "shoots":
+            code, out = t.run(*night, env=env)
+            if code != 4:
+                check("(the pretend backup stops for its one look)", False, f"{code} {out[-700:]}")
+                return
+            files = [x["file"] for x in json.loads((st / "index.json").read_text(encoding="utf-8"))["photos"] if x["file"].endswith(".MP4")]
+            check("(the drive lists the folder in another spelling than the card's)", all(f != nfc(f) for f in files) and len(files) == 3, str(files))
+            groups = json.loads((st / "groups.json").read_text(encoding="utf-8"))["groups"]
+            in_group = {f: g["id"] for g in groups for f in g["files"]}
+            (st / "clip-sheets.json").write_text(json.dumps({"made": 3, "of": 3, "pages": [], "clips": [
+                {"n": i, "file": f, "group": in_group.get(f), "turn": turns[nfc(Path(f).name)], "sure": True} for i, f in enumerate(files, 1)]}), encoding="utf-8")
+            code, out = t.run("clips.py", "rotate", st, env=env)
+            log = json.loads((st / "clip-rotations.json").read_text(encoding="utf-8"))
+            check("before the sort, each sideways clip is found on record and turned (not 'no verified record in the backup')",
+                  code == 0 and [x.get("status") for x in log["turns"]] == ["checked"] * 3 and "no verified record" not in out, out[-600:])
+            (st / "shoots.json").write_text(json.dumps({"decided_by": "test", "shoots": [
+                {"id": f"s{i}", "suggested": nfc(f"Caf\u00e9 {i}"), "groups": [g["id"]], "photos": g.get("count", 0), "recap": "x", "why": "x"}
+                for i, g in enumerate(groups, 1)]}), encoding="utf-8")
+        code, out = t.run(*night, env=env)
+        w = dict(b, env=env, drive=at, records=records)
+        tops = sorted(nfc(x.name) for x in at.iterdir() if not x.name.startswith("."))
+        check("sorted and put away: only the shoots' folders are left, no emptied card folder and no day folder",
+              code == 0 and (records / "settled.json").is_file() and day not in tops and len(tops) == (2 if look == "shoots" else 1), f"{code} {tops} {out[-700:]}")
+        if not (records / "settled.json").is_file():
+            return
+        n = len(sc.manifest(w)["files"])
+        check("every file is in place", places(w) == {"in": [0, n], "hand": False}, str(places(w)))
+        code, out = t.run(*night, env=env)
+        check("the same card put in again is already safe, and nothing is copied", code == 0 and "This card is already safe" in out
+              and tops == sorted(nfc(x.name) for x in at.iterdir() if not x.name.startswith(".")), out[-400:])
+        (home / "cards.json").unlink()
+        if (home / "cards.prev.json").exists():
+            (home / "cards.prev.json").unlink()
+        code, out = t.run(*night, env=env)
+        check("and with the card list lost, it is still found on the drive", code == 0 and ("already safe" in out or "finished and settled" in out)
+              and tops == sorted(nfc(x.name) for x in at.iterdir() if not x.name.startswith(".")), out[-500:])
+
+        def same():
+            tidy = lambda f: {nfc(k): v for k, v in f.items()}  # noqa: E731
+            own = (f"{MIRROR}/{day}/second-copy.prev.json", f"{MIRROR}/{day}/second-copy.json", f"{MIRROR}/{day}/manifest.json")
+            got = {k: v for k, v in tidy(sc.mirror_tree(second, records.name)).items() if k not in own and not k.startswith((".fseventsd", ".Spotlight", ".Trashes", f"{MIRROR}/{day}/set-aside/"))}
+            want = tidy(sc.expected(records, records.name))
+            return got == want, sorted(set(got) ^ set(want)) + [k for k in got if k in want and got[k] != want[k]]
+        if look == "shoots":
+            log = json.loads((records / "clip-rotations.json").read_text(encoding="utf-8"))["turns"]
+            code, out = t.run("clips.py", "rotate", records, env=env)
+            again = json.loads((records / "clip-rotations.json").read_text(encoding="utf-8"))["turns"]
+            check("after the sort the turned clips are still known as turned, once each", code == 0 and len(log) == len(again) == 3
+                  and [x["status"] for x in again] == ["checked"] * 3 and not [x for x in again if x.get("why")], f"{again} {out[-300:]}")
+            told = by.py("import clips\nout(len(clips.turned(" + repr(str(records)) + ")))", env=env)[0]
+            check("and the report counts three", told == 3, str(told))
+        code, out = sc.second(w, second)
+        ok, diff = same()
+        check("a second copy on another such drive is made: every file, under the same folders and names", code == 0 and sc.manifest(w).get("second") and ok, f"{diff[:4]} {out[-400:]}")
+        code, out = t.run(*["second_copy.py", records, "--to", second], env=env)
+        check("and it counts: asked for again, there is nothing to do", code == 0 and "Nothing to do" in out, out[-300:])
+        for args, what in ((("--shoot", "s1", "--name", nfc("Mus\u00e9e")), "the shoot's folder is renamed"),
+                           (("--shoot", "s1", "--files", nfc("Lo\u00efc")), "its files are renamed")):
+            code, out = t.run("rename_shoot.py", records, *args, env=env)
+            code2, got, out2 = sc.follow(w)
+            ok, diff = same()
+            check(f"{what}, and the second copy follows", code == code2 == 0 and ok and places(w)["in"] == [0, n] and "no verified record" not in out,
+                  f"{code} {code2} {diff[:4]} {places(w)} {out[-400:]} {out2[-300:]}")
+        if look == "shoots":
+            code, out = t.run("join_shoots.py", records, "--all", "--name", nfc("No\u00ebl"), env=env)
+            code2, got, out2 = sc.follow(w)
+            ok, diff = same()
+            left = sorted(nfc(x.name) for x in at.iterdir() if not x.name.startswith("."))
+            two = sorted(nfc(x.name) for x in second.iterdir() if not x.name.startswith("."))
+            check("the two shoots are joined into one folder, the emptied folders are gone from both drives, and the second copy follows",
+                  code == code2 == 0 and ok and len(left) == len(two) == 1 and left == two and left[0].startswith(nfc("No\u00ebl")) and places(w)["in"] == [0, n],
+                  f"{code} {code2} {left} {two} {diff[:4]} {places(w)} {out[-400:]} {out2[-300:]}")
+            code, out = t.run("clips.py", "rotate", records, "--undo", env=env)
+            on_card = sorted(by.sha(p) for p in card.rglob("*.MP4"))
+            check("and the clips can still be put back exactly as the card has them", code == 0
+                  and sorted(by.sha(p) for p in at.rglob("*.MP4") if ".studio" not in p.parts) == on_card, out[-400:])
+        check("the card is as it was", {nfc(p.relative_to(card).as_posix()): p.read_bytes() for p in card.rglob("*") if p.is_file()} == before)
+    finally:
+        away()
+        away2()
+
+
 PARTS = {"t38": t38, "t39": t39, "t7": t7, "d15": d15, "d20": d20, "d22": d22, "d2": d2, "t1": t1, "t34": t34, "n18": n18,
          "d5": d5, "d7": d7, "d8": d8, "d12": d12, "d21": d21, "t15": t15, "t22": t22, "t32": t32,
          "erased": erased, "evening": same_evening, "unproved": unproved_again, "mend": nothing_to_mend, "folder": in_a_folder,
          "reader": reader_before, "small": small_ones, "night": night_and_job, "pages": the_pages, "server": the_server,
-         "turned": turned_later, "notes": their_notes, "moved": drive_moved, "old": made_before, "road": whole_road}
+         "turned": turned_later, "notes": their_notes, "moved": drive_moved, "old": made_before, "road": whole_road, "accents": accents_road}
 
 
 def main():

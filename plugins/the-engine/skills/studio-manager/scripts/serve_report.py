@@ -57,6 +57,9 @@ SAYS_WHAT_TO_DO = ("Pick a different name", "Pick another name", "Take it out of
 JOIN_SHOWN = 180        # seconds "Done. They're in one folder now." stays beside where its button was
 
 
+HOLD_AGAIN = 240        # seconds: how often the hold is renewed while one rename is at work (fresh.py believes one for ten minutes)
+
+
 class Renames:
     """What the page asks to have renamed or joined, run one at a time in the background (each is a script that
     touches files on their drive, and they share one lock). Three kinds, each with its own line on the page:
@@ -106,18 +109,32 @@ class Renames:
             return {"state": "none"}
         return {k: st[k] for k in ("state", "line", "ok") if k in st}
 
+    def _renew(self):
+        """With the lock held: a new hold, taken BEFORE the old one is let go, so there is never an instant with none."""
+        was, self.hold = self.hold, fresh.hold("renames")
+        if was is not None:
+            was.release()
+
+    def _keep_holding(self, over):
+        """While one rename runs (a big shoot on a slow drive can take longer than a hold is believed), renew it."""
+        while not over.wait(HOLD_AGAIN):
+            with self.lock:
+                if self.hold is None or over.is_set():
+                    return
+                self._renew()
+
     def _run(self):
         import first_look
         V, O = first_look.V35, first_look.OUR_V35
         while True:
             with self.lock:
-                if self.hold is not None:       # N17: (a hold is only believed for ten minutes, so each rename in line renews it)
-                    self.hold.release()
-                    self.hold = None
                 if not self.queue:
+                    if self.hold is not None:
+                        self.hold.release()
+                        self.hold = None
                     self.ended = True           # said under the lock: an ask that comes now starts a new worker
                     return
-                self.hold = fresh.hold("renames")
+                self._renew()                   # N17: (a hold is only believed for ten minutes, so each rename in line renews it)
                 key, kind, shoot_id, name = self.queue.pop(0)
                 self.state[key] = {"state": "running", "name": name,
                                    "line": {"folder": O["folder_working"], "files": O["files_working"], "join": O["one_working"]}[kind]}
@@ -127,7 +144,12 @@ class Renames:
                 cmd = [sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--files=" + name]      # "=": a name that starts with a dash is a name, never a flag
             else:
                 cmd = [sys.executable, str(HERE / "rename_shoot.py"), self.session, "--shoot", shoot_id, "--name=" + name]
-            r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", **quiet())
+            over = threading.Event()
+            threading.Thread(target=self._keep_holding, args=(over,), daemon=True).start()
+            try:
+                r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", **quiet())
+            finally:
+                over.set()
             out = (r.stdout + r.stderr).strip().splitlines()
             last = out[-1] if out else ""
             ok = r.returncode == 0

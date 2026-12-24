@@ -602,7 +602,7 @@ def look_again(groups, second=True):
             if not b.get("known"):
                 continue
             row = next((at[x["id"]] for x in b.get("shoots") or [] if x.get("id") in at), None)
-            studio = _records_of(row) if row else None
+            studio = _found(row) if row else None
             if studio is None:
                 continue
             if backup_job.unlisted_in(studio):
@@ -658,6 +658,16 @@ def _shoot(sid):
     if not isinstance(sid, str) or not 0 < len(sid) <= 200:
         return None
     return next((s for s in edit_queue.load().get("shoots") or [] if isinstance(s, dict) and s.get("id") == sid), None)
+
+
+def _found(s):
+    """The records to LOOK at for one row: home_base's own answer (the editing queue's too), which also finds this very
+    backup on a new drive everything was copied across to. Rename asks _records_of below, which never does: nothing is
+    changed on a drive that is not the one on record."""
+    import home_base
+    if isinstance(s.get("studio"), str) and hasattr(home_base, "records_of_row"):
+        return home_base.records_of_row(s)
+    return _records_of(s)
 
 
 def _records_of(s):

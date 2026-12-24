@@ -41,6 +41,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from where import RECORDS, locate  # noqa: E402
+import clips  # noqa: E402  (spelled_on_list: the one way a name is looked up in the backup's list of files)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 import record_file  # noqa: E402  (a record saved whole, and "can't read it" told from "nothing there")
 this_computer.utf8_output()
@@ -79,11 +80,15 @@ OUR_WORDS = {
     # kind no program saves over). Always a problem: the backup is not put away as done while one stands.
     "damaged": ("{n} photo{s} or video clip{s} on your drive no longer match{es} what came off the card, and may be damaged. "
                 "Keep the card as it is, and tell the Assistant."),
+    # ... and when a folder was backed up, not a memory card
+    "damaged_folder": ("{n} photo{s} or video clip{s} on your drive no longer match{es} what was in the folder you backed up, "
+                       "and may be damaged. Keep that folder as it is, and tell the Assistant."),
     # T24: a rename or a join made since this settle was cut off was itself cut off
     "rename_cut": ("A rename or a join of these shoots was cut off part way, so I haven't moved anything more. "
                    "Nothing is lost. Finish that rename first, then say go."),
     # T25: a rename or a join (of any backup on this computer) kept its turn for the whole wait. Exit 3.
-    "busy": ("A rename or a join is still at work on this computer, so the shoots stay where they are for now. "
+    "busy": ("A rename or a join is still at work on this computer, or video clips are being turned upright, so the shoots "
+             "stay where they are for now. "
              "Nothing was moved. Say go and I'll put them where they belong."),
     # T25: the settle's own log names places that are not where this log itself is today (the drive is under another name)
     "drive_moved": ("The drive this backup is on shows up under a different name today than when its shoots started "
@@ -373,15 +378,41 @@ def note_words(gone, saved):
     return out
 
 
-def damaged_words(damaged):
-    n = len(damaged)
-    return OUR_WORDS["damaged"].format(n=n, s="" if n == 1 else "s", es="es" if n == 1 else "")
+def damaged_words(damaged, studio=None):
+    """The line about them. With the backup's records at hand, one that was made from a folder never speaks of a card."""
+    n, key = len(damaged), "damaged"
+    if studio is not None:
+        try:
+            if (record_file.read(Path(studio) / "manifest.json")[0] or {}).get("source_kind") == "folder":
+                key = "damaged_folder"
+        except (OSError, AttributeError):
+            pass
+    return OUR_WORDS[key].format(n=n, s="" if n == 1 else "s", es="es" if n == 1 else "")
+
+
+# How sort.py's log names a photo whose bytes it could not prove once it was in its shoot folder (its own problem lines).
+SORT_UNPROVED = ("hash mismatch after the move: ", "no hash to check against: ")
+SORT_NOT_THERE = ("after the move, ", " is not there")
+
+
+def unproved_in_sort(studio):
+    """The photos the sort's own check at its end could not prove (a mismatch, or not there any more), by name. The backup
+    stops there, and the report written when the copy ended still said the card was safe. [] on an ordinary day, and
+    again once a later run of the sort has proved them."""
+    out = []
+    for p in (record_file.look(Path(studio) / "sort-log.json")[1] or {}).get("problems") or []:
+        p = str(p)
+        if p.startswith(SORT_UNPROVED):
+            out.append(p.split(": ", 1)[1])
+        elif p.startswith(SORT_NOT_THERE[0]) and p.endswith(SORT_NOT_THERE[1]):
+            out.append(p[len(SORT_NOT_THERE[0]):-len(SORT_NOT_THERE[1])])
+    return out
 
 
 def settled_notes(studio):
     """For the report (T24): {"gone": [...], "saved_again": [...], "damaged": [...], "words": [...]}. The first two
-    from a settled backup's settled.json; "damaged" from the settle's log, only while the backup could not be put
-    away because of it (then the card must be kept). The lists are empty on an ordinary day. Never raises."""
+    from a settled backup's settled.json; "damaged" from the settle's log and the sort's, only while the backup could
+    not be put away because of it (then the card must be kept). The lists are empty on an ordinary day. Never raises."""
     try:
         d = record_file.look(Path(studio) / "settled.json")[1] or {}
         gone, saved = list(d.get("gone") or []), list(d.get("saved_again") or [])
@@ -391,10 +422,11 @@ def settled_notes(studio):
     try:
         if not (Path(studio) / "settled.json").exists():
             damaged = list((record_file.look(Path(studio) / "settle-log.json")[1] or {}).get("damaged") or [])
+            damaged += [f for f in unproved_in_sort(studio) if f not in damaged]
     except (OSError, ValueError, AttributeError, TypeError):
         pass
     return {"gone": gone, "saved_again": saved, "damaged": damaged,
-            "words": note_words(gone, saved) + ([damaged_words(damaged)] if damaged else [])}
+            "words": note_words(gone, saved) + ([damaged_words(damaged, studio)] if damaged else [])}
 
 
 def stopped(log, log_path, e, words):
@@ -497,7 +529,7 @@ def backup_hashes(records, strict=False):
         return {}
     except (OSError, ValueError):
         return {}
-    spelled = None
+    on_list = clips.spelled_on_list(files)
     out = {}
     for p in photos:
         orig = p.get("original") or p.get("file")
@@ -507,12 +539,7 @@ def backup_hashes(records, strict=False):
         if not rec and orig:
             # T15: the index spells a name as the drive lists it, the list of files as the card did (an accent in
             # pieces on a Mac OS Extended drive). Found by its one spelling, when exactly one entry has it.
-            if spelled is None:
-                spelled = {}
-                for k in files:
-                    spelled.setdefault(this_computer.name_key(k), []).append(k)
-            same = spelled.get(this_computer.name_key(orig)) or []
-            rec = files[same[0]] if len(same) == 1 else {}
+            rec = files.get(on_list(orig)) or {}
         if rec.get("sha256"):
             out[Path(p["file"]).as_posix()] = rec["sha256"]
     return out
@@ -766,7 +793,7 @@ def finish(log, log_path):
     hashes = None
     # T24: what changed in a shoot folder between a cut-off settle and this run is theirs to have changed (a reject
     # deleted, an edit saved). It is noted and said, never a problem: before, one deleted reject or one saved
-    # sidecar meant the settle could never finish. A file only counts as gone when its folder's drive is answering.
+    # sidecar meant the settle could never finish. A file is gone only when its folder's drive is answering.
     gone, saved_again, damaged = [], [], []
     place_there = parent.is_dir()
     for rel, want in log["ident"].items():
@@ -1136,7 +1163,7 @@ def work(a, root, studio, log_path):
         for p in log["problems"][:10]:
             say(f"  - {p}")
         if log.get("damaged"):
-            say(damaged_words(log["damaged"]))
+            say(damaged_words(log["damaged"], records))
         sys.exit(1)
     return log, records, checked
 

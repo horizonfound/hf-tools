@@ -124,6 +124,7 @@ import brand  # noqa: E402
 import look  # noqa: E402  (the font, the colours and the rules every page shares)
 import this_computer  # noqa: E402  (the Mac way and the PC way of everything, in one place)
 import clips  # noqa: E402  (which files are video, and how to say a count)
+import record_file  # noqa: E402  (a record read whole, or its version before; never a Python error over a damaged one)
 this_computer.utf8_output()
 MEDIA |= set(getattr(this_computer, "MORE_RAW", ()))      # T3 (v26 drive safety): the one list of raw kinds every part reads
 
@@ -1780,7 +1781,11 @@ def write_page(session_dir):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from where import locate
     _, studio = locate(session_dir)
-    manifest = json.loads((studio / "manifest.json").read_text(encoding="utf-8"))
+    # T19 (v26 drive safety): damaged, the version saved just before it; neither can be read: Unreadable (an OSError with
+    # plain words), and the report that is there stays as it is
+    manifest = record_file.read(studio / "manifest.json")[0]
+    if manifest is None:
+        raise FileNotFoundError(str(studio / "manifest.json"))
     page = studio / "report.html"
     put_whole(page, build(manifest, studio))
     import shoot_report
@@ -1794,4 +1799,7 @@ def write_page(session_dir):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: report_page.py <session folder>")
-    print(write_page(sys.argv[1]))
+    try:
+        print(write_page(sys.argv[1]))
+    except record_file.Unreadable as err:
+        sys.exit("STOP: " + err.words)

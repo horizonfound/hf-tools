@@ -588,9 +588,19 @@ def main():
         else:
             print("new")
     else:
-        fp = register(a.card, a.session)
+        try:
+            fp = register(a.card, a.session)
+        except OSError:         # the computer's own disk is full, or it can't be saved to: the list is as it was
+            sys.exit("STOP: I couldn't save my list of memory cards just now, so this card is not on it. Nothing else was changed.")
         if fp.get("partial"):
             sys.exit("STOP: part of that card can't be read, so it is not put in the card list.")
+        try:                    # (register hands the fingerprint back also when the list was in use and nothing was saved)
+            from where import locate
+            listed = made_from(kept(fp), locate(a.session)[1]) is not False
+        except SystemExit:
+            listed = True       # (no records there to ask by: as before)
+        if not listed:
+            sys.exit("STOP: my list of memory cards is in use right now, so this card is not on it yet. Try again in a moment.")
         print(f"registered: {fp['count']} files, {fp['bytes'] / 1e9:.1f} GB -> {a.session}")
 
 
