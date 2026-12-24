@@ -2225,8 +2225,10 @@ def j_settle(work):
     code, out = t.run("settle.py", session, env=w["env"])
     t.run("report_page.py", rec, env=w["env"])
     p = page_of(rec)
-    check("one deleted since the backup: a quiet line on the report, and the card is still safe to format", code == 0 and "safe to format when you're ready" in p
-          and "1 of this backup's files is no longer in its shoot folder (deleted or moved since the backup)" in p, (out, p[-900:]))
+    # (changed by the review's B1: this used to stay "safe to format"; the settle still finishes)
+    check("one not there any more after the cut-off: the settle finishes, and the report says to keep the card and names it", code == 0
+          and (rec / "settled.json").exists() and "safe to format" not in p and "safely backed up" not in p
+          and "1 file from this backup is no longer on your drive: IMG_4472.JPG. Keep the card as it is." in p, (out, p[-900:]))
     session, shoot, rec = cut("hurt")
     bad = shoot / "IMG_4472.JPG"
     bad.write_bytes(b"")
@@ -2253,6 +2255,86 @@ def j_settle(work):
     t.run("report_page.py", rec, env=w["env"])
     check("put right, the settle finishes and the report is an ordinary one again", code == 0 and "safe to format when you're ready" in page_of(rec)
           and "may be damaged" not in page_of(rec), out)
+
+
+PRESSED = """
+import serve_report
+from pathlib import Path
+R = serve_report.Renames(sys.argv[1], Path(sys.argv[1]))
+kind = sys.argv[2]
+R.ask('s1', 'Garcia', kind)
+key = R.key(kind, 's1')
+for i in range(900):
+    if R.state[key]['state'] in ('done', 'problem'):
+        break
+    time.sleep(.1)
+R.worker.join(60)
+print(json.dumps(R.state[key]))
+"""
+EVERYWHERE = """
+import html, re
+import backup_job, backup_popup, backups_page, eject_card, home_base, name_shoots, second_copy, settle, shoot_report
+from where import locate
+root, st = locate(sys.argv[1])
+row = backups_page.data()['rows']
+m = json.loads((st / 'manifest.json').read_text(encoding='utf-8'))
+print(json.dumps({'one': settle.keep_card(st)['line'] if hasattr(settle, 'keep_card') else backup_job.damaged_in(st), 'job': backup_job.damaged_in(st), 'rows': [x['checked'] for x in row], 'recent': [x['checked'] for x in backup_popup.recent_backups()],
+                  'names': name_shoots.facts(st)['safe'], 'shoot': shoot_report.facts(st)['all_good'], 'eject': eject_card.backed_up(sys.argv[2])}))
+"""
+KEPT_EVERYWHERE = {"rows": [False], "recent": [False], "names": False, "shoot": False, "eject": False}
+FINE_EVERYWHERE = {"one": "", "job": "", "rows": [True], "recent": [True], "names": True, "shoot": True, "eject": True}
+
+
+def everywhere(w, b):
+    d = snip(w, EVERYWHERE, b["records"], b["card"])
+    if isinstance(d, dict) and len(d.get("rows") or []) > 1:      # (two shoots of one backup are two rows with one answer)
+        d["rows"] = [all(d["rows"])] if len(set(d["rows"])) == 1 else d["rows"]
+    return d
+
+
+def found_damaged(work):
+    print("\nR1, R3. A photo found damaged by a rename or a join: no page calls the card safe until it is copied afresh")
+    for kind in ("folder", "join"):
+        w, b = world(work, "found-" + kind)
+        check("(the ordinary backup is safe everywhere)", everywhere(w, b) == FINE_EVERYWHERE, str(everywhere(w, b)))
+        if kind == "folder":
+            code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia", STUDIO_RENAME_CUT_FOR_TESTS=f"after-first-move|{w['base'] / 'm'}")
+        else:
+            code, out = join(w, b, "--all", STUDIO_JOIN_CUT_FOR_TESTS="moves:2")
+        p = next(p for p in w["drive"].rglob("IMG_4473.JPG") if ".studio" not in p.parts)
+        good, st = p.read_bytes(), os.stat(p)
+        p.write_bytes(b"")
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        said = snip(w, PRESSED, b["records"], kind)
+        check(f"(the {kind} is cut off, and the press that finishes it finds the photo)", code != 0 and said.get("state") == "problem", f"{code} {said}")
+        check("the page never says nothing was lost: a file could not be matched", "1 file could not be matched with the backup" in str(said.get("line"))
+              and "othing was lost" not in str(said.get("line")) and "/" not in str(said.get("line")), str(said))
+        d = everywhere(w, b)
+        check("no page, no list and not Eject calls that card safe", {k: d.get(k) for k in KEPT_EVERYWHERE} == KEPT_EVERYWHERE
+              and d.get("one") == d.get("job") and "may be damaged. Keep the card" in d["one"], str(d))
+        srv, base = r.serve(w, b["records"])
+        try:
+            import html
+            got = html.unescape(r.get(base, "/report.html")[1]).split("<body", 1)[-1]
+        finally:
+            srv.terminate()
+            srv.wait(timeout=20)
+        check("the report says keep the card, never safe to format", "Keep the card for now" in got and "safe to format" not in got and d["one"] in got, got[:900])
+        code, out = t.run("night.py", "--source", b["card"], "--name", "first card", "--date", r.DAY1, "--no-peeks", "--check", env=w["env"])
+        check("the card put in again is never 'already safe'", "already safe" not in out and "no longer match" in out or "damaged" in out and "already safe" not in out, out[:300])
+        p = next(p for p in w["drive"].rglob("IMG_4473.JPG") if ".studio" not in p.parts)
+        p.write_bytes(good)
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        d = everywhere(w, b)
+        check("that photo put back, byte for byte: safe everywhere again", d == FINE_EVERYWHERE, str(d))
+    # an ordinary day: a JPEG of theirs edited after the backup, and one they took out, are no fault of the copy
+    w, b = world(work, "found-ordinary")
+    ps = sorted(p for p in w["drive"].rglob("*.JPG") if ".studio" not in p.parts)
+    ps[0].write_bytes(ps[0].read_bytes() + b"their edit")
+    ps[1].unlink()
+    code, out = rename(w, b, "--shoot", "s1", "--name", "Garcia")
+    d = everywhere(w, b)
+    check("their own edit and a photo they took out themselves, then a rename: not called damaged", d.get("one") == "" and d.get("rows") == [True], f"{code} {d} {out[-300:]}")
 
 
 def j_second(work):
@@ -2565,7 +2647,7 @@ def j_page(work):
 PARTS = [d12, d21, d10, t18, t37, t35, t36, t13, n13, n16, n4, n11, n12, n14, n15,
          t19, t20, t6, n17, copylines, t3, second, n8, n42, d5,
          review_d10, review_t18, review_d12_join, review_t35, review_pages, review_t37, review_t36, review_t19, review_n8,
-         j_unread, j_kinds, j_settle, j_second, j_card_list, j_queue, j_reader, j_turn, j_accents,
+         j_unread, j_kinds, j_settle, found_damaged, j_second, j_card_list, j_queue, j_reader, j_turn, j_accents,
          j_peeks, j_page]
 
 

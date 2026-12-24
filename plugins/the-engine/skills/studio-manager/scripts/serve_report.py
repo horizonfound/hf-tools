@@ -178,6 +178,13 @@ class Renames:
                         stand = rename_shoot.standing_words([x for x in rename_shoot.standing(self.studio) if not x.get("unreadable")])
                     except (Exception, SystemExit):  # noqa: BLE001
                         stand = ""
+                if not why and kind == "join":
+                    try:    # R3: the same for a join: what its check at the end found is said, never "nothing was lost"
+                        import join_shoots
+                        n = join_shoots.unproved(self.studio)
+                        stand = (O["one_unproved_one"] if n == 1 else O["one_unproved"].format(n=f"{n:,}")) if n else ""
+                    except (Exception, SystemExit):  # noqa: BLE001
+                        stand = ""
                 if stand:
                     why, tail = stand, ""
                 elif not why or "/" in why or "\\" in why:   # no file paths on the page (a PC's use backslashes)
@@ -209,15 +216,21 @@ _HURT_BUILT = {}        # a backup's records -> the settle's log its report was 
 
 
 def say_what_was_found(studio):
-    """T24 (v26 drive safety). The report is written before the shoots are put away. When copies on the drive were found
-    changed while that was done, the report on disk still says "safe to format": it is built again before it is
-    handed over, once for each time the settle's log says so. Nothing on any other backup (one small look)."""
+    """T24 (v26 drive safety). When copies on the drive were found changed or missing after the report was written (while the
+    shoots were put away, by a rename or a join from the chat, by a look at the card put in again), the report on disk
+    still says "safe to format": it is built again before it is handed over, once for each time one of those records
+    is newer than it. Nothing on any other backup (a few small looks)."""
     try:
         studio = Path(studio)
-        log = studio / "settle-log.json"
-        if not log.exists() or (studio / "settled.json").exists():
+        newest = []
+        for name in ("settle-log.json", "settled.json", "rename-log.json", "join-log.json", "clip-rotations.json", "damage-found.json"):
+            try:
+                newest.append((studio / name).stat().st_mtime_ns)
+            except OSError:
+                continue
+        if not newest:
             return
-        now = log.stat().st_mtime_ns
+        now = max(newest)
         page = studio / "report.html"
         if _HURT_BUILT.get(str(studio)) == now or not page.exists() or page.stat().st_mtime_ns > now:
             return

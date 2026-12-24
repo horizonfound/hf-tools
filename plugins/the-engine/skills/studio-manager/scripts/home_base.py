@@ -455,7 +455,7 @@ def backup_status(studio):
         try:
             import backup_job
             line = backup_job.damaged_in(studio)
-        except (Exception, SystemExit):  # noqa: BLE001  (can't be told: as the manifest has it)
+        except (Exception, SystemExit):  # noqa: BLE001  (can't be told: as the manifest has it; the one answer is settle.keep_card)
             line = ""
         if line:
             st.update(safe=False, words=line)

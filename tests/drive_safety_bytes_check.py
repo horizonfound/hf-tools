@@ -1492,7 +1492,37 @@ def recopied(work):
     check("and the step runs on: no clip is damaged or lost by it", code == 0 and "PROBLEM" not in out and (b.is_turned(1) or b.is_cards(1)) and b.is_turned(0), out[-400:])
 
 
-GROUPS = {"ordinary": ordinary, "recopied": recopied, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3, "review": review, "conn": conn}
+def found(work):
+    print("\nR2. A clip found damaged when it is about to be turned: nothing says the card is safe")
+    b = Backup(work, "found")
+    if not b.ok:
+        return skip("a damaged clip found by the turning", "no backup here")
+    b.decide()
+    for f in ("clip-rotations.json", "clip-rotations.prev.json"):       # as if cut off before the turning
+        (b.st / f).unlink(missing_ok=True)
+    c = b.path(0)
+    st, data = os.stat(c), bytearray(c.read_bytes())
+    good = bytes(data)
+    data[-40:] = bytes(x ^ 0x55 for x in data[-40:])
+    c.write_bytes(data)
+    os.utime(c, ns=(st.st_atime_ns, st.st_mtime_ns))
+    code, said = b.night()
+    page = (b.st / "report.html").read_text(encoding="utf-8").split("<body", 1)[-1] if (b.st / "report.html").exists() else ""
+    ask = f"import settle, backup_job, eject_card, home_base, name_shoots\nout([backup_job.damaged_in({str(b.st)!r}), eject_card.backed_up({str(b.card)!r}), name_shoots.facts({str(b.st)!r})['safe']])"
+    got, text = py(ask, env=b.env)
+    if not this_computer_is_a_mac():
+        return skip("a damaged clip found by the turning", "clips are turned on a Mac only")
+    check("the backup stops, and the report on the drive already says to keep the card", code == 1 and "Keep the card for now" in page and "safe to format" not in page, f"{code} {said[-300:]}")
+    check("the pages and Eject are told the same", bool(got) and "may be damaged" in got[0] and got[1:] == [False, False], f"{got} {text[-300:]}")
+    c.write_bytes(good)
+    os.utime(c, ns=(st.st_atime_ns, st.st_mtime_ns))
+    code, said = b.night()
+    where = b.drive / ".studio" / b.session.name        # (put away: its records are there now)
+    got, text = py(ask.replace(repr(str(b.st)), repr(str(where if where.is_dir() else b.st))), env=b.env)
+    check("the clip put right: the backup goes on, and nothing is held against the card", got and got[0] == "" and got[2] is True and "Keep the card" not in said, f"{code} {got} {said[-300:]}")
+
+
+GROUPS = {"found": found, "ordinary": ordinary, "recopied": recopied, "d11": d11, "t40": t40, "t42": t42, "n10": n10, "n8": n8, "t2": t2, "t19": t19, "t3": t3, "review": review, "conn": conn}
 
 
 def main():

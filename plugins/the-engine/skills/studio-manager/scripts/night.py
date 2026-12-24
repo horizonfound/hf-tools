@@ -78,6 +78,8 @@ OUR_WORDS = {
                   "Say 'copy it again' for a fresh copy."),
     "damaged": (SAYS["damaged"] + " {n} of its photos on your drive {are} damaged: {they} not the size {they2} copied "
                 "at, and nobody saved {them}. Say 'copy it again' for a fresh copy."),
+    "damaged_found": (SAYS["damaged"] + " {n} of its photos on your drive no longer {match} what came off the card, and may be "
+                      "damaged. Keep the card. Say 'copy it again' for a fresh copy."),     # found by one of its own steps (R1)
     "unlisted": (SAYS["unlisted"] + ". What could be read is copied and checked; the report names the folder that "
                  "could not."),
     "cant_read": ("This backup's own records can't be read right now ({what}), so I have stopped before changing "
@@ -461,7 +463,8 @@ def held_backup(root, studio, card=None):
       ("join", None)         a rename or join of it is half done: its photos are between two places
       ("safe", None)         every file on its list is where the backup put it (a photo they saved again counts)
       ("gone", (n, total))   n of its files are no longer where the backup put them
-      ("damaged", n)         all there, but n are damaged: not the size they were copied at, and nobody saved them
+      ("damaged", n)         all there, but n are damaged: no longer what was copied, and nobody saved them (by their size and
+                             time, or by what one of the Assistant's own steps has on record: settle.keep_card)
       ("cant-tell", None)    its list of files is unreadable or empty, or the look itself failed
     The list of files is read here first (patient; the version saved just before it when the file is damaged), so
     an unreadable list is "can't tell" whatever the look below would have made of it."""
@@ -486,10 +489,46 @@ def held_backup(root, studio, card=None):
     except Exception:  # noqa: BLE001  (then as before: the photos are in place)
         changed = None
     if isinstance(changed, dict) and changed.get("damaged"):
+        try:        # on record, so every page that shows this backup says it too, not only this answer (R1)
+            import settle
+            settle.note_found(studio, rules.damaged_files(root, studio, card=card))
+        except Exception:  # noqa: BLE001
+            pass
         return "damaged", int(changed["damaged"])
+    kept = keep_card(studio)            # what any of the Assistant's own steps has found and still stands
+    if kept.get("damaged"):
+        return "damaged", len(kept["damaged"])
+    if kept.get("missing"):
+        return "gone", (len(kept["missing"]), got[1])
     if changed is None and join_in_hand(studio):
         return "join", None      # it can't tell, and this is why: a rename or a join began while this was looking (T34)
     return "safe", None
+
+
+def keep_card(studio):
+    """settle.keep_card: the one answer to "may this backup be called safe?". Nothing against it when it can't be asked."""
+    try:
+        import settle
+        return settle.keep_card(studio)
+    except (Exception, SystemExit):  # noqa: BLE001
+        return {}
+
+
+def say_keep(studio):
+    """Beside a line that says a card was copied, or a backup is finished: why its card must be kept all the same, when it must."""
+    line = keep_card(studio).get("line")
+    if line:
+        say(line)
+
+
+def not_safe_after_all(studio):
+    """The last word of a backup that got to its end while photos of it are damaged, or not on the drive any more: said in
+    plain words, with the report, and 1 (a problem), never "Done". Nothing on an ordinary backup."""
+    line = keep_card(studio).get("line")
+    if line:
+        say("\n" + line)
+        say(f"Report: {Path(studio) / 'report.html'}")
+        sys.exit(1)
 
 
 def part_missing(studio):
@@ -501,7 +540,16 @@ def part_missing(studio):
         return False             # (held_backup has just said what an unreadable list means)
 
 
-def damaged_words(n):
+def damaged_words(n, held, card=None):
+    """The line for a backup that `held` = (its folder, its records) answered "damaged" for: by the size of its files, or (when
+    those are as they were) by what one of the Assistant's own steps has on record."""
+    try:
+        import second_copy as rules
+        by_size = bool((rules.changed_in_place(*held, card=card) or {}).get("damaged"))
+    except Exception:  # noqa: BLE001
+        by_size = True
+    if not by_size:
+        return OUR_WORDS["damaged_found"].format(n=f"{n:,}", match="matches" if n == 1 else "match")
     return OUR_WORDS["damaged"].format(n=f"{n:,}", are="is" if n == 1 else "are", they="it is" if n == 1 else "they are",
                                        they2="it was" if n == 1 else "they were", them="it" if n == 1 else "them")
 
@@ -700,6 +748,7 @@ def finish_settle(studio):
     if not put_on_your_backups(studio):
         say(f"Report: {studio / 'report.html'}")
         sys.exit(1)
+    not_safe_after_all(studio)
     say(f"\nDone. Report: {studio / 'report.html'}")
 
 
@@ -1244,8 +1293,10 @@ def main():
             if verdict == "damaged":
                 # D8: its photos are all there, but some are not what was copied, and nobody saved them. Never
                 # called safe; nothing is copied unasked, and nothing is put in the card list.
-                say(damaged_words(detail))
+                say(damaged_words(detail, (held["root"], held["studio"]), a.source))
                 say("(To copy it again, run with --again.)")
+                if not a.check:
+                    run("report_page.py", held["studio"])       # the one on the drive may still say the card is safe (R1)
                 say(f"Report: {Path(held['studio']) / 'report.html'}")
                 sys.exit(0)
             if verdict == "gone":
@@ -1276,6 +1327,7 @@ def main():
                 sys.exit(0)
             # copied and verified, but the night did not finish (Claude's look, the sort, the report): pick it up there
             say(f"This card is already copied and verified, in {root}. Picking up where the backup left off.")
+            say_keep(held_studio)
             if a.check:
                 stop_without_pictures()
                 return
@@ -1293,6 +1345,7 @@ def main():
                 root, st = None, None
             if st is not None and (st / "settled.json").exists():
                 say(f"{SAYS['settled']}: the shoots are in {root}.")
+                say_keep(st)
                 catch_up(st, a.check)
                 if a.open:
                     open_report(st, st)
@@ -1320,6 +1373,7 @@ def main():
         if st is not None and not (st / "settled.json").exists():
             # D19: this very card's own backup, found by its name, that was cut off while it was being put away
             say(f"This card is already copied and verified, in {locate(st)[0]}. Picking up where the backup left off.")
+            say_keep(st)
             if a.check:
                 stop_without_pictures()
                 return
@@ -1344,9 +1398,9 @@ def main():
                 if a.again:
                     # they asked for a fresh copy, under a name they gave: that name is taken by the damaged one
                     say("STOP, before anything is copied:")
-                    say(f"  - {damaged_words(detail)} Give this copy its own name, like \"{a.name} 2\", and run it again.")
+                    say(f"  - {damaged_words(detail, (root, st), a.source)} Give this copy its own name, like \"{a.name} 2\", and run it again.")
                     sys.exit(2)
-                say(damaged_words(detail))
+                say(damaged_words(detail, (root, st), a.source))
                 say("(To copy it again, run with --again.)")
                 if a.open:
                     open_report(st, st)
@@ -1600,6 +1654,9 @@ def main():
     if any(g.get("clips") for g in groups) and this_computer.MAC and not clips.rotations_done(studio):
         say("3b. Turning sideways video clips upright in the backup")
         if run("clips.py", "rotate", session) != 0:
+            # as after the sort below: the report on the drive says the card is safe to format, and a clip's copy may just
+            # have been found not to be the card's. It is written again and says so (R2, v26 drive safety).
+            run("report_page.py", session)
             sys.exit(1)
 
     # 4. Claude's one look; or, with nobody looking, the shoots by time
@@ -1756,6 +1813,7 @@ def main():
     if not listed:
         say(f"Report: {studio / 'report.html'}")
         sys.exit(1)
+    not_safe_after_all(studio)
     say(f"\nDone. Report: {studio / 'report.html'}")
     # The report is not opened here: it is shown once, by Claude, when the first-look photos are in it
     # (Dustin, Oct 28: it opened early, twice, in two browsers). `night.py --open` shows it on request.

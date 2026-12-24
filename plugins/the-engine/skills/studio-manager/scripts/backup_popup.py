@@ -1104,6 +1104,7 @@ def job_view(rec=None):
         v["show"] = since is not None and since <= DONE_SHOWS_HOURS
         v["step"] = "done"
         checked = sample = unlisted = False
+        kept = ""
         records = _records(rec)
         if records is not None:
             try:
@@ -1121,8 +1122,9 @@ def job_view(rec=None):
                 unlisted = rec.get("unlisted") is True
             if unlisted:
                 checked, v["unlisted"] = False, True
-            elif checked and backup_job.damaged_in(records):        # T24: photos on the drive that may be damaged since
-                checked = False
+            else:                   # T24: photos on the drive that may be damaged since, or are not there any more
+                kept = backup_job.damaged_in(records)
+                checked = checked and not kept
         v["checked"], v["sample"] = checked, sample
         # The card that is in now is not the card this backup was made from (card 1 out, card 2 in: cameras give
         # every card the same name). Nothing here may read as "the card in the slot is safe to format": the box
@@ -1179,6 +1181,8 @@ def job_view(rec=None):
         elif unlisted:
             v.update(head=W("done_plain"), sub=backup_job.OUR_WORDS["unlisted_folder" if from_folder else "unlisted"],
                      link={"kind": "report", "words": W("see_report")}, backed="")
+        elif kept:
+            v.update(head=W("done_plain"), sub=kept, link={"kind": "report", "words": W("see_report")}, backed="")
         elif sample:
             v.update(head=W("done_plain"), sub=W("done_sample"), link={"kind": "report", "words": W("see_report")}, backed="")
         else:
@@ -1187,7 +1191,7 @@ def job_view(rec=None):
     # a backup that stopped: the job's own plain words, and what to do
     since = _hours_since(rec.get("finished") or rec.get("started"))
     v["show"] = since is None or since <= PROBLEM_SHOWS_HOURS
-    line = " ".join(str(rec.get("line") or "").split())[:300]
+    line = " ".join(str(rec.get("line") or "").split())[:500]
     # N7 (v26 drive safety): See the report only when a report is there to see. A backup stopped by an update
     # mid-run has records and no report; its card then has Try again alone.
     v.update(head=line or W("problem_head"), sub=W("problem_do"), sub_open=W("problem_do_open"), bad=True,
@@ -1196,6 +1200,8 @@ def job_view(rec=None):
         v.update(sub="", sub_open="", link=None)
     elif rec.get("damaged") is True:        # D8: its line says what to do; Try again would only say the same again
         v.update(sub="", sub_open="")
+    elif rec.get("gone") is True and _again_ask(rec) is not None:      # B1: its line says what Try again is for: a fresh copy
+        v.update(again=W("try_again"), sub="", sub_open="")
     elif _again_ask(rec) is not None:       # the page's own job: Try again starts the same backup again
         v.update(again=W("try_again"), sub=W("problem_again"), sub_open=W("problem_again"))
     return v

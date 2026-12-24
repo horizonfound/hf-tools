@@ -885,6 +885,13 @@ def _same_time(a, b):
     return d <= 14 * HOUR + TIME_SLACK and min(d % HOUR, HOUR - d % HOUR) <= TIME_SLACK
 
 
+def damaged_files(root, studio, card=None):
+    """The files changed_in_place counts as damaged, by the backup's own names for them. [] when it can't be told."""
+    keys = []
+    _changed_in_place(root, studio, card, keys)
+    return keys
+
+
 def changed_in_place(root, studio, card=None):
     """(D8) Of this backup's files that are where they belong on the photo drive at another size than the backup
     recorded: {"saved_again": how many the photographer has saved again since (the file's time changed, and to
@@ -895,6 +902,11 @@ def changed_in_place(root, studio, card=None):
     None when it can't be told: the list of files can't be read or is empty, a join or a rename is part way, a
     folder would not list, or a file's time says nothing because the backup's own finish is not on record. A look
     only: names, sizes and times; nothing is read or changed. A file that is not there at all is not_in_place's."""
+    return _changed_in_place(root, studio, card, [])
+
+
+def _changed_in_place(root, studio, card, bad):
+    """changed_in_place, with the damaged files' names added to `bad`."""
     root, studio = Path(root), Path(studio)
     try:
         manifest, _ = record_file.read(studio / "manifest.json")
@@ -960,16 +972,15 @@ def changed_in_place(root, studio, card=None):
             continue
         odd.append((key, st))
     for key, st in odd:
-        if st.st_size == 0:
-            out["damaged"] += 1
-        elif nobody_saved(st.st_mtime, on_record(key)):
-            out["damaged"] += 1
+        if st.st_size == 0 or nobody_saved(st.st_mtime, on_record(key)):
+            bad.append(key)
         elif finished is None:
             unsure = True
         elif st.st_mtime >= finished:
             out["saved_again"] += 1
         else:
-            out["damaged"] += 1
+            bad.append(key)
+    out["damaged"] = len(bad)
     if names.failed or (unsure and not out["damaged"]):
         return None
     return out
@@ -2155,13 +2166,25 @@ def cut_places(studio, rec, place):
     return lambda k, rel: moves.get(k, []) + [to + rel[len(was):] for was, to in folders if rel.startswith(was + "/")]
 
 
-def top_names(folder):
+def follow_open(studio):
+    """Is a follow (a rename or a join reaching the second drive) at work on this copy, or cut off part way? Then its
+    folders may have their new names before the copy's record says so."""
+    log = read_json(Path(studio) / FOLLOW_LOG)
+    runs = log.get("runs") if isinstance(log, dict) else None
+    return any(isinstance(r, dict) and not r.get("finished") for r in (runs if isinstance(runs, list) else []))
+
+
+def top_names(folder, changed=None):
     """The names in a folder at the top of a copy, as they compare on a drive (fold), or None when it would not list.
-    Remembered for a minute: Your backups asks for every row."""
+    Remembered for a minute: Your backups asks for every row. changed: for "is this name truly NOT there?", with when the
+    copy's own record last changed. A name on the remembered list was there, but one that is not may have been made since
+    (another card's copy, a rename), so the folder is listed again, unless that was done within the last few seconds and
+    after that change (forty rows of one drive are still one look)."""
     kept = _TOPS.get(str(folder))
-    if kept is None or time.monotonic() - kept[0] > QUICK_SECONDS:
-        got = this_computer.listing(folder)
-        kept = _TOPS[str(folder)] = (time.monotonic(), None if got is None else {fold(n) for n in got})
+    old = QUICK_SECONDS if changed is None else 5
+    if kept is None or time.monotonic() - kept[0] > old or (changed is not None and kept[2] - changed <= 3):
+        now, got = (time.monotonic(), time.time()), this_computer.listing(folder)
+        kept = _TOPS[str(folder)] = (now[0], None if got is None else {fold(n) for n in got}, now[1])
     return kept[1]
 
 
@@ -2229,7 +2252,9 @@ def look_at(studio, rec, manifest, quick=False):
        "nowhere": those of "gone" that are not on the photo drive either (not a fault of the copy),
        "other": its place on another drive of the same name, when it was looked for there (stand_in)}
     quick=True: only the copy's own top folders, from one listing of its place that is remembered for a minute
-    (Your backups asks this for every row): "gone" is then empty, and only "all" says that none of it is there."""
+    (Your backups asks this for every row). With all of them there that is the whole look, "gone" is empty and
+    nothing more is read. When one is missing the place is listed again now; with none of them there "all" says so, and with
+    only some of them gone the full look answers."""
     had, files = manifest.get("second"), manifest.get("files") or {}
     out = {"where": "out", "total": len(files), "gone": [], "resized": [], "unproved": [], "all": False, "place": None, "rec": None,
            "nowhere": [], "other": None}
@@ -2259,8 +2284,20 @@ def look_at(studio, rec, manifest, quick=False):
             if there is None:
                 return out
             tops = [str(f) for f in rec.get("folders") or []] or [MIRROR_RECORDS] if main else [Path(rec["to"]).name]
-            out.update({"where": "in", "all": not any(fold(t) in there for t in tops)})
-            return out
+            if not all(fold(t) in there for t in tops):     # never "not there" from a list made up to a minute ago
+                try:
+                    changed = os.stat(Path(studio) / RECORD).st_mtime
+                except OSError:
+                    changed = time.time()
+                there = top_names(place, changed)
+                if there is None:
+                    return out
+            here = [t for t in tops if fold(t) in there]
+            if len(here) == len(tops) or not here and not follow_open(studio):
+                out.update({"where": "in", "all": not here})
+                return out
+            # One of its folders is truly not there: the full look says what that means, as the report has it (a rename that
+            # is reaching this drive right now, a shoot they took off both drives, or files that are gone).
 
         dirs = {}
 
@@ -3338,8 +3375,8 @@ def status(studio, quick=False, manifest=None):
     Another drive of the same name plugged in in its place (which is what an erased drive looks like) is "lost": "all"
     too, and "line" says both ways on. Photos they took off both drives are no fault of the copy: "done", and "line" says so.
     quick=True (Your backups, for every row; ask it only of a backup whose list says it has a second copy): one
-    listing of the place the copy is in, remembered for a minute, instead of every file's name and size, so
-    "some" is never answered; "behind" and "catch" are not worked out. manifest: the backup's own list, when the
+    listing of the place the copy is in, remembered for a minute, instead of every file's name and size (those only
+    when one of the copy's own folders is not there); "behind" and "catch" are not worked out. manifest: the backup's own list, when the
     caller has already read it (then it is not read again).
     behind: the line to show when the copy still has the folders and names from before a rename or a join (its
     drive was not plugged in, another copy was being made, a follow was cut off, or something was in the way); ""

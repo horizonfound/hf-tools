@@ -816,17 +816,17 @@ def settled_notes(studio):
 
 
 def damage_line(studio):
-    """The line about copies on the drive that no longer match what came off the card, found while the shoots were
-    being put away; "" on an ordinary backup. While it stands nothing is called verified or safe to format."""
-    notes = settled_notes(studio)
-    return str((notes.get("words") or [""])[-1]) if notes.get("damaged") else ""
+    """The line about copies on the drive that no longer match what came off the card, or are not there any more, found by one
+    of the Assistant's own steps (settle.keep_card, the one place that answers it); "" on an ordinary backup. While it
+    stands nothing is called verified or safe to format."""
+    return str(settled_notes(studio).get("keep") or "")
 
 
 def changed_notes(studio):
     """The quiet lines of a settle that was cut off and finished later: files deleted, moved or edited since (T24)."""
     notes = settled_notes(studio)
     words = [str(w).strip() for w in notes.get("words") or []]
-    if notes.get("damaged"):
+    if notes.get("keep"):
         words = words[:-1]
     out = []
     for w in words:

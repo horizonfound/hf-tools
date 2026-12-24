@@ -38,6 +38,8 @@ QUIET = ("The card isn't answering, so I can't eject it. Nothing of mine is usin
 NOT_A_CARD = "That isn't a memory card, so I won't eject it."
 NOT_SAFE = ("This card isn't backed up yet, so I won't eject it on my own. Say \"backup now\" first, "
             "or eject it yourself in {files}.")
+GONE = ("Some of this card's photos are no longer on your drive, so I won't eject it on my own. If you took them out "
+        "yourself, eject the card in {files}. If not, say \"backup now\" and I'll copy it again.")   # ours, a draft (B3)
 COPYING = "A second copy is still being made from this card. It won't be long."   # ours, a draft (Nov 19)
 ON_A_PC = ("I can't eject a card on a PC yet. Click the small USB icon by the clock at the bottom right, "
            "then pick the card. When it says it is safe, pull it out and put the next one in.")
@@ -67,7 +69,7 @@ def backed_up(path):
     """True when the card ledger holds a finished backup of this very card (same files, same sizes): every file
     copied and checked, and no problems on record. Never for a card that can't be listed whole right now, or one
     whose backup could not read a folder on it (D6, v26 drive safety), or one whose copies on the drive are known to be
-    damaged by now (D8: night.held_backup, a look at names, sizes and times)."""
+    damaged by now or are not there any more (D8, B3: night.held_backup, a look at names, sizes and times)."""
     try:
         fp, held = cards.check(path)
         if not held or (fp or {}).get("partial"):
@@ -81,8 +83,19 @@ def backed_up(path):
             return False
         import night
         look = getattr(night, "held_backup", None)
-        return not (look and look(held["root"], held["studio"], card=path)[0] == "damaged")
+        return not (look and look(held["root"], held["studio"], card=path)[0] in ("damaged", "gone"))
     except (Exception, SystemExit):  # noqa: BLE001  (anything unreadable means "not known to be safe")
+        return False
+
+
+def photos_gone(path):
+    """True when the card was backed up and some of that backup's photos are not on the drive any more (B3): then it is
+    not ejected either, in words of its own."""
+    try:
+        import night
+        _, held = cards.check(path)
+        return bool(held) and night.held_backup(held["root"], held["studio"], card=path)[0] == "gone"
+    except (Exception, SystemExit):  # noqa: BLE001  (it can't be told: the general line)
         return False
 
 
@@ -129,7 +142,7 @@ def eject(path):
     if not is_card(path):
         return 2, NOT_A_CARD
     if not backed_up(path):
-        return 2, words(NOT_SAFE)
+        return 2, words(GONE if photos_gone(path) else NOT_SAFE)
     if copying_from(path):
         return 2, COPYING
     ok, said = let_go(path)

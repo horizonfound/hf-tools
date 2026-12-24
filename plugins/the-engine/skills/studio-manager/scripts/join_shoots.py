@@ -1109,6 +1109,18 @@ def still_standing(entry):
                                  files=", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else ""))
 
 
+def unproved(studio):
+    """How many files the newest finished join could not prove at its end (they are not the files the backup took, or not
+    there): for the page's line. 0 when none, or when it can't be told."""
+    try:
+        joins = [e for e in (the_log(studio) or {}).get("joins") or [] if isinstance(e, dict)]
+    except (Stop, OSError, AttributeError):
+        return 0
+    if not joins or not joins[-1].get("finished"):
+        return 0
+    return len({str(q) for q in joins[-1].get("problems") or []})
+
+
 def not_saved(e, midway=True):
     """T19: the drive would not take the join's own notes (full, or pulled): said in plain words, never a Python error.
     Whatever moved is where the last saved notes and the drive say, and the next run finishes it."""

@@ -549,10 +549,11 @@ def _note_of(s):
 
 def _quick_look(studio):
     """D2 (v26 drive safety). The second copy's line when it was made and is not whole any more (second_copy.status says
-    "lost": its drive is plugged in and none of the copy is there, or a file of it was never proved after a rename); ""
+    "lost": its drive is plugged in and one of its folders is not there, or a file of it was never proved after a rename); ""
     otherwise (it is there, its drive is not plugged in, or it can't be told: "Two copies", as before). Only the QUICK
     look is ever asked (the copy's own top folders), and its answer is kept for a minute, as long as the backup's own
-    list and the copy's own record have not changed: this page asks about every backup there is, on every load."""
+    list and the copy's own record have not changed: this page asks about every backup there is, on every load. A line
+    that says the copy is gone is never kept: the next load looks again."""
     def version(name):
         try:
             st = os.stat(Path(studio) / name)
@@ -566,7 +567,10 @@ def _quick_look(studio):
     if len(_QUICK) > 2000:
         _QUICK.clear()
     line = _ask_quick(studio)
-    _QUICK[k] = (time.monotonic(), line)
+    if line:
+        _QUICK.pop(k, None)
+    else:
+        _QUICK[k] = (time.monotonic(), line)
     return line
 
 
@@ -591,7 +595,7 @@ def look_again(groups, second=True):
     """What home_base.backups() does not say about a backup whose records it could read, put on it for rows(): "unlisted", our
     line, when part of the card would not list (D6: its photos were never copied), and "second_gone", the second
     copy's own line, when the copy is no longer on its drive (D2; second=False leaves that look out). A backup
-    whose photos on the drive may be damaged since (T24: backup_job.damaged_in) needs a look, never "checked".
+    whose photos on the drive may be damaged or gone since (T24: backup_job.damaged_in) needs a look, never "checked".
     Anything that can't be told is left as it is."""
     import backup_job
     import edit_queue

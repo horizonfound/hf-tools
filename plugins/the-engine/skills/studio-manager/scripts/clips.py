@@ -597,6 +597,10 @@ OUR_WORDS = {
 LINK_WHY = "it is a link to a file kept somewhere else, so it is left as it is"
 SIZE_WHY = "not the size the backup recorded, so nothing in it was changed"
 TURN_WHY = "the rest of the file does not match the backup's record, so nothing in it was changed"
+PLAN_SIZE_WHY = "not the size the backup recorded, so it is left as it is"
+HALF_WHY = "the drive did not keep what was written, and the clip could not be put back as it was"
+# The reasons that mean the copy on the drive is not the file the backup checked: the card is kept (settle.keep_card asks)
+NOT_THE_COPY = (SIZE_WHY, TURN_WHY, PLAN_SIZE_WHY, HALF_WHY)
 UNDO_WHY = "it is no longer the clip the backup turned, so nothing in it was changed"
 NOTE_WHY = "its orientation note was changed by something else since the backup, so nothing in it was changed"
 GONE_WHY = "it is no longer in the backup's folder"
@@ -995,7 +999,7 @@ def _plan(night, known=None):
         except OSError:
             size = None
         if rec.get("size") is not None and size != rec.get("size"):
-            entry.update(status="left", why="not the size the backup recorded, so it is left as it is")
+            entry.update(status="left", why=PLAN_SIZE_WHY)
             plan.append(entry)
             continue
         try:
@@ -1457,7 +1461,7 @@ def _apply(night, dry_run, undo, only, known=None, begun=None):
             return 1
 
         def half_written(t=t):
-            t.update(status="written", problem="the drive did not keep what was written, and the clip could not be put back as it was")
+            t.update(status="written", problem=HALF_WHY)
             print(f"PROBLEM: {name_of(t)}: {t['problem']}")
             return 1
 
