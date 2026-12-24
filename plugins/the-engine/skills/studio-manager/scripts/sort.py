@@ -338,6 +338,14 @@ def as_planned_before(session, plan, before):
     return changed, None
 
 
+def on_the_card(m):
+    """The place on the card that a move is about, spelled as the backup's list of files has it. T15: on a drive that
+    spells an accent its own way that is not how the drive spells it ("from"), and then the move says so ("listed").
+    This is what the index keeps as a photo's "original": a rename, a join, a second copy and "is it still there?"
+    all look the photo up in the list of files by it, letter for letter."""
+    return m.get("listed") or m.get("from")
+
+
 def make_plan(session, studio, as_started=None):
     manifest = load(studio, "manifest.json")
     index = load(studio, "index.json")
@@ -413,14 +421,16 @@ def make_plan(session, studio, as_started=None):
                 key = name_key(b.as_posix()) if keep_names else text_key(b)
                 if key in used_dest:
                     sys.exit(f"STOP: two files would land on {b}. Nothing sorted.")
-                rec = files.get(listed(a.as_posix()))
+                card_way = listed(a.as_posix())
+                rec = files.get(card_way)
                 if not rec or not rec.get("sha256"):
                     # no verified record means we could not prove the move safe afterwards: refuse
                     sys.exit(f"STOP: {a} has no verified record in the backup manifest. Nothing sorted.")
                 used_dest.add(key)
                 planned_from.add(a.as_posix())
                 moves.append({"from": a.as_posix(), "to": b.as_posix(), "shoot": s["id"], "name": name,
-                              "sha256": rec["sha256"], "size": rec.get("size"), **({"same_name": True} if clash else {})})
+                              "sha256": rec["sha256"], "size": rec.get("size"), **({"same_name": True} if clash else {}),
+                              **({"listed": card_way} if card_way != a.as_posix() else {})})
     planned = {m["from"] for m in moves}
     planned_listed = planned | {listed(f) for f in planned}     # (T15) ... under the list of files' own spelling too
     # untouched: files still sitting at their card path (housekeeping, undated), not the ones already sorted
@@ -518,7 +528,7 @@ def log_agrees(session, studio, log):
             return False
         if a == b:
             return False
-        made.setdefault(m["from"], m["to"])
+        made.setdefault(on_the_card(m), m["to"])
     try:
         photos = record_file.read(studio / "index.json", prev=False)[0] or {}
     except record_file.Unreadable:
@@ -689,8 +699,8 @@ def carried_over(session, studio, plan, log_path, before=None):
         frm, to = m.get("from"), m.get("to")
         if not frm or not to or frm in planned:
             continue
-        sidecar = Path(frm).suffix.lower() == ".xmp" and Path(frm).with_suffix("").as_posix() in stems
-        if now.get(frm) == to or sidecar:
+        sidecar = Path(frm).suffix.lower() == ".xmp" and Path(on_the_card(m)).with_suffix("").as_posix() in stems
+        if now.get(on_the_card(m)) == to or sidecar:
             out.append(dict(m, already=True))
     return out
 
@@ -854,6 +864,7 @@ def main():
                     continue
                 if not (session / rel).exists() and (studio / "from-the-card" / rel).exists():
                     aside.append({"from": rel, "to": (studio / "from-the-card" / rel).relative_to(session).as_posix()})
+        from settle import rmdir_any_spelling
         try:
             for rel in plan["untouched"]:
                 src, dst = session / rel, studio / "from-the-card" / rel
@@ -882,7 +893,7 @@ def main():
                             move(x, dst)        # (T2) Finder's own note can be locked too
                             aside.append({"from": rel.as_posix(), "to": dst.relative_to(session).as_posix()})
                 try:
-                    this_computer.rmdir(d)
+                    rmdir_any_spelling(d)       # (T15) an accented one too, on exFAT
                 except this_computer.HeldOpen:
                     raise  # on a PC a folder window can hold an empty folder: stop and say so, never leave it quietly
                 except OSError:
@@ -954,10 +965,11 @@ def main():
             say(f"  - {p}")
         sys.exit(1)
     new_path = {m["from"]: m["to"] for m in plan["moves"]}
+    card_way = {m["from"]: on_the_card(m) for m in plan["moves"]}       # (T15) the same place, but for an accent on some drives
     index = load(studio, "index.json")
     for p in index["photos"]:
         if p["file"] in new_path:
-            p["original"] = p["file"]
+            p["original"] = card_way[p["file"]]
             p["file"] = new_path[p["file"]]
     write_whole(studio / "index.json", index)
     _stop_for_tests("after-index")
