@@ -75,6 +75,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 from datetime import datetime
@@ -140,6 +141,12 @@ OUR_WORDS = {
                    "that's finished the second copy can be made."),
     "mid_join": ("Shoots in this backup are part way through being put in one folder. Tell the Assistant, and once "
                  "that's finished the second copy can be made."),
+    # D12: a rename that is finished, and a file of it that still can't be matched with the backup
+    "rename_stands": ("After a rename, {n} file{s} in this backup could not be matched with the backup, so I won't make a "
+                      "second copy yet. Tell the Assistant and it will take a look."),
+    # T19: the backup's own notes (its list of files, where its photos are, its renames) are there and can't be read
+    "notes_unreadable": ("I can't read this backup's own notes right now, so I haven't copied anything. Try again in a "
+                         "moment. If I say this again, tell the Assistant."),
     "has_one": "This backup already has a second copy, on {drive}. Nothing to do.",
     "has_one_elsewhere": "This backup already has a second copy, on {drive}. I keep one second copy of a backup.",
     "busy": "A second copy is already being made. One at a time: try again when it's done.",
@@ -192,6 +199,7 @@ OUR_WORDS = {
     "follow_gone": "{n} file{s} of the copy {are} not where {they} {were} left.",
     "follow_unproved": "{n} file{s} could not be proved the same after the move.",
     "follow_cant": "something unexpected stopped it.",
+    "follow_notes": "I can't read this backup's own notes right now.",
     # ---- drive safety, Dec 23 (all ours, all drafts)
     # T38: the copy's own record is there and can't be read, and neither can the version before or the second
     # drive's own copy of it. Nothing is written.
@@ -310,6 +318,35 @@ def read_json(path, default=None):
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return default
+
+
+def read_back(path, default=None, wait=1.0):
+    """(T19) A record of the backup's own that another script saves whole, with the version before beside it: that one when
+    the record itself can't be read; `default` when neither can. Only for looking: never for what is saved back."""
+    try:
+        got, _ = record_file.read(path, missing=default, wait=wait)
+        return got
+    except OSError:
+        return default
+
+
+def notes_readable(studio):
+    """(T19) Can the backup's list of files, its list of where each photo is, and the sort's log be read? False when one is
+    there and can't be. Then "that photo is nowhere" and "every name is in line" are guesses, and neither is said."""
+    return not any(record_file.cant_read(record_file.look(Path(studio) / name)[0])
+                   for name in ("manifest.json", "index.json", "sort-log.json"))
+
+
+def save_list(mpath, m):
+    """Save the backup's own list of files (manifest.json). Since Dec 23 the backup keeps the version before beside it
+    (manifest.prev.json), and that one stands in for a damaged list: where there is one, it is brought along (saved
+    twice, so it says the same), or it would go on naming a second copy that is gone, or none where one is made. A
+    backup from before then has no such file, and gets none here."""
+    if record_file.prev_path(mpath).exists():
+        write_whole(mpath, m, prev=True)
+        write_whole(mpath, m, prev=True)
+    else:
+        write_whole(mpath, m)
 
 
 # ---------------------------------------------------------------- the copy's own record (second-copy.json)
@@ -566,6 +603,23 @@ def missed(studio):
 
 # ---------------------------------------------------------------- where each file is on their drive now
 
+def as_listed(keys):
+    """(T15) A function from a place as another record spells it to the backup's list of files' own spelling of it: as it is
+    when it is on the list; else the one entry that is the same name with its accents spelled another way
+    (this_computer.name_key; the sort and the settle look names up the same way). Never one of two."""
+    keys, spelled = set(keys), {}
+
+    def one(rel):
+        if not keys or not rel or rel in keys:
+            return rel
+        if not spelled:
+            for k in keys:
+                spelled.setdefault(this_computer.name_key(k), []).append(k)
+        same = spelled.get(this_computer.name_key(rel)) or []
+        return same[0] if len(same) == 1 else rel
+    return one
+
+
 def drive_places(root, studio, keys=()):
     """card path -> the places, relative to root, that file may be at now, likeliest first: where the index
     says the photo is (the sort, a rename and the settle are all followed there), where the sort and rename
@@ -575,8 +629,10 @@ def drive_places(root, studio, keys=()):
     an older log entry may by now name a place another shoot's sidecar has taken. The set-aside leftovers are
     looked for by the caller, in the records. A wrong guess can never copy wrong bytes (every file is checked
     against the backup's hash), but in a copy that looks like the photo drive the place also decides the NAME the
-    copy gets, so when more than one place fits, on_main() takes the one whose hash is this file's."""
-    places = {}
+    copy gets, so when more than one place fits, on_main() takes the one whose hash is this file's.
+    With `keys`, a photo whose name the drive spells another way than the card did (T15: an accent, on a Mac OS Extended
+    drive) is put under the list of files' own spelling."""
+    places, listed = {}, as_listed(keys)
 
     def add(key, rel):
         if key and rel:
@@ -585,13 +641,14 @@ def drive_places(root, studio, keys=()):
             if rel not in got:
                 got.append(rel)
 
-    for p in (read_json(studio / "index.json", {}) or {}).get("photos", []):
-        add(p.get("original") or p.get("file"), p.get("file"))
+    photos = (read_back(studio / "index.json", {}) or {}).get("photos", [])
+    for p in photos:
+        add(listed(p.get("original") or p.get("file")), p.get("file"))
     now = {}
-    for m in (read_json(studio / "sort-log.json", {}) or {}).get("moves", []):
+    for m in (read_back(studio / "sort-log.json", {}) or {}).get("moves", []):
         if m.get("from") and m.get("to"):
-            now[m["from"]] = m["to"]
-    for entry in (read_json(studio / "rename-log.json", {}) or {}).get("renames", []):
+            now[listed(m["from"])] = m["to"]
+    for entry in ((_logs(studio) or ({}, {}))[0]).get("renames") or []:
         step = {m.get("from"): m.get("to") for m in entry.get("moves", []) if m.get("from") and m.get("to")}
         for key, at in list(now.items()):
             if at in step:
@@ -599,8 +656,8 @@ def drive_places(root, studio, keys=()):
     for key, at in now.items():
         add(key, at)
     if keys:
-        beside = {Path(p["original"]).with_suffix("").as_posix(): p["file"]
-                  for p in (read_json(studio / "index.json", {}) or {}).get("photos", []) if p.get("original") and p.get("file")}
+        beside = {Path(listed(p["original"])).with_suffix("").as_posix(): p["file"]
+                  for p in photos if p.get("original") and p.get("file")}
         for key in keys:
             photo = beside.get(Path(key).with_suffix("").as_posix())
             if photo and Path(key).suffix.lower() == ".xmp":
@@ -698,23 +755,43 @@ def on_main(key, entry, view):
     return None
 
 
+def _logs(studio):
+    """(the backup's list of renames, its join log), each {} when there is none, read the way their own scripts read them
+    (rename_shoot.the_log, join_shoots.the_log): a list that can't be read, or is gone beside a version before, is
+    that version only when it agrees with the drive. None when either can't be told right now. Only looks."""
+    studio = Path(studio)
+    if not any(p.exists() for n in ("rename-log.json", "join-log.json")
+               for p in (studio / n, record_file.prev_path(studio / n))):
+        return {}, {}
+    try:
+        import join_shoots
+        import rename_shoot
+        try:
+            root = locate(studio)[0]
+        except (OSError, SystemExit):
+            root = None
+        return (rename_shoot.the_log(studio, root, look_only=True) or {}, join_shoots.the_log(studio, root, look_only=True) or {})
+    except (Exception, SystemExit):  # noqa: BLE001  (join_shoots.Stop, rename_shoot.LogUnreadable: can't be read)
+        return None
+
+
 def _log_state(studio):
     """Can the backup's own rename and join logs be read? False when one is there and can't be (T34)."""
-    for name in ("rename-log.json", "join-log.json"):
-        if record_file.cant_read(record_file.look(Path(studio) / name)[0]):
-            return False
-    return True
+    return _logs(studio) is not None
 
 
 def join_in_hand(studio):
     """True when a join or a rename of this backup is under way right now, or was cut off and has not been finished
     (join_shoots.half_done reads both logs, written before the first file moves); else False. Never raises. While
-    it is True the photos are part way between two places: nobody may conclude that they are gone (T34)."""
+    it is True the photos are part way between two places: nobody may conclude that they are gone (T34).
+    False too when a log can't be read just now (half_done says "stuck" of that as well): that is "can't tell",
+    never "a join has to finish first", and not_in_place and changed_in_place answer None for it when it matters."""
     try:
-        _log_state(studio)          # (a log being written this instant is given a moment to be whole again)
+        if not _log_state(studio):
+            return False
         import join_shoots
         return join_shoots.half_done(studio) is not None
-    except Exception:  # noqa: BLE001  (not_in_place says "can't tell" for logs that can't be read)
+    except (Exception, SystemExit):  # noqa: BLE001  (not_in_place says "can't tell" for logs that can't be read)
         return False
 
 
@@ -729,8 +806,7 @@ def _part_way(studio):
         got = steps.setdefault(was, [])
         got += [x for x in now if x != was and x not in got]
 
-    for name, rows in (("rename-log.json", "renames"), ("join-log.json", "joins")):
-        log = read_json(Path(studio) / name, {}) or {}
+    for log, rows in zip(_logs(studio) or ({}, {}), ("renames", "joins")):
         for e in (log.get(rows) if isinstance(log, dict) and isinstance(log.get(rows), list) else []):
             if not isinstance(e, dict):
                 continue
@@ -758,7 +834,8 @@ def not_in_place(root, studio):
     folders had been moved away by hand, and the card was called safe to format with no photo looked for).
 
     None when it can't be told (T34): the backup's list of files can't be read or is empty, or files seem gone
-    and the log of a rename or a join, which would say where they went, can't be read. Never (0, 0) for that: "I
+    and a record that would say where they went (a rename's or a join's log, the list of where each photo is, the
+    sort's log) can't be read. Never (0, 0) for that: "I
     can't tell" is neither "all there" nor "gone". While a join or a rename is in hand (join_in_hand), a file
     that is half way is looked for at its old place, on the way, and at its new one, so it is never counted gone."""
     root, studio = Path(root), Path(studio)
@@ -786,7 +863,7 @@ def not_in_place(root, studio):
 
     gone = missing(files)
     if gone:
-        if not _log_state(studio):
+        if not _log_state(studio) or not notes_readable(studio):
             return None
         gone = missing(gone)        # once more, by the records as they are now: a rename or a join may have moved on meanwhile
     return len(gone), len(files)
@@ -832,16 +909,17 @@ def changed_in_place(root, studio, card=None):
     except OSError:
         return None
     files = (manifest or {}).get("files")
-    if not isinstance(files, dict) or not files or not _log_state(studio) or join_in_hand(studio):
+    if not isinstance(files, dict) or not files or not _log_state(studio) or join_in_hand(studio) or not notes_readable(studio):
         return None
     try:
         finished = datetime.fromisoformat(str(manifest.get("finished"))).timestamp()
     except (ValueError, OverflowError, OSError):
         finished = None
+    listed = as_listed(files)
     copied = {}             # the time each file had when the sort moved it (its copy still had the card's)
-    for m in (read_json(studio / "sort-log.json", {}) or {}).get("moves", []):
+    for m in (read_back(studio / "sort-log.json", {}) or {}).get("moves", []):
         if isinstance(m, dict) and isinstance(m.get("ident"), list) and len(m["ident"]) == 3:
-            copied[m.get("from")] = m["ident"][2] / 1e9
+            copied[listed(m.get("from"))] = m["ident"][2] / 1e9
     view, names = main_view(root, studio, list(files)), Names()
     out, unsure = {"saved_again": 0, "damaged": 0}, False
     odd, whole_hours = [], {}       # the files at another size; how many whole hours off this drive's good files read
@@ -1004,21 +1082,20 @@ def proved(path, ident, entry):
         return False
     if ident and ident[0] and [st.st_ino, st.st_size, st.st_mtime_ns] == list(ident):
         return True
-    want = entry.get("sha256")
     try:
-        return bool(want) and st.st_size == entry.get("size") and backup.sha256_of(path) == want
+        return st.st_size == entry.get("size") and backup.sha256_of(path) in hashes_of(entry)
     except OSError:
         return False
 
 
 def reads_as(path, entry):
     """Does the file at path, read in full, hold what the backup recorded? True or False; None when it could not
-    be read (which says nothing about what is in it)."""
-    want = entry.get("sha256")
+    be read (which says nothing about what is in it). A video clip the backup turned upright after this copy was made is
+    still the card's own clip here, sideways: right, never damaged (hashes_of)."""
     try:
         if os.stat(path).st_size != entry.get("size"):
             return False
-        return bool(want) and backup.sha256_of(path) == want
+        return backup.sha256_of(path) in hashes_of(entry)
     except OSError:
         return None
 
@@ -1050,12 +1127,25 @@ def same_ident(path, ident):
 
 
 def same_hash(path, entry):
-    """Is the file at path, read in full, the one the backup recorded?"""
-    want = entry.get("sha256")
+    """Is the file at path, read in full, the one the backup recorded (a clip turned upright since: either way up)?"""
     try:
-        return bool(want) and os.stat(path).st_size == entry.get("size") and backup.sha256_of(path) == want
+        return os.stat(path).st_size == entry.get("size") and backup.sha256_of(path) in hashes_of(entry)
     except OSError:
         return False
+
+
+def unlocked(do, src):
+    """(T2) Do a move of one of this copy's own files. A copy made before Dec 23 took a photo's Protect mark along, and a
+    Mac will not rename a locked file: every follow then stopped there for good. When the drive refuses and the file
+    carries that mark, the mark comes off this copy and the move is tried once more (as the sort does)."""
+    try:
+        return do()
+    except (this_computer.HeldOpen, FileExistsError):
+        raise
+    except PermissionError:
+        if not this_computer.clear_lock_mark(src):
+            raise
+    return do()
 
 
 def place_key(rel):
@@ -1245,6 +1335,11 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
 
     if not names.answering(place):
         return dropped()
+    if not notes_readable(studio):
+        # (T19) where the photos are now can't be read: with no names to compare, "the same folders and names again" would
+        # be said of a copy that is behind. Nothing is moved and nothing is written.
+        out["problems"] = [OUR_WORDS["follow_notes"]]
+        return out
 
     # A copy killed in the moment between a file landing under its name and the record hearing of it: the note
     # written before that file's first byte says which file and where. When it is there, in one of this copy's
@@ -1593,11 +1688,11 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
         if os.stat(src).st_dev != os.stat(dst.parent).st_dev:
             raise OSError("the place it should go is on another drive")     # never a copy-and-delete
         if twin:
-            this_computer.rename(src, dst)          # only the capital letters change
+            unlocked(lambda: this_computer.rename(src, dst), src)          # only the capital letters change
         elif linked:
-            if not this_computer.drop_old_name(src, dst):
+            if not unlocked(lambda: this_computer.drop_old_name(src, dst), src):
                 return None
-        elif not this_computer.rename_new(src, dst):
+        elif not unlocked(lambda: this_computer.rename_new(src, dst), src):
             return None                 # a name that appeared since the look: never taken over
         names.moved(src, dst)
         recs[k]["at"] = dst_rel
@@ -1634,7 +1729,10 @@ def align(place, mirror_name, view, studio, rec, files, save, was=None):
                     n, via = 0, None
                     while via is None or names.has(place / via) is not None:
                         n += 1
-                        via = (Path(at(m["key"])).parent / f".{src.name}.{n}{MOVING}").as_posix()
+                        via = f".{src.name}.{n}{MOVING}"
+                        if len(via.encode("utf-8")) > 250:      # (N5: a very long name leaves no room for more)
+                            via = f".{backup.short_scratch(src).stem}.{n}{MOVING}"
+                        via = (Path(at(m["key"])).parent / via).as_posix()
                     m["via"] = via
                     write_whole(log_path, log)
                     if one(m, via) is None:
@@ -1940,12 +2038,12 @@ def follow_all():
     copy to end, something was in the way, or a follow was cut off): followed now, when that drive is in. Quiet,
     never raises. Returns how many were brought in line."""
     n = 0
-    try:
-        sessions = [s.get("folder") for entry in (cards.load().get("cards") or {}).values()
+    try:        # (T6: a backup whose drive is plugged in under another name today is found there)
+        sessions = [cards.folder_today(s) for entry in (cards.load().get("cards") or {}).values()
                     for s in (entry.get("sessions") or []) if isinstance(s, dict) and s.get("folder")]
     except (Exception, SystemExit):  # noqa: BLE001
         return 0
-    for folder in sessions:
+    for folder in dict.fromkeys(x for x in sessions if x):
         try:
             _, studio = locate(folder)
             rec, how = read_record(studio, wait=0.3)
@@ -1999,6 +2097,19 @@ def gate(studio):
         return None
     except (Exception, SystemExit):  # noqa: BLE001
         return why
+
+
+def stands(studio):
+    """(D12) The line when a rename is in the way that is finished, not part way: a file of it still can't be matched with
+    the backup. "" when one really is part way, or that can't be told."""
+    try:
+        import rename_shoot
+        rows = rename_shoot.standing(studio)
+        if not rows or any(x.get("unreadable") for x in rows) or join_in_hand(studio) or not _log_state(studio):
+            return ""
+        return OUR_WORDS["rename_stands"].format(**plural(len(rows)))
+    except (Exception, SystemExit):  # noqa: BLE001
+        return ""
 
 
 class Refused(Exception):
@@ -2120,8 +2231,7 @@ def on_neither(studio, keys, files):
         return []
     try:
         root, studio = locate(studio)
-        if (not Path(root).is_dir() or record_file.look(Path(studio) / "index.json")[0] != "ok"
-                or record_file.cant_read(record_file.look(Path(studio) / "sort-log.json")[0])
+        if (not Path(root).is_dir() or record_file.look(Path(studio) / "index.json")[0] != "ok" or not notes_readable(studio)
                 or not _log_state(studio) or join_in_hand(studio)):
             return []
         view = main_view(root, studio, list(files))
@@ -2296,7 +2406,7 @@ def forget_made(studio):
         m.pop(name, None)
     for e in m["files"].values():
         e.pop("second", None)
-    write_whole(mpath, m)
+    save_list(mpath, m)
 
 
 def hashes_of(entry):
@@ -2399,11 +2509,15 @@ def preflight(arg, to, replace_lost=False, asked=False):
         # a copy that looks like the shoots needs the shoots: sorted, checked, and no rename half done
         try:
             why = gate(studio)
+            if not notes_readable(studio):
+                why = "unreadable"
         except (OSError, ValueError):
             why = "unreadable"
+        if why == "unreadable":         # (T19) there, and it can't be read: never "not sorted yet"
+            raise Refused("notes_unreadable", OUR_WORDS["notes_unreadable"])
         if why:
             key = "mid_rename" if "rename" in why else "mid_join" if "join" in why else "unsorted"
-            raise Refused(key, OUR_WORDS[key])
+            raise Refused(key, (stands(studio) if key == "mid_rename" else "") or OUR_WORDS[key])
     # never onto the card, never inside the backup, never onto the drive the photos are on
     card = Path(manifest["source"]) if manifest.get("source") else None
     card_in = False
@@ -2513,7 +2627,7 @@ def preflight(arg, to, replace_lost=False, asked=False):
         if main:
             edited = [k for k, e in files.items() if not there(k, e) and k in where_to and where_to[k][1]["changed"]]
         else:
-            places = drive_places(root, studio)
+            places = drive_places(root, studio, files)
             edited = [k for k, e in files.items()
                       if k not in in_copy and not (rec_ok(studio, second, k, e))
                       and find_on_drive(k, e.get("size"), root, studio, places) is None
@@ -2568,7 +2682,8 @@ def set_aside_failed(dst, aside, rel):
         if os.stat(dst).st_dev != os.stat(target.parent).st_dev:
             return False                    # never a copy-and-delete
         for n in range(1, 100):
-            if this_computer.rename_new(dst, target if n == 1 else target.with_name(f"{target.name}.{n}")):
+            to = target if n == 1 else target.with_name(f"{target.name}.{n}")
+            if unlocked(lambda: this_computer.rename_new(dst, to), dst):
                 return True
     except OSError:
         pass
@@ -2579,10 +2694,54 @@ def set_aside_unchecked(dst):
     """A copy that did not pass its check never stays under the photo's name on the second drive: it goes
     back to the unfinished name it was written under (which every later attempt writes afresh, and which no
     backup ever counts as a file). Our own just-written copy only; nothing of theirs is ever moved."""
-    try:
-        this_computer.replace(dst, dst.with_name(dst.name + ".studio-partial"))
-    except OSError:
-        pass
+    for to in (dst.with_name(dst.name + ".studio-partial"), backup.short_scratch(dst)):     # (N5: the photo's own name may
+        try:                                                    # leave no room for that ending; the copy's short name then)
+            this_computer.replace(dst, to)
+            return
+        except OSError:
+            continue
+
+
+MOVING_SECONDS = 120.0       # one file taking longer than this has its progress said, and again each time as long passes
+
+
+class moving:
+    """(T4) While one very large file is being copied and read back, neither the record nor the output moves, and the page's
+    job, which stops a second copy that says nothing for ten minutes, stopped it half way through a good copy. So a
+    line is said every MOVING_SECONDS, and only when bytes really moved since the last one: a drive that has stopped
+    answering stays silent, as before. A file that is done sooner says nothing."""
+    def __init__(self, dst):
+        self.dst, self.beats, self.over = Path(dst), 0, threading.Event()
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+
+    def beat(self):
+        self.beats += 1
+
+    def far(self):
+        size = 0
+        for p in (self.dst.with_name(self.dst.name + ".studio-partial"), backup.short_scratch(self.dst)):
+            try:
+                size = max(size, os.stat(p).st_size)
+            except OSError:
+                pass
+        return size, self.beats
+
+    def watch(self):
+        was = self.far()
+        while not self.over.wait(MOVING_SECONDS):
+            now = self.far()
+            if now != was:
+                was = now
+                say(f"  second copy: still on a large file ({'checking it' if now[1] else 'copying it'})")
+
+    def __enter__(self):
+        self.thread.start()
+        return self.beat
+
+    def __exit__(self, *_):
+        self.over.set()
+        self.thread.join(5)
+        return False
 
 
 def copy_all(plan, always=False):
@@ -2602,7 +2761,7 @@ def copy_all(plan, always=False):
         if not nowhere(where["view"], key):
             return False
         if hand[0] is None:
-            hand[0] = join_in_hand(where["studio"])
+            hand[0] = not _log_state(where["studio"]) or not notes_readable(where["studio"]) or join_in_hand(where["studio"])
         return not hand[0]
 
     hand = [None]
@@ -2736,7 +2895,7 @@ def copy_all(plan, always=False):
             relocate()
         save_record(where["studio"], rec, rest=rest, firm=firm)
 
-    def still_right(kept, entry):
+    def still_right(kept, entry, there=False):
         """(D15) Does a file recorded as checked by a run that did not end cleanly still read, in full, as the
         backup's? The page is told how far the checking has got, and so is whoever started this copy and is
         watching that it still moves (the backup job stops a second copy that says nothing for ten minutes: the
@@ -2747,11 +2906,13 @@ def copy_all(plan, always=False):
             of = max(recheck, rechecked[0])
             save(OUR_WORDS["rechecking"].format(drive=name, done=f"{rechecked[0]:,}", total=f"{of:,}"))
             say(f"  second copy: reading again what was already copied, {rechecked[0]}/{of} files")
-        return reads_right(kept, entry)
+        return reads_right(kept, entry, there)
 
-    def reads_right(kept, entry):
+    def reads_right(kept, entry, there=False):
+        """(there: a file this copy did not make. A clip turned upright on the photo drive since is right either way up, and
+        is not ours to put aside; one this copy made is copied afresh, the way up it has there now.)"""
         try:
-            return backup.sha256_of(kept) in ({entry.get("sha256")} if main else hashes_of(entry))
+            return backup.sha256_of(kept) in ({entry.get("sha256")} if main and not there else hashes_of(entry))
         except OSError as e:
             # One file that will not read while its drive still answers has failed its read-back: set aside and
             # copied afresh, or the copy would stop at it every time. A drive that is not answering stops it.
@@ -2892,7 +3053,7 @@ def copy_all(plan, always=False):
                 if r and r.get("ok") and r.get("at"):
                     kept = place / Path(*r["at"].split("/"))
                     if kept.is_file() and kept.stat().st_size == size:
-                        if not reread or still_right(kept, entry):
+                        if not reread or still_right(kept, entry, r.get("from") == "there"):
                             continue    # checked on an earlier run and still there at its size: skip
                         r = not_right(key, r, kept, r["at"])
                         if r is None:
@@ -2989,7 +3150,9 @@ def copy_all(plan, always=False):
                     except OSError:
                         pass
                 try:
-                    read_hash, back_hash = backup.copy_with_hash(src, dst)
+                    this_computer.clear_lock_mark(dst)      # (T2) only ever our own failed copy by now, or nothing at all
+                    with moving(dst) as beat:
+                        read_hash, back_hash = backup.copy_with_hash(src, dst, beat=beat)
                 except OSError as e:
                     rec["files"][key] = {"ok": False, "note": f"{e.__class__.__name__}: {e.strerror or e}", "left": backup.identity(dst)}
                     if not readable(src):
@@ -3120,7 +3283,7 @@ def copy_all(plan, always=False):
         if rec["files"][k].get("turned"):
             e["second"]["turned"] = True
     fresh["second_made"] = datetime.now().isoformat(timespec="seconds")
-    write_whole(mpath, fresh)
+    save_list(mpath, fresh)
     try:
         write_whole(mirror / "manifest.json", fresh)
         backup.hide(mirror if not main else mirror.parent)
@@ -3205,7 +3368,7 @@ def status(studio, quick=False, manifest=None):
     studio = Path(studio)
     rec, read_how = read_record(studio, wait=0.3)
     if manifest is None:
-        manifest = read_json(studio / "manifest.json", {}) or {}
+        manifest = read_back(studio / "manifest.json", {}, wait=0.3) or {}
     out = _status(studio, rec, read_how, manifest, quick)
     out.setdefault("lost", "")
     out.update({"behind": "", "catch": False, "old": False})
