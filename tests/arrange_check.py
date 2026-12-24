@@ -1533,8 +1533,8 @@ def check_server(work, port, photos):
             half = sheet_file.read_bytes()
             code, h, data = ask(P, "GET", f"/arrange-state?kit={KQ}&page=reel")
             said = json.loads(data)
-            case("the list can't be read: the state says so, in a line that never sends them to the chat", code == 404 and said.get("ok") is False
-                 and said.get("words") == "I couldn't get this shoot's photos ready. Try again in a moment.", (code, said))
+            case("the list can't be read: the state says so, and that the Assistant is the one to tell", code == 404 and said.get("ok") is False
+                 and said.get("words") == "I can't read this shoot's photo list, so I haven't changed anything. Tell the Assistant and it'll sort it out.", (code, said))    # v26 drive safety: waiting never mends a damaged list (T46)
             code, j = post(dict(good, base=5, nums=[a, b], marks=["", ""]))
             case("the list can't be read: a save is not taken", code == 404 and j.get("ok") is False, (code, j))
             code, out = run(env, "arrange.py", "apply", "Fake beach", "--piece", "reel", "--dry")

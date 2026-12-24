@@ -63,6 +63,8 @@ OUR_WORDS = {
              "the drive unplugged: the post kit is there but the folder its photos are kept in is not"),
     "failed": ("I couldn't get this shoot's photos ready. Try again in a moment.",
                "the numbered list could not be made, or the one that is there can't be read"),
+    "damaged": ("I can't read this shoot's photo list, so I haven't changed anything. Tell the Assistant and it'll sort it out.",
+                "v26 drive safety, T46: the numbered list is there and damaged (not only in use this moment): waiting never mends it"),
     "points_none": ("This post kit has no photos yet. Open the post kit and press + Add photos and videos.",
                     "ours (kit points): a post kit that points at its photos, with none added yet (it has no Photos folder to name)"),
     "vault_none": ("Your vault has no photos yet. Add a shoot to your vault first.",
@@ -72,6 +74,7 @@ GETTING = WORDS["getting"]
 NO_PHOTOS = WORDS["no_photos"]
 AWAY = OUR_WORDS["away"][0]
 FAILED = OUR_WORDS["failed"][0]
+DAMAGED = OUR_WORDS["damaged"][0]
 VAULT_NONE = OUR_WORDS["vault_none"][0]
 POINTS_NONE = OUR_WORDS["points_none"][0]
 
@@ -154,6 +157,16 @@ def _list_reads(kit):
     except (OSError, ValueError):
         return "bad"
     return "ok" if isinstance(d, dict) and isinstance(d.get("photos"), list) else "bad"
+
+
+def _bad_list_words(kit):
+    """T46 (v26 drive safety). The line for a numbered list that can't be read. Damaged (empty, cut short): no waiting
+    mends it, and going back to the list from before is done with the Assistant (kit.py sheet --from-before). Only in
+    use this moment, or a list that is made again from a record of its own (the library): "Try again", as before."""
+    try:
+        return DAMAGED if kit_mod.list_unread(kit) and kit_mod.list_state(kit)[0] == "damaged" else FAILED
+    except (Exception, SystemExit):  # noqa: BLE001
+        return FAILED
 
 
 def photos_there(kit, now=None):
@@ -250,7 +263,7 @@ def look(kit, start=True):
     reads = _list_reads(kit)
     if reads == "bad":
         # a list is there and can't be read: never made again from nothing (a number must never move)
-        return {"state": "failed", "words": FAILED}
+        return {"state": "failed", "words": _bad_list_words(kit)}
     if _is_vault(kit):
         if reads == "ok":
             return {"state": "none", "words": VAULT_NONE}     # the vault's own list, with no photo on it yet

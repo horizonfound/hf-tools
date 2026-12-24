@@ -823,6 +823,8 @@ def facts(force_year=False, start=False):
                 st = home_base.backup_status(rec) if rec else {"known": False}
                 if st.get("known"):
                     b["state"] = "sample" if st.get("sample") else "safe" if st.get("safe") is True else "look"
+                    if st.get("words") and b["state"] == "look":
+                        b["words"] = st["words"]            # v26 drive safety (D6, D13, T24): what is wrong, said here too
             except Exception:  # noqa: BLE001
                 pass
             f["backup"] = b
@@ -1719,7 +1721,7 @@ def now_boxes(f):
         except Exception:  # noqa: BLE001
             count = f"{b['photos']:,} photos"
         small, dot = {"safe": (W("n1_last_small").format(count=count), "green"), "sample": (W("n1_last_sample"), "yellow"),
-                      "look": (W("n1_last_look"), "red")}.get(b["state"], (W("n1_last_plain").format(count=count), ""))
+                      "look": (b.get("words") or W("n1_last_look"), "red")}.get(b["state"], (W("n1_last_plain").format(count=count), ""))
         boxes.append(_now(dot, W("n1_last").format(day=short_day(b["when"])).strip(), small, late=b["state"] == "look"))
     else:
         boxes.append(_now("", W("n1_none"), W("n1_none_small")))

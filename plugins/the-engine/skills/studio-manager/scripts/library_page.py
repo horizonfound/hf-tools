@@ -1010,6 +1010,9 @@ def box_library(tray_id, ids):
             return 200, {"ok": False, "gone": True, "words": B.OUR_WORDS["gone"]}
         if not B.library_ok(tray) or isinstance(tray.get("ask"), dict):
             return 400, {"ok": False, "words": OUR_WORDS["didnt"]}
+        full = studio_file.own_disk_full()              # T22 (v26 drive safety): the tray is on the computer's own disk
+        if full:
+            return 200, {"ok": False, "words": full}
         held = []
         items, left = resolve(ids, held, use=True)      # N23: into the box's tray is on its way into a post
         into_tray(tray, items)

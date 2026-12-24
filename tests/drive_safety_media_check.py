@@ -1570,7 +1570,7 @@ def seen():
     q = edit_queue.load()
     b = [b for g in home_base.backups(q) for b in g["backups"]]
     return {"backups": [[x["known"], x["safe"], x["plugged"], sorted([s["name"], s["found"], s["count"]] for s in x["shoots"])] for x in b],
-            "home": (home.facts().get("backup") or {}).get("state"), "row": [of_row(r) is not None for r in q["shoots"] if r.get("studio")]}
+            "home": (home.facts().get("backup") or {}).get("state"), "home_words": (home.facts().get("backup") or {}).get("words"), "row": [of_row(r) is not None for r in q["shoots"] if r.get("studio")]}
 """
 
 
@@ -1624,12 +1624,30 @@ def join_backup(top):
         mf.write_text(json.dumps(m), encoding="utf-8")
         got = ask("import backup_popup, name_shoots\nr = seen(); r['recent'] = backup_popup.recent_backups(); r['line'] = name_shoots.facts(%r); out(r)" % str(rec))
         check(f"D6/D13: a backup whose records hold \"{key}\" is never called checked: Your backups, the home card, the box's list",
-              got.get("backups") and got["backups"][0][1] is False and got["home"] == "look" and [x["checked"] for x in got["recent"]] == [False], got)
+              got.get("backups") and got["backups"][0][1] is False and got["home"] == "look" and "could be read" in str(got["home_words"]) and [x["checked"] for x in got["recent"]] == [False], got)
         check(f"D6/D13: and the Name your shoots page doesn't say safe either (\"{key}\")", "safe to format" not in json.dumps(got.get("line")).lower(), got.get("line"))
         m[key] = []
         mf.write_text(json.dumps(m), encoding="utf-8")
         check(f"ordinary day: an empty \"{key}\" list changes nothing", ask("out(seen())").get("backups", [[None, None]])[0][1] is True)
     mf.write_bytes(whole)
+
+    # T24: the settle found photos on the drive that no longer match the card, so the backup was not put away
+    sl, sd = rec / "settle-log.json", rec / "settled.json"
+    keep_sl, keep_sd = sl.read_bytes(), sd.read_bytes()
+    sl.write_text(json.dumps(dict(json.loads(keep_sl.decode("utf-8")), damaged=["one.JPG"])), encoding="utf-8")
+    sd.unlink()
+    status = """
+a = home_base.backup_status(%r)
+r = seen()
+r['st'] = a
+out(r)""" % str(rec)
+    got = ask(status)
+    check("T24: a backup with damaged photos on the drive is never checked, whoever asks home_base (its manifest alone still says all is well)",
+          got.get("st") and got["st"]["safe"] is False and "Keep the card" in got["st"].get("words", "") and got["home"] == "look" and got["backups"][0][1] is False, got)
+    sl.write_bytes(keep_sl)
+    sd.write_bytes(keep_sd)
+    got = ask(status)
+    check("ordinary day: put away again, the answer is exactly the five it always was", got.get("st") == {"known": True, "safe": True, "second": False, "sample": False, "folder": False}, got)
 
     # the note's due date and pictures, from the queue's and the first look's own functions
     shoots = json.loads((rec / "shoots.json").read_text(encoding="utf-8"))["shoots"]
@@ -1696,15 +1714,15 @@ import kit, kit_ready, design, reel_page, talking_page
 a = kit_ready.look(KIT)
 st, h = [], Handler()
 reel_page.handle_get(h, "/reel-state", "kit=" + quote(KIT.name))
-out({"unread": kit.list_unread(KIT), "look": a, "route": [h.code, json.loads(h.body()).get("words")], "line": kit_ready.FAILED})
+out({"unread": kit.list_unread(KIT), "look": a, "route": [h.code, json.loads(h.body()).get("words")], "line": getattr(kit_ready, "DAMAGED", kit_ready.FAILED), "relist": reel_page.relist_if_changed(KIT)})
 """
     code, text, got = w.py(ask)
     check("ordinary day: a list that reads is ready", bool(got) and got["look"] == {"state": "ready", "words": ""} and got["unread"] is False and got["route"][0] == 200, got or text)
     for what, b in (("empty", b""), ("cut short", good[:len(good) // 2]), ("not a list of photos", b'{"photos": null}')):
         sheet.write_bytes(b)
         code, text, got = w.py(ask)
-        check(f"T46: a photo list that is {what}: the page says its plain line and nothing is written",
-              bool(got) and got["unread"] is True and got["look"] == {"state": "failed", "words": got["line"]} and got["route"] == [404, got["line"]] and sheet.read_bytes() == b, got or text)
+        check(f"T46: a photo list that is {what}: the page says to tell the Assistant (never 'Try again in a moment'), its own re-list does nothing, and nothing is written",
+              bool(got) and "Tell the Assistant" in got["line"] and got["relist"] is False and got["unread"] is True and got["look"] == {"state": "failed", "words": got["line"]} and got["route"] == [404, got["line"]] and sheet.read_bytes() == b, got or text)
         for name, args in (("reel_page.py", ["open"]), ("design.py", ["open"]), ("talking_page.py", ["open"]), ("design.py", ["story-note"])):
             code, text = w.script(name, *args, w.kit.name)
             check(f"T46: {name} {args[0]} stops with the kit's own words, once ({what})",
@@ -1721,13 +1739,13 @@ real = reel_page.sync
 def bad(k, *a, **b): raise reel_page.RecordUnreadable(KD / "reel-page.json", damaged=True)
 reel_page.sync = bad
 try: reel_page.set_assistant_pick(KIT, ids[-1], "1,2,3"); ans = "answered"
-except ValueError as e: ans = ["ValueError", str(e)]
-except Exception as e: ans = [e.__class__.__name__, str(e)]
+except Exception as e: ans = [e.__class__.__name__, reel_page.chat_words(KIT, e) if isinstance(e, reel_page.RecordUnreadable) else str(e)]
 reel_page.sync = real
 out({"ids": ids, "ans": ans, "said": r.stdout.decode(), "ok": reel_page.set_assistant_pick(KIT, ids[-1], "1,2,3")[0]})
 """)
-    check("D14: a pick for a later reel is refused in the words kit.py picks says, and lands on an ordinary day",
-          bool(got) and len(got["ids"]) == 2 and got["ans"][0] == "ValueError" and "can't be read" in got["ans"][1] and got["ok"] == 3, got or text)
+    # v26 drive safety: RecordUnreadable, not a ValueError: kit.py picks then says the way out of a damaged record too (drive_safety_kits_check holds its half)
+    check("D14: a pick for a later reel is refused as a record that can't be read, with the way out, and lands on an ordinary day",
+          bool(got) and len(got["ids"]) == 2 and got["ans"][0] == "RecordUnreadable" and "can't be read" in got["ans"][1] and "set-aside" in got["ans"][1] and got["ok"] == 3, got or text)
 
 
 def join_small(top, base):

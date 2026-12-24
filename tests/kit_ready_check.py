@@ -320,10 +320,10 @@ def check_cant(w):
     case("... the look says so", j == {"ok": True, "ready": "away", "words": kit_ready.AWAY}, j)
     code, page = w.page("/design.html?kit=" + quote(bad.name))
     case("a list that is there and can't be read: our line, and it is never made again from nothing (its bytes are as they were)",
-         code == 200 and kit_ready.FAILED in page and is_plain(page) and sha(bad / ".kit" / "sheet.json") == bad_was, page[:200])
+         code == 200 and kit_ready.DAMAGED.replace("'", "&#x27;") in page.replace("'", "&#x27;") and is_plain(page) and sha(bad / ".kit" / "sheet.json") == bad_was, page[:200])      # v26 drive safety (T46): a damaged list says to tell the Assistant; waiting never mends it
     time.sleep(1.0)
     case("... still as it was a moment later", sha(bad / ".kit" / "sheet.json") == bad_was, None)
-    for line in (kit_ready.AWAY, kit_ready.FAILED, kit_ready.VAULT_NONE, kit_ready.GETTING, kit_ready.NO_PHOTOS):
+    for line in (kit_ready.AWAY, kit_ready.FAILED, kit_ready.DAMAGED, kit_ready.VAULT_NONE, kit_ready.GETTING, kit_ready.NO_PHOTOS):
         if "make posts" in line or "Claude" in line or "your assistant" in line.lower():
             case("no line sends them to the chat to unlock a page", False, line)
     case("her two lines are hers, whole", kit_ready.GETTING == HER_GETTING and kit_ready.NO_PHOTOS == HER_NO_PHOTOS, None)

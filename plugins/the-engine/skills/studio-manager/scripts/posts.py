@@ -1650,6 +1650,8 @@ def kits(h, vault=False, single=False):
     with a home the Assistant made for it; its record says "single": true): left out unless asked for
     (single=True; it then carries "single": True)."""
     out = []
+    if h is None:
+        return out                              # no Assistant folder yet: no post kits (v26 drive safety; it was a TypeError)
     c = h / CONTENT_NAME
     if not c.is_dir():
         return out

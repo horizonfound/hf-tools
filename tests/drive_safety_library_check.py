@@ -1256,6 +1256,15 @@ out({"n": n, "again": again, "heads": heads, "after": after, "moved": marks[1] !
           ok and got["n"] == 2 and got["again"] == 0 and got["heads"] == [True, True], got or text)
     check("N22, joined: ticked again after it was saved again, it is that file from now on; the one beside it is as it was",
           ok and got["after"] == [True, True] and got["moved"] is True and got["same"] is True, got)
+    # the button again in a box where a library file that was waited for was ticked again: the log's line is that file now
+    code, text, got = py(JOIN_START + r"""
+line = {"item": "i1", "src": "/x", "size": 5, "mtime_ns": 1, "head": "old", "gone": True, "changed": True, "skip": True, "told": True}
+run = {"moves": [dict(line), dict(line, item="i2"), dict(line, done=True)], "points": []}
+B._as_chosen_now(run, {"items": [{"id": "i1", "from": "library", "size": 5, "mtime_ns": 1, "head": "new"}, {"id": "i2", "from": "library", "size": 5, "mtime_ns": 1, "head": "old"}]})
+out([[m["head"], m.get("changed")] for m in run["moves"]])
+""", env)
+    check("N22, joined: a waiting library file ticked again after it was saved again is no longer left out as 'changed'; one that was not, and one already in, stay as they are",
+          got == [["new", None], ["old", True], ["old", True]], got or text)
     away = base / "taken away by the test.png"
     code, text, got = py(JOIN_START + r"""
 P.forget_drives()
@@ -1346,7 +1355,11 @@ a, b = pid("a.png"), pid("b.png")
 boxes = lambda: sorted(p.name for p in (Path(os.environ["STUDIO_HOME"]) / "box").iterdir()) if (Path(os.environ["STUDIO_HOME"]) / "box").is_dir() else []
 os.environ["STUDIO_OWN_DISK_FREE_FOR_TESTS"] = "1000000"
 b0, runs0 = boxes(), len(box_runs())
-full = [stopped(lambda: L.link_into(kit.name, [a], "Photos")), L.make("photos", [a]), L.add_to_post(kit.name, piece, [a])]
+del os.environ["STUDIO_OWN_DISK_FREE_FOR_TESTS"]
+open_box = B.tray_new("single")["id"]                       # a box that was open before the disk filled up
+os.environ["STUDIO_OWN_DISK_FREE_FOR_TESTS"] = "1000000"
+b0 = boxes()
+full = [stopped(lambda: L.link_into(kit.name, [a], "Photos")), L.make("photos", [a]), L.add_to_post(kit.name, piece, [a]), L.box_library(open_box, [a])]
 mid = [boxes() == b0, len(box_runs()) == runs0, len(STARTED), listing(kit / "Photos")]
 del os.environ["STUDIO_OWN_DISK_FREE_FOR_TESTS"]
 fine = [stopped(lambda: L.link_into(kit.name, [a], "Photos"))[0], L.add_to_post(kit.name, piece, [b])[1].get("added")]
@@ -1355,7 +1368,7 @@ out({"full": full, "mid": mid, "fine": fine, "line": this_computer.OWN_DISK_FULL
         ok = code == 0 and got is not None
         no = ok and {"ok": False, "words": got["line"]}
         check("T22, joined: with the computer's own disk full, linking, + New single post and From your library each say so in the one plain line",
-              ok and got["full"] == [["stopped", got["line"]], [200, no], [200, no]], got or text)
+              ok and got["full"] == [["stopped", got["line"]], [200, no], [200, no], [200, no]], got or text)
         check("T22, joined: ... before a tray, a plan or a job is made; with room again the same presses work", ok and got["mid"] == [True, True, 0, []] and got["fine"] == ["in", ["b.png"]], got)
     else:
         skip("T22, joined", "this computer can't measure a picture (no sips, no Pillow)")

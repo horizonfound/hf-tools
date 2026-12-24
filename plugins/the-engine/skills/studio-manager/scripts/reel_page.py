@@ -1537,13 +1537,11 @@ def set_assistant_pick(kit, vid, text):
     reel only, in this record, under its lock, the version before kept. The pick it replaces is kept
     ("claude_earlier", the last 12, none twice), as kit.json keeps reel_earlier. The same pick again writes
     nothing. Returns (how many photos, the reel's name). Raises ValueError(words) and writes nothing when a
-    number is not on the numbered list, the reel is not there, or the pick is the first reel's (kit.json's)."""
+    number is not on the numbered list, the reel is not there, or the pick is the first reel's (kit.json's);
+    RecordUnreadable, with nothing written, when the record itself can't be read."""
     nums, marks = kit_mod.parse_reel(text)
     with arrange.locked(lock_path(kit)):
-        try:
-            rec, rows, stamp = sync(kit)
-        except RecordUnreadable as e:       # (D14) said in the way kit.py picks listens for, never a Python error
-            raise ValueError(e.words)
+        rec, rows, stamp = sync(kit)        # (D14: a RecordUnreadable is passed on: kit.py picks says its words and the way out)
         if not rows:
             raise ValueError("couldn't read this shoot's numbered list")
         on_sheet = {x["n"] for x in rows}

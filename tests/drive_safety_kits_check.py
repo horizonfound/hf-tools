@@ -2519,6 +2519,21 @@ got = new_shoot.job()
 out([got["state"], got.get("kit")])
 """, env)
     check("a new shoot that ends between the two looks reads as done, never \"the copy stopped\"", got == ["done", "Beach"], text)
+    code, text, got = py("""
+import new_shoot
+rec = {"state": "working", "words": "x", "done": 1, "of": 2, "pid": 1, "lock": True}
+new_shoot.JOB.write_text(json.dumps(rec))
+def another(d):
+    new_shoot.JOB.write_text(json.dumps(dict(rec, pid=2, words="y")))      # the next shoot starts between the two looks
+    return d["pid"] == 2
+new_shoot._running = another
+got = new_shoot.job()
+new_shoot._running = lambda d: False
+out([got["state"], got["words"], new_shoot.job()["state"]])
+""", env)
+    check("...and one that starts between them is working, not stopped; one that is really gone is stopped", got == ["working", "y", "stopped"], text)
+    code, text, got = py("import posts\nout([posts.kits(None), len(posts.kits(posts.home())) > 0])", env)
+    check("with no Assistant folder there are no post kits (it was a Python error); with one they are listed", got == [[], True], text)
     if not hasattr(os, "chflags"):
         skip("a locked photo through the library, the box and one video", "this computer has no such lock")
         return
