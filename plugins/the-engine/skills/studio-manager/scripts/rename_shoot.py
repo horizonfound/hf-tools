@@ -473,6 +473,25 @@ GONE_WORDS = ("  ({n} of this shoot's photos {is_} no longer in its folder (dele
               "left out, the rest {are} renamed.)")
 
 
+def on_record(files):
+    """Looks a file up in the backup's own list of files: under the very name asked for, else (T15, v26 drive safety)
+    under the one entry that is the same name with its accents spelled another way: a Mac OS Extended drive hands
+    "Séance Zoë" back in pieces, the card had it whole, and every rename and join of such a shoot was refused for
+    want of a record that was there. Two entries it could be: none (never a guess)."""
+    spelled = {}
+
+    def look(name):
+        got = files.get(name)
+        if got or not name:
+            return got
+        if not spelled:
+            for k in files:
+                spelled.setdefault(this_computer.name_key(k), []).append(k)
+        same = spelled.get(this_computer.name_key(name)) or []
+        return files[same[0]] if len(same) == 1 else None
+    return look
+
+
 def plan_rename(session, studio, shoot_id, new_name, files_base=None):
     """The plan for one shoot. With files_base: its FILES take that name and a running number and the folder is
     left alone. Without: its FOLDER takes new_name and the files keep their names."""
@@ -505,6 +524,7 @@ def plan_rename(session, studio, shoot_id, new_name, files_base=None):
         sys.exit(f"STOP: a folder named {new_folder} already exists. Nothing renamed.")
 
     files = manifest["files"]
+    recorded = on_record(files)
     listings = {}
 
     def names_in(folder):
@@ -527,7 +547,7 @@ def plan_rename(session, studio, shoot_id, new_name, files_base=None):
         if p["file"] in gone:
             continue
         into = new_folder / inside(cur).parent   # the same place inside the shoot (Photos, Videos, or the top)
-        rec = files.get(p["original"])
+        rec = recorded(p["original"])
         if not rec or not rec.get("sha256"):
             sys.exit(f"STOP: no verified record for {p['original']}. Nothing renamed.")
         if files_base:
@@ -551,14 +571,14 @@ def plan_rename(session, studio, shoot_id, new_name, files_base=None):
         for ext in (".xmp", ".XMP"):
             sc = cur.with_suffix(ext)
             so = Path(p["original"]).with_suffix(ext).as_posix()
-            if so in files and (session / sc).exists():
+            if recorded(so) and (session / sc).exists():
                 if sc.as_posix().lower() in planned_sidecars:
                     break
                 planned_sidecars.add(sc.as_posix().lower())
-                if not files[so].get("sha256"):
+                if not recorded(so).get("sha256"):
                     sys.exit(f"STOP: no verified record for {so}. Nothing renamed.")
                 moves.append({"from": sc.as_posix(), "to": (into / sidecar_name(ext)).as_posix(),
-                              "original": so, "sha256": files[so]["sha256"]})
+                              "original": so, "sha256": recorded(so)["sha256"]})
                 break
         else:
             # a sidecar the Studio wrote itself (the sneak-peek keyword) is not in the backup's records;
@@ -1231,19 +1251,37 @@ def change_queue(edit_queue, change):
         edit_queue.write_page(q)
 
 
+def queue_note(edit_queue, studio):
+    """Which drive this backup is on, as the editing queue's rows keep it (edit_queue.note_for), or None. Asked before
+    the list's lock is taken: it asks the computer about the drive."""
+    try:
+        return edit_queue.note_for(studio)
+    except Exception:  # noqa: BLE001  (it only helps find rows from when the drive had another name)
+        return None
+
+
+def queue_rows(edit_queue, q, studio, shoot_id, note=None):
+    """Every row of one shoot in the editing queue's list (N43, v26 drive safety; edit_queue.rows_of): an older list
+    can hold one backup twice, its place typed with other capitals, and the second row kept the old name and a folder
+    that is no longer there. Without that function, the one row that is spelled the same, as before."""
+    if hasattr(edit_queue, "rows_of"):
+        return list(edit_queue.rows_of(q, studio, shoot_id, note))
+    return [x for x in q["shoots"] if x.get("shoot") == shoot_id and this_computer.same_place(x.get("studio") or "", studio)][:1]
+
+
 def update_queue(session, studio, shoot_id, new_name, new_folder):
     """The editing queue (and Your backups, which reads the same list) shows the new name and folder too. True when
     it does, or has no row for this shoot; False when it could not be told (N16: the Assistant's own folder on the
     computer can't be saved to just now). The rename is done either way."""
     try:
         import edit_queue
+        note = queue_note(edit_queue, studio)
 
         def change(q):
-            for x in q["shoots"]:
-                if this_computer.same_place(x.get("studio") or "", studio) and x.get("shoot") == shoot_id:
-                    x["name"], x["folder"] = new_name, str(session / new_folder)
-                    return None
-            return record_file.SAME
+            rows = queue_rows(edit_queue, q, studio, shoot_id, note)
+            for x in rows:
+                x["name"], x["folder"] = new_name, str(session / new_folder)
+            return None if rows else record_file.SAME
         change_queue(edit_queue, change)
         return True
     except (Exception, SystemExit):  # noqa: BLE001  the queue is a convenience; the rename is done
@@ -1868,6 +1906,7 @@ def main():
     with join_shoots.held(wait=RENAME_WAIT) as got:
         if not got:
             sys.exit("STOP: " + join_shoots.WORDS["busy"])
+        session, studio = locate(a.session)     # (looked for again: a settle this waited for may just have moved the records)
         return work(a, session, studio, join_shoots)
 
 
@@ -1885,7 +1924,7 @@ def being_made(studio):
         pass
     try:
         import second_copy
-        if second_copy.status(studio).get("state") == "copying":
+        if second_copy.status(studio, quick=True).get("state") == "copying":    # (quick: no look at the second drive's files)
             return "A second copy of this backup is being made right now. Try this again when it's done."
     except (ImportError, AttributeError):
         pass

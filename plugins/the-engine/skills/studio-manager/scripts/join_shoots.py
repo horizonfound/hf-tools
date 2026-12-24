@@ -92,7 +92,7 @@ WORDS = {
     "two_same": "Two photos would get the same name ({name}), so nothing was joined.",
     "no_record": "I have no checked record for {name}, so nothing was joined.",
     "missing": "{name} is not where the backup's records say it is, so nothing was joined.",
-    "busy": "A rename or a join is already at work. Try again when it's done.",
+    "busy": "I'm still working on some shoots' files. Try again when that's done.",      # (N10: a rename, a join, clips being turned upright, or shoots being put away)
     "second_copy": "A second copy of this backup is being made right now. Try this again when it's done.",
     "two_backups": "Those shoots came from two different backups. I can only join shoots from the same backup.",
     "too_long": ("The joined shoot's name would make a photo's place longer than {app} can open (260 characters, counting "
@@ -317,8 +317,9 @@ def in_use(studio, chosen, names):
     ids = {s["id"]: shoot_name(s, names) for s in chosen}
     try:
         import edit_queue
-        for x in edit_queue.load().get("shoots", []):
-            if x.get("shoot") in ids and this_computer.same_place(x.get("studio") or "", studio):
+        q, note = edit_queue.load(), rename_shoot.queue_note(edit_queue, studio)
+        for x in (row for i in ids for row in rename_shoot.queue_rows(edit_queue, q, studio, i, note)):     # N43: every row of it
+            if x.get("shoot") in ids:
                 if x.get("status") == "finished":
                     return WORDS["delivered"].format(name=ids[x["shoot"]])
                 if x.get("status", "waiting") == "waiting":
@@ -411,7 +412,7 @@ def make_plan(session, studio, ids, name=None, known=()):
         pass
     try:    # a join while a second copy reads the same folders could make that copy miss a photo: wait
         import second_copy
-        if second_copy.status(studio).get("state") == "copying":
+        if second_copy.status(studio, quick=True).get("state") == "copying":
             raise Stop(WORDS["second_copy"])
     except Stop:
         raise
@@ -424,6 +425,7 @@ def make_plan(session, studio, ids, name=None, known=()):
     if studio_file.cant_read():         # T20 (v26 drive safety): settings that can't be read are never "no settings"
         raise Stop(studio_file.CANT_READ)
     keep_names = studio_file.camera_names(naming)
+    recorded = rename_shoot.on_record(files)       # T15: an accent spelled the drive's way is still the same photo
     stems = Stems()      # photos that keep their names: two with one name never land on each other (sort.Stems)
     folders = [Path(s["folder"]) for s in chosen]
     photos = [p for p in index["photos"] if p.get("original") and top(p["file"]) in folders]
@@ -479,7 +481,7 @@ def make_plan(session, studio, ids, name=None, known=()):
     for into, n, p in placed:
         cur = Path(p["file"])
         orig_name = Path(p["original"]).name
-        rec = files.get(p["original"])
+        rec = recorded(p["original"])
         if not rec or not rec.get("sha256"):
             raise Stop(WORDS["no_record"].format(name=cur.name))
         if cur.name not in names_in(cur.parent) and not on_disk(session / cur):
@@ -710,11 +712,13 @@ def update_queue(session, studio, entry):
     try:
         import edit_queue
         gone = set(entry["ids"]) - {entry["kept"]}
+        note = rename_shoot.queue_note(edit_queue, studio)
 
         def change(q):
             changed, stay = False, []
+            its = [x for i in entry["ids"] for x in rename_shoot.queue_rows(edit_queue, q, studio, i, note)]     # N43
             for x in q["shoots"]:
-                mine = this_computer.same_place(x.get("studio") or "", studio)
+                mine = any(x is y for y in its)
                 if mine and x.get("shoot") == entry["kept"]:
                     x["name"], x["folder"] = entry["name"], str(session / entry["final"])
                     x["count"], x["clips"] = entry.get("photos", x.get("count")), entry.get("clips", x.get("clips", 0))
@@ -1372,10 +1376,11 @@ def main():
         for s in listing(studio):
             say(f"{s['id']} | {s['name']} | {s['folder'] or 'not in a folder yet'} | {clips.words(s['photos'], s['clips'])}")
         return
-    with held() as got:
+    with held(wait=rename_shoot.RENAME_WAIT) as got:    # (N10: its turn, as a rename waits it: clips of another backup may be being turned)
         if not got:
             say("STOP: " + WORDS["busy"])
             sys.exit(2)
+        session, studio = locate(a.backup)      # (looked for again: a settle this waited for may just have moved the records)
         if a.finish and a.dry_run:      # N11: only a look at what is waiting
             try:
                 waits = rename_shoot.waiting_first(session, studio)[0]

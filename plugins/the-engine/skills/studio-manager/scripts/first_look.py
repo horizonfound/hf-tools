@@ -984,10 +984,14 @@ def shoots_section(studio, closing=True):
     queued = {}   # shoot id -> due date (ISO), for shoots already in the editing queue
     try:
         import edit_queue
-        for x in edit_queue.load()["shoots"]:
-            if this_computer.same_place(x.get("studio") or "", studio) and x.get("shoot") and edit_queue.is_waiting(x):
-                queued[x["shoot"]] = x.get("due")
-                inq.add(x["shoot"])
+        import rename_shoot
+        q, note = edit_queue.load(), rename_shoot.queue_note(edit_queue, studio)
+        for s in shoots:
+            for x in rename_shoot.queue_rows(edit_queue, q, studio, s.get("id"), note):      # N43: the same backup, however its place is typed
+                if x.get("shoot") and edit_queue.is_waiting(x):
+                    queued[x["shoot"]] = x.get("due")
+                    inq.add(x["shoot"])
+                    break
     except Exception:  # noqa: BLE001  the queue is a convenience; the report still builds without it
         pass
 

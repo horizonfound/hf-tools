@@ -127,7 +127,7 @@ OUR_WORDS = {
                    "Tell the Assistant and it will take a look."),
     "problem": "{line} Nothing is lost.",       # (never after a line in NO_CLAIM: there nobody can say that)
     "cant": "That didn't work just now. Tell the Assistant and it'll sort it out.",
-    "busy": "A rename or a join is already at work. Give it a moment.",
+    "busy": "I'm still working on some shoots' files. Give it a moment.",      # (N10: it can also be clips being turned, or shoots being put away)
     "same_name": ("Two shoots can't both be called {name}: they would share a folder. Give one of them another "
                   "name, or tick mini sessions to keep them in one folder."),
     "taken": "There is already a folder called {folder} next to these. Give {name} another name.",
@@ -355,7 +355,14 @@ def known_backups():
     spelled = []
     try:
         import edit_queue
-        spelled += [s.get("studio") for s in edit_queue.load().get("shoots", []) if isinstance(s, dict) and s.get("studio")]
+        rows = [s for s in edit_queue.load().get("shoots", []) if isinstance(s, dict) and s.get("studio")]
+        spelled += [s["studio"] for s in rows]
+        import home_base
+        for s in rows:              # T6: a drive that has another name today is followed by its own ID
+            note = home_base.note_of(s)
+            now = home_base.records_today(s["studio"], note) if note else None
+            if now and str(now) != s["studio"]:
+                spelled.append(str(now))
         spelled += edit_queue.nights_known()
     except (Exception, SystemExit):  # noqa: BLE001
         pass
@@ -407,7 +414,7 @@ def find_backup(name):
             import home_base
             for s in edit_queue.load().get("shoots", []):
                 if isinstance(s, dict) and s.get("id") == name and s.get("studio"):
-                    rec = home_base.records_of(s["studio"])
+                    rec = home_base.records_today(s["studio"], home_base.note_of(s))      # T6: its drive may have another name today
                     if rec:
                         hits.append(rec)
         except (Exception, SystemExit):  # noqa: BLE001
@@ -546,6 +553,16 @@ def facts(studio):
     root = locate(studio)[0]
     import home_base
     st = home_base.backup_status(studio)
+    whole = _json(studio / "manifest.json", {}) or {}
+    # D6, D13, T24 (v26 drive safety): never "every photo is checked and safe" of a backup that left part of the card
+    # unread, or whose copies on the drive were found changed when its shoots were put away
+    import report_page
+    keep_card = report_page.damage_line(studio)
+    if not keep_card and (whole.get("unlisted") or whole.get("not_here")):
+        import backup_job
+        keep_card = backup_job.OUR_WORDS["unlisted_folder" if whole.get("source_kind") == "folder" else "unlisted"]
+    if keep_card and st.get("safe") is not False:
+        st = dict(st, safe=False)
     sh = (_json(studio / "shoots.json", {}) or {}).get("shoots") or []
     groups = {g["id"]: g for g in (_json(studio / "groups.json", {}) or {}).get("groups") or [] if isinstance(g, dict) and g.get("id")}
     names = _json(studio / "names.json", {}) or {}
@@ -557,7 +574,8 @@ def facts(studio):
         if st.get("second"):
             try:
                 import second_copy
-                second = second_copy.drive_name(second_copy.has_second(_json(studio / "manifest.json", {}) or {}))
+                had = second_copy.has_second(whole, studio)      # D2: only one that is still whole
+                second = second_copy.drive_name(had) if had else None
             except Exception:  # noqa: BLE001
                 second = None
         if st.get("folder"):
@@ -569,7 +587,7 @@ def facts(studio):
     elif not st.get("known"):
         safe_line = OUR_WORDS["unknown_safe"]
     else:
-        safe_line = OUR_WORDS["not_safe"]
+        safe_line = keep_card or OUR_WORDS["not_safe"]
 
     def tpl(when):
         if naming.get("folder_pattern") and when:
@@ -969,10 +987,15 @@ def run_job(tag):
     note(pid=os.getpid())
     quiet = {"creationflags": 0x08000000} if this_computer.WINDOWS else {}
     end_as = {}
-    with join_shoots.held() as got:
+    import rename_shoot
+    with join_shoots.held(wait=rename_shoot.RENAME_WAIT) as got:      # (N10: waits its turn; the page says it is at work)
         if not got:
             note(state="problem", line=OUR_WORDS["busy"], finished=datetime.now().isoformat(timespec="seconds"))
             return 1
+        try:
+            studio = locate(studio)[1]      # (a settle this waited for may just have moved the records)
+        except (SystemExit, OSError):
+            pass                            # (the script it runs says what is wrong)
         env = dict(os.environ, **{join_shoots.LOCK_HELD: "1"})
         ask = rec.get("ask") or {}
 
