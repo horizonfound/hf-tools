@@ -73,6 +73,10 @@ JPEG = base64.b64decode(
     "FFABRRRQAUUUUAFFFFABRRRQAUUUUAf/2Q==")
 
 
+if hasattr(sys.stdout, "reconfigure"):      # a PC's own code page has no letter for some names a failure would print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 def case(name, ok, detail=None):
     COUNT[0] += 1
     if ok:
@@ -1024,6 +1028,10 @@ def check_t11(w, KP, NB):
     # the small copies: after the way back, with the photos out of reach, no page shows the other shoot's pictures
     import arrange
     import kit as K
+    # no search words in the background here: that job makes small copies of its own, of whichever photos are at the place
+    # while it works, and on a slow computer it would still be at it while these photos are taken away
+    for env in (os.environ, w.env):
+        env.pop("PHOTO_WORDS_PRETEND", None)
     for same_facts in (False, True):
         kit, src, _ = w.kit(f"Copies {same_facts}", 2, 0)
         KP.warm(kit)
@@ -1062,6 +1070,9 @@ def check_t11(w, KP, NB):
         w.fresh()
         KP.accept_changed(kit)
         case("... and the photos back in place are used as before", KP.check(kit)["ok"] and shown() == first, (KP.check(kit), shown()))
+
+    for env in (os.environ, w.env):
+        env["PHOTO_WORDS_PRETEND"] = "1"
 
     # found and named together; a rename of the Assistant's after the press
     kit, src, _ = w.kit("Mixed", 3, 0)
@@ -1258,7 +1269,7 @@ def check_t19(w, KP, NB):
     aside = lambda: sorted(n for n in os.listdir(f.parent) if n.startswith("box-adds.damaged-"))
     kit, _src, _a = w.kit("Logged", photos=2, more=1)
     good, was = f.read_bytes(), prev.read_bytes()
-    case("the log's own bytes are what they always were", good == json.dumps(json.loads(good.decode("utf-8")), indent=1, ensure_ascii=False).encode("utf-8"))
+    case("the log's own bytes are what they always were", good == json.dumps(json.loads(good.decode("utf-8")), indent=1, ensure_ascii=False).replace("\n", os.linesep).encode("utf-8"))
 
     # agrees: every post kit on the drive is in the version before
     f.write_bytes(good[:len(good) // 2])

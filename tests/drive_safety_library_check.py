@@ -53,6 +53,10 @@ def out(x):
 """
 
 
+if hasattr(sys.stdout, "reconfigure"):      # a PC's own code page has no letter for some names a failure would print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
 def check(what, ok, detail=""):
     print(("  ok    " if ok else "  FAIL  ") + what + ("" if ok or not detail else f"\n        {str(detail)[-1500:]}"), flush=True)
     if not ok:

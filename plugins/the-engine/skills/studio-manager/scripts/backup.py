@@ -346,7 +346,7 @@ def biggest_does_not_fit(files, place, folder=False):
         return None
     size_words = f"{size / 1e9:.1f}"
     return OUR_WORDS["too_big"].format(
-        drive=this_computer.drive_words(place) or "That drive", what="clip" if clips.is_clip(str(name)) else "file",
+        drive=this_computer.drive_called(place) or "That drive", what="clip" if clips.is_clip(str(name)) else "file",
         where="in this folder" if folder else "on this card", size=(size_words[:-2] if size_words.endswith(".0") else size_words) + " GB")
 
 
@@ -1220,7 +1220,7 @@ def main():
         # D7 (the safe half): before the verdict is written, the drive is told to put everything it was handed
         # onto the disk itself, once, and waited for. A drive that refuses the full flush gets the ordinary one;
         # it is never an error. One line first, since on a slow drive this can take a while.
-        say(OUR_WORDS["flushing"].format(drive=this_computer.drive_words(dest) or f"this {this_computer.COMPUTER}"))
+        say(OUR_WORDS["flushing"].format(drive=this_computer.drive_called(dest) or f"this {this_computer.COMPUTER}"))
         this_computer.flush_drive(mpath)
         if second:
             this_computer.flush_drive(second / "_studio" / "manifest.json")

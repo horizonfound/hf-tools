@@ -992,7 +992,7 @@ def shoots_section(studio, closing=True):
                     queued[x["shoot"]] = x.get("due")
                     inq.add(x["shoot"])
                     break
-    except Exception:  # noqa: BLE001  the queue is a convenience; the report still builds without it
+    except (Exception, SystemExit):  # noqa: BLE001  the queue is a convenience; the report still builds without it (a damaged list stops load())
         pass
 
     try:

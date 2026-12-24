@@ -57,6 +57,7 @@ import backup_job_check as B  # noqa: E402  (a pretend computer, a pretend card)
 
 SCRIPTS = Path(os.environ.get("DRIVE_SAFETY_SCRIPTS") or t.SCRIPTS)
 GB = 1024 ** 3
+WINDOWS = os.name == "nt"
 FAILED, SKIPPED = [], []
 D4 = datetime(2026, 6, 4)
 SAFE = "This card is already safe"
@@ -71,6 +72,10 @@ sys.dont_write_bytecode = True
 def out(x):
     print("JSON:" + json.dumps(x, default=str))
 """
+
+
+if hasattr(sys.stdout, "reconfigure"):      # a PC's own code page has no letter for some names a failure would print
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 
 def check(what, ok, detail=""):
@@ -197,7 +202,7 @@ def t21_checks(work):
     # the ordinary day
     whole = led.read_bytes()
     check("the ordinary day: cards.json is written exactly as it always was (the same text, indent 1)",
-          whole == json.dumps(json.loads(whole.decode("utf-8")), indent=1).encode("utf-8"), whole[:200])
+          whole == json.dumps(json.loads(whole.decode("utf-8")), indent=1).replace("\n", os.linesep).encode("utf-8"), whole[:200])
     check("... and the list as it was before the last save is kept beside it (cards.prev.json)", prev.is_file(), sorted(p.name for p in home.glob("cards*")))
     r = py(env, "import cards\nl = cards.load()\ncards.save(l)\nout({'state': cards.state(), 'n': len(l['cards'])})")
     check("... a good list reads 'ok', and saving it back unchanged leaves the very same bytes", r.get("state") == "ok" and r.get("n") == 1 and led.read_bytes() == whole, str(r))
@@ -1251,10 +1256,15 @@ def t8_checks(work):
     os.rename(drive, moved)
     set_rows(base, **{"G PAPA": {"path": str(moved), "name": "G PAPA 1", "shown": "G PAPA 1"}})
     was = sj.read_bytes()
-    r = py(env, "import backup_popup as p\ns = p.state()\nout({'here': (s.get('saved') or {}).get('here'), 'first': s.get('first')})")
-    check("the saved drive under another name: the box finds it, and looking saves nothing", r == {"here": True, "first": False} and sj.read_bytes() == was, str(r))
-    r = py(env, ASK + saved + "out({'r': go(b), 'calls': m.calls, 'file': studio_file.load()['drives']['session']})")
-    check("... Start goes to that drive, and the Studio File follows it", r.get("r", {}).get("ok") is True and r.get("calls") == [str(moved / "CLIENT WORK")] and r.get("file") == r["calls"][0], str(r))
+    if WINDOWS:
+        skip("the saved drive under another name, through the box", "a PC finds a drive by its letter, and these pretend drives are all folders on C: "
+             "(played with letters in drive_safety_foundation_check.py, a_pc_and_its_letters)")
+        py(env, f"import studio_file\nout(studio_file.set_backup_place({str(moved / 'CLIENT WORK')!r}, picked=True))")
+    else:
+        r = py(env, "import backup_popup as p\ns = p.state()\nout({'here': (s.get('saved') or {}).get('here'), 'first': s.get('first')})")
+        check("the saved drive under another name: the box finds it, and looking saves nothing", r == {"here": True, "first": False} and sj.read_bytes() == was, str(r))
+        r = py(env, ASK + saved + "out({'r': go(b), 'calls': m.calls, 'file': studio_file.load()['drives']['session']})")
+        check("... Start goes to that drive, and the Studio File follows it", r.get("r", {}).get("ok") is True and r.get("calls") == [str(moved / "CLIENT WORK")] and r.get("file") == r["calls"][0], str(r))
     # another drive in its place, the saved one not plugged in
     set_rows(base, **{"G PAPA 1": {"id": "STRANGER"}})
     was = sj.read_bytes()
@@ -1284,7 +1294,8 @@ def t8_checks(work):
     set_rows(b2, **{"G PAPA": {"id": "STRANGER"}})
     r = py(e2, again)
     check("Try again with another drive at the stopped backup's place, the settings changed since: nothing starts "
-          "(before: that drive got the photos)", r[0] is False and "is not the one" in str(r[1]) and not list(top.iterdir()), str(r))
+          "(before: that drive got the photos)", r[0] is False and ("G PAPA isn't plugged in" if WINDOWS else "is not the one") in str(r[1])
+          and not list(top.iterdir()), str(r))
     set_rows(b2, **{"G PAPA": {"id": "PHOTO"}})
     check("... its own drive back: it starts", py(e2, again)[0] is True)
     wait(e2)
@@ -1543,17 +1554,22 @@ def j_unlisted(work):
 
 def j_not_listed(work):
     print("T23 joined. Whole, but not on Your backups: finished, and said")
-    base, home, env, slot, dest = plain_day(work, "j-list")
-    (home / "queue.json").mkdir()           # the list of shoots can't be read or saved
-    st = go_job(env, slot, dest, "--second", base / "drives" / "LaCie")
-    v = view(env)
-    check("every photo is copied, checked and in its folder: finished, with the line, and the second copy is still made "
-          "(before: \"The backup stopped with a problem\")", st.get("state") == "done" and str(st.get("line")).startswith("The backup itself is whole")
-          and v.get("checked") is True and st.get("second_ok") is True and str(work) not in str(st.get("line")), f"{st} {v}")
-    os.rmdir(home / "queue.json")
-    st = go_job(env, slot, dest)
-    rows = py(env, "import backups_page as b\nout(len(b.data()['rows']))")
-    check("... the same card again, as the line says: its shoot is on Your backups, nothing copied twice", st.get("state") == "done" and rows == 1 and len(photos_on(dest)) == 4, f"{st} {rows}")
+    for how in ("damaged", "a folder"):     # the list of shoots can't be read, two ways
+        if how == "a folder" and WINDOWS:
+            skip("the list's place taken by a folder", "a PC answers that as 'in use', which is done later and is no failure")
+            continue
+        base, home, env, slot, dest = plain_day(work, "j-list-" + how.replace(" ", "-"))
+        q = home / "queue.json"
+        q.write_bytes(b'{"shoots": [') if how == "damaged" else q.mkdir()
+        st = go_job(env, slot, dest, "--second", base / "drives" / "LaCie")
+        v = view(env)
+        check(f"every photo is copied, checked and in its folder: finished, with the line, and the second copy is still made ({how}) "
+              "(before: \"The backup stopped with a problem\")", st.get("state") == "done" and str(st.get("line")).startswith("The backup itself is whole")
+              and v.get("checked") is True and st.get("second_ok") is True and str(work) not in str(st.get("line")), f"{st} {v}")
+        q.unlink() if how == "damaged" else os.rmdir(q)
+        st = go_job(env, slot, dest)
+        rows = py(env, "import backups_page as b\nout(len(b.data()['rows']))")
+        check(f"... the same card again, as the line says: its shoot is on Your backups, nothing copied twice ({how})", st.get("state") == "done" and rows == 1 and len(photos_on(dest)) == 4, f"{st} {rows}")
 
 
 def j_reader(work):
