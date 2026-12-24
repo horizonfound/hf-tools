@@ -96,6 +96,15 @@ OUR_WORDS = {
     "sources_gone": " The photos it was copied from are not all in the drop box any more.",
     # "clear it out whenever you like" is said only when everything in the drop box has a checked copy. When
     # something there has none, the line ends with what that is instead, and never says clear it.
+    # a folder that will not open (no permission, a drive in trouble): what is in it is not known, so it was not copied
+    "shut": ("folder that couldn't be opened", "folders that couldn't be opened"),
+    "shut_look": ("{n} in there couldn't be opened, so nothing in {it} was looked at and nothing in {it} will be copied: {names}. "
+                  "Check that {it} can be opened in {app}, then look again."),
+    # one sort at a time: another one is copying out of the drop box at this moment
+    "sorting": "STOP: photos are being copied out of the drop box right now. Nothing was changed. Try again in a moment.",
+    # D4: the drive looks like a memory card (studio_file.card_line says which, and why); the chat's way on
+    "card_ask": (" Nothing was made. Ask them. Only if they say it is their own drive: studio_file.py set --mine "
+                 "\"{drive}\", then run this again."),
     "only_here": " Still only in the drop box: {things}. Keep {those}.",
     "still_here_keep": (" What you dropped is still in the drop box, exactly as you dropped it: put it back where it "
                         "came from if you moved it in by accident."),
@@ -321,8 +330,9 @@ def setup(where=None, home_path=None, another=False):
     h = Path(home_path) if home_path else named_place(where) / HOME_NAME
     if not h.parent.is_dir():
         raise SystemExit(f"STOP: {h.parent} isn't a folder I can see. Nothing made.")
-    if studio_file.is_card(h) is not None:       # D4: the top of that drive is a memory card's (a camera folder near by is not)
-        raise SystemExit("STOP: " + studio_file.CARD_WORDS)
+    card = studio_file.is_card(h)                # D4: the top of that drive is a memory card's (a camera folder near by is not)
+    if card is not None:                         # it may be their own drive with a card's folder dragged onto it (T5): say why, and the way on
+        raise SystemExit("STOP: " + studio_file.card_line(card) + OUR_WORDS["card_ask"].format(drive=card))
     row = None if another else found_before(h)
     if row:
         raise SystemExit("STOP: " + found_ask(row))
@@ -413,10 +423,32 @@ def need_home():
 
 # ---------- the look ----------
 
-def walk(top):
-    """Every file under the drop box, with its path relative to it. Hidden files and libraries skipped."""
+def _shut_into(top, shut):
+    """What os.walk is to do about a folder it can't open: its place under `top` ("" for `top` itself) goes in `shut`.
+    None when nobody asked (a folder that can't be opened is then passed over, as os.walk does by itself)."""
+    if shut is None:
+        return None
+
+    def note(ex):
+        rel = rel_or_none(getattr(ex, "filename", None), top)
+        if rel is not None and rel not in shut:
+            shut.append(rel)
+    return note
+
+
+def rel_or_none(path, top):
+    try:
+        rel = Path(path).relative_to(top).as_posix()
+    except (TypeError, ValueError):
+        return None
+    return "" if rel == "." else rel
+
+
+def walk(top, shut=None):
+    """Every file under the drop box, with its path relative to it. Hidden files and libraries skipped.
+    `shut`: a list that is given every folder that couldn't be opened, so nobody says "everything" over it."""
     out = []
-    for root, dirs, files in os.walk(top):
+    for root, dirs, files in os.walk(top, onerror=_shut_into(top, shut)):
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and Path(d).suffix.lower() not in LIBRARY_SUFFIX)
         for f in sorted(files):
             if f.startswith(".") or f in SKIP_NAMES or f.endswith(".studio-partial"):   # a copy of ours, not yet finished
@@ -445,6 +477,16 @@ def icloud_words(n):
     one = n == 1
     return OUR_WORDS["icloud_look"].format(n=plural(n, "photo"), are="is" if one else "are", they="it" if one else "they",
                                            them="it" if one else "them", app=this_computer.FILES_APP) if n else ""
+
+
+def shut_words(shut):
+    """The folders of a look that couldn't be opened, in plain words; "" for none."""
+    if not shut:
+        return ""
+    names = [f'"{s.split("/")[-1]}"' if s else f'"{DROP_NAME}"' for s in shut]
+    return OUR_WORDS["shut_look"].format(n="A folder" if len(shut) == 1 else f"{len(shut)} folders", it="it" if len(shut) == 1 else "them",
+                                         names=", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else ""),
+                                         app=this_computer.FILES_APP)
 
 
 def kind(rel):
@@ -523,10 +565,13 @@ def look(h, gap_minutes=120, previews_per=4):
     drop = h / DROP_NAME
     studio = h / ".studio" / "drop"
     studio.mkdir(parents=True, exist_ok=True)
-    files = walk(drop)
+    shut = []
+    files = walk(drop, shut)
     not_here = [f for f in only_in_icloud(drop) if kind(f) == "photo"]
-    if not files and not_here:
-        say(icloud_words(len(not_here)))
+    if not files and (not_here or shut):
+        for words in (icloud_words(len(not_here)), shut_words(shut)):
+            if words:
+                say(words)
         return None
     if not files:
         say("The drop box is empty. Drag a folder of finished photos into \"Drop a shoot here\" and say the word.")
@@ -620,6 +665,8 @@ def look(h, gap_minutes=120, previews_per=4):
         result["not_shown"] = unshown
     if not_here:
         result["not_here"] = not_here
+    if shut:
+        result["shut"] = shut
     save_text(studio / "look.json", json.dumps(result, indent=1, ensure_ascii=False))
     return result
 
@@ -664,6 +711,8 @@ def summary(r):
         lines.append(f"{plural(n, 'photo')} could not be shown on the contact sheet: {why}")
     if r.get("not_here"):
         lines.append(icloud_words(len(r["not_here"])))
+    if r.get("shut"):
+        lines.append(shut_words(r["shut"]))
     if r["sheet"]:
         lines.append(f"Contact sheet, one row per group: {r['sheet']}")
     lines.append("")
@@ -718,6 +767,8 @@ def date_name(g_list):
 
 
 def plural(n, word):
+    if n != 1 and word == OUR_WORDS["shut"][0]:
+        return f"{n} {OUR_WORDS['shut'][1]}"
     return f"{n} {word}{'s' if n != 1 else ''}"
 
 
@@ -886,11 +937,13 @@ def set_bad_copy_aside(dst, aside=None):
 
 
 def drop_part(part):
-    """Take away our own half-made copy (its partial name). A copy an earlier version made of a photo locked in the
-    camera is locked too and can't be removed as it is (T2): the lock comes off first, and only when the partial name
-    is that file's only name (with another name it may be a photo of theirs, whose lock is theirs)."""
+    """Take away our own half-made copy (its partial name); one that is gone already is fine. A copy an earlier version
+    made of a photo locked in the camera is locked too and can't be removed as it is (T2): the lock comes off first,
+    and only when the partial name is that file's only name (with another name it may be a photo of theirs, whose lock is theirs)."""
     try:
         os.unlink(part)
+    except FileNotFoundError:
+        return
     except PermissionError:
         if os.path.islink(part) or os.lstat(part).st_nlink != 1 or not this_computer.clear_lock_mark(part):
             raise
@@ -1064,6 +1117,7 @@ def finish_unfinished(h):
                     continue
                 copy_move(m, src, dst, problems)
         except CopyHeld:
+            this_computer.flush_drive(h)         # the log says "done" of what is in, so that is on the drive first
             write_log(h, log)
             raise
         this_computer.flush_drive(h)             # as do_sort (N28)
@@ -1118,8 +1172,8 @@ def only_in_drop(h, run=None):
             state = "copy"
         return state
 
-    counts, libraries = {}, {}
-    for root, dirs, files in os.walk(drop):
+    counts, libraries, shut = {}, {}, []
+    for root, dirs, files in os.walk(drop, onerror=_shut_into(drop, shut)):
         keep = []
         for d in sorted(dirs):
             if d.startswith("."):
@@ -1153,6 +1207,8 @@ def only_in_drop(h, run=None):
     for rel in only_in_icloud(drop):             # none of these has been copied: never "clear it" over them (D13)
         key = ("6", OUR_WORDS["icloud_photo" if kind(rel) == "photo" else "icloud_file"])
         counts[key] = counts.get(key, 0) + 1
+    if shut:                                     # nobody knows what is in it: never "clear it" over that either
+        counts[("7", OUR_WORDS["shut"])] = len(shut)
     things = [f"{n} {one if n == 1 else many}" for (_, (one, many)), n in sorted(counts.items(), key=lambda kv: kv[0][0])]   # sorted() keeps the order they were met in within a kind
     things += [(("an " if one[:1] in "AEIOU" else "a ") + one) if n == 1 else f"{n} {many}" for (one, many), n in libraries.items()]
     return things, sum(counts.values()) + sum(libraries.values())
@@ -1268,8 +1324,19 @@ def _bring(h, src, mine):
         if b.get("status") != "copying":
             return False
         return mine == "held" or (mine == "none" and type(b.get("pid")) is int and this_computer.still_running(b["pid"]) is False)
+
+    def still_that_shoot(b):
+        """Is every photo that got in still in the folder they chose, under the same name and size? When it is not, the
+        folder has been used again since (the one export folder, now holding the next client's photos), and those
+        never go in with the ones from before: this bring gets a folder of its own, as it always did."""
+        try:
+            return all(size_is(src / rel, (drop / b["into"] / rel).stat().st_size)
+                       for rel in walk(drop / b["into"]) if kind(rel) == "photo")
+        except OSError:
+            return False
     again = next((b for b in stopped if (b.get("status") == "stopped" or cut_off(b)) and b.get("into")
-                  and this_computer.same_place(b.get("from", ""), where_from) and (drop / b["into"]).is_dir()), None)
+                  and this_computer.same_place(b.get("from", ""), where_from) and (drop / b["into"]).is_dir()
+                  and still_that_shoot(b)), None)
     if again:
         dest = drop / again["into"]
     else:
@@ -1287,7 +1354,8 @@ def _bring(h, src, mine):
     if full:
         say("STOP: " + full)
         return None
-    files = walk(src)
+    shut = []
+    files = walk(src, shut)
     total = sum(1 for rel in files if kind(rel) == "photo")
     if total and mine:
         entry.update({"status": "copying", "when": datetime.now().isoformat(timespec="seconds"), "of": total, "pid": os.getpid()})
@@ -1321,6 +1389,8 @@ def _bring(h, src, mine):
     away = sum(1 for rel in only_in_icloud(src) if kind(rel) == "photo")
     if away:
         skipped[OUR_WORDS["icloud_left"]] = away
+    if shut:
+        skipped[OUR_WORDS["shut"][0]] = len(shut)
     if copied:
         this_computer.flush_drive(h)             # the drive has written down what it was handed, before "copied" is said (N28)
     entry.pop("pid", None)
@@ -1495,6 +1565,7 @@ def do_sort(h, mode, specs, one_name, undated_to, dry_run):
         for m in moves:
             copy_move(m, drop / m["src"], h / m["dst"], problems)
     except CopyHeld as held:
+        this_computer.flush_drive(h)             # the log says "done" of what is in, so that is on the drive first
         write_log(h, log)        # still "copying", with what's done marked: the next look or sort finishes the rest
         say(held.words())
         return 1
@@ -1503,8 +1574,11 @@ def do_sort(h, mode, specs, one_name, undated_to, dry_run):
     this_computer.flush_drive(h)
     run["problems"] = problems
     run["status"] = "problems" if problems else "done"
-    write_log(h, log)
+    # The post kits' records first, the log's "done" last (as finish_unfinished): a sort stopped between the two is
+    # still "copying" in the log, so the next look finishes it. The other way round, a post kit was left with no
+    # record and nothing ever made one.
     write_kits(h, run)
+    write_log(h, log)
     put_look_away(h, run)
     return sorted_words(run, h)
 
@@ -1684,8 +1758,22 @@ def run_command(a):
         for k in ks:
             say(f"  {k['folder']}   {k['photos']} photos" + ("   post kit made" if k["kit"] else ""))
         return 0
-    if a.cmd == "look":
+    if a.cmd in ("look", "sort"):
+        # One at a time: a look finishes a sort that was cut off, and one that is still running is not cut off.
         h = need_home()
+        try:
+            (h / ".studio" / "drop").mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass                                 # what follows says what is wrong with the drive
+        with record_file.held(h / ".studio" / "drop" / "sort.lock", 0) as mine:
+            if mine is False:
+                say(OUR_WORDS["sorting"])
+                return 1
+            return look_or_sort(h, a)
+
+
+def look_or_sort(h, a):
+    if a.cmd == "look":
         try:
             finished = finish_unfinished(h)
             if finished:
@@ -1700,7 +1788,6 @@ def run_command(a):
         say(summary(r))
         return 0
     if a.cmd == "sort":
-        h = need_home()
         mode = "one" if a.one is not None else "only" if a.only else "separate" if a.separate else None
         if not mode:
             say("STOP: say how: --separate, --one \"<name>\", or --only g01=<name>.")

@@ -190,18 +190,29 @@ def _older(folder, only=None, coming=()):
     return older + _in_the_way(folder, coming, older)
 
 
-def set_aside_older(kit, into, folder, only=None, coming=(), moved=None):
+def set_aside_older(kit, into, folder, only=None, coming=(), moved=None, before=None):
     """A fresh export replaces the earlier Canva files under the same names. The earlier ones are
     moved (same drive, never deleted) into the kit's hidden folder, dated, so nothing is lost.
     `only`: just these file names (one story re-exported leaves the other stories alone).
     `coming`: the fresh files' places; anything the drive takes for one of them goes aside too.
-    `moved`: a list that gets (the file, where it went) as each goes aside, so a stop part way still says what moved."""
+    `moved`: a list that gets (the file, where it went) as each goes aside, so a stop part way still says what moved.
+    `before`: called once with every (file, where it will go) before the first one moves, so it can be written down."""
     older = _older(folder, only, coming)
     if not older:
         return None
     stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
     dest = kit / ".kit" / "canva-older" / f"{into} {stamp}"
     dest.mkdir(parents=True, exist_ok=True)
+    if before is not None:
+        taken = {_fold(p.name) for p in dest.iterdir()}
+        plan = []
+        for p in sorted(older):
+            name, k = p.name, 2
+            while _fold(name) in taken:             # as the loop below names it
+                name, k = f"{Path(p.name).stem} ({k}){Path(p.name).suffix}", k + 1
+            taken.add(_fold(name))
+            plan.append((p, dest / name))
+        before(plan)
     for p in sorted(older):
         # Never over a file already set aside (two exports within one second share the dated folder): the
         # later one then gets " (2)". On a PC a file held open for a moment gets a few short waits.
@@ -242,6 +253,29 @@ def _theirs(kit, into, c, went):
             out.append({"name": name, "kept": kept.relative_to(kit / ".kit").as_posix(), "from": into,
                         "when": datetime.now().isoformat(timespec="seconds"), "sha256": sha})
     return out
+
+
+def _finish_stopped(kit, rec):
+    """An earlier export that was cut off (killed, the drive pulled) left what it had written down before it moved
+    anything: canva.coming = {folder: {"sums": {name: fingerprint}, "aside": [rows]}}. What it did get done goes on the
+    record, as it would have itself: a file it put in, still byte for byte what it downloaded, is the Assistant's own; a
+    file of theirs it had moved to the hidden folder is listed as theirs. Returns those files' names. Inside update_rec."""
+    c = rec.setdefault("canva", {})
+    for into, got in (c["coming"] if isinstance(c.get("coming"), dict) else {}).items():
+        sums = got.get("sums") if isinstance(got, dict) else None
+        for name, sha in (sums if isinstance(sums, dict) else {}).items():
+            if isinstance(sha, str) and _sha_or_none(kit / into / name) == sha:
+                _note_sum(c, into, name, sha)
+    had = {x.get("kept") for x in rec.get(kit_mod.SET_ASIDE) or [] if isinstance(x, dict)}
+    late = [x for x in kit_mod.aside_from_a_stop(kit, rec) if x["kept"] not in had]
+    kit_mod.note_theirs(rec, late)
+    c.pop("coming", None)
+    return [x["name"] for x in late]
+
+
+def _note_sum(c, into, name, sha):
+    wrote = c.setdefault("sums", {}).setdefault(into, {})
+    wrote[name] = ([s for s in wrote.get(name) or [] if s != sha] + [sha])[-SUMS_KEPT:]
 
 
 def _drop(t):
@@ -371,9 +405,23 @@ def fetch(kit, into, urls, names, start=1):
             say(f"STOP: couldn't download file {i} from Canva ({r.stdout.strip() or r.stderr.strip()[:80]}). The links last a day; ask for a fresh export if it's older. Nothing in the kit changed.")
             return 1
         pending.append((dst, tmp))
-    got, blocked, stop, aside = [], [], None, []
+    got, blocked, stop, aside, planned, late = [], [], None, [], [], []
+
+    def write_down(plan):
+        """Before the first file moves (N30): the fingerprints of what is about to go in, and which of the files about
+        to be set aside are theirs. So an export cut off anywhere after this is still told right by the next one."""
+        fresh = {d.name: _sha_or_none(t) for d, t in pending}
+        went = [(p.name, t, _sha_or_none(p)) for p, t in plan]
+
+        def noted(rec):
+            late[:] = _finish_stopped(kit, rec)
+            c = rec.setdefault("canva", {})
+            planned[:] = _theirs(kit, into, c, went)
+            c["coming"] = {into: {"sums": {n: s for n, s in fresh.items() if s}, "aside": list(planned)}}
+        kit_mod.update_rec(kit, noted)
     try:
-        set_aside_older(kit, into, folder, only=only, coming=[d for d, _ in pending], moved=aside)
+        if set_aside_older(kit, into, folder, only=only, coming=[d for d, _ in pending], moved=aside, before=write_down) is None:
+            write_down([])
         for dst, tmp in pending:
             # The fresh file takes its name, never over another: one that turned up there just now stays as it is.
             if this_computer.rename_new(tmp, dst):
@@ -386,6 +434,11 @@ def fetch(kit, into, urls, names, start=1):
         for dst, tmp in pending:
             if dst.name not in got:
                 _drop(tmp)
+    except ValueError:     # the kit's record can't be read (write_down): nothing has moved yet
+        for _, tmp in pending:
+            _drop(tmp)
+        say("STOP: this post kit's own record can't be read right now, so the fresh Canva files were not put in. Nothing in the kit changed.")
+        return 1
     if stop is not None:
         why = (f"{Path(stop.filename).name}: " if getattr(stop, "filename", None) else "") + str(stop.strerror or stop)
         if isinstance(stop, PermissionError) and this_computer.WINDOWS:
@@ -412,19 +465,20 @@ def fetch(kit, into, urls, names, start=1):
             there = set(got)
 
     shas = {n: _sha_or_none(folder / n) for n in got}                   # what this run wrote (N30), read outside the lock
-    went = [(p.name, t, _sha_or_none(t)) for p, t in aside]
-    theirs = []
+    went = {p.name: t for p, t in aside}
+    # what was theirs was decided before anything moved (write_down); here, only the ones that did move, where they are
+    theirs = [dict(x, kept=went[x["name"]].relative_to(kit / ".kit").as_posix()) for x in planned if x["name"] in went]
 
     def noted(rec):
         # read, changed and saved as one step under the kit's lock, and only the Canva fields (Dec 23: before,
         # the whole record was saved from a copy read without the lock)
         c = rec.setdefault("canva", {})
-        theirs[:] = _theirs(kit, into, c, went)
+        c.pop("coming", None)
         kit_mod.note_theirs(rec, theirs)
-        wrote = c.setdefault("sums", {}).setdefault(into, {})
+        c.setdefault("sums", {}).setdefault(into, {})
         for name, sha in shas.items():
             if sha:
-                wrote[name] = ([s for s in wrote.get(name) or [] if s != sha] + [sha])[-SUMS_KEPT:]
+                _note_sum(c, into, name, sha)
         if stopped:
             got_all = sorted(n for n in set(c.get("files", {}).get(into, [])) | set(got) if n in there)
         elif into == "Stories" or start != 1:   # one at a time: keep the others listed
@@ -445,8 +499,8 @@ def fetch(kit, into, urls, names, start=1):
     elif aside:
         say(f"{len(aside)} of the earlier Canva files from {into} {'was' if len(aside) == 1 else 'were'} set aside (not "
             f"deleted) in the kit's hidden folder before it stopped.")
-    if theirs:
-        say(kit_mod.aside_words(kit, [x["name"] for x in theirs]))
+    if theirs or late:
+        say(kit_mod.aside_words(kit, late + [x["name"] for x in theirs]))
     return 1 if stopped else 0
 
 

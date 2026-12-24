@@ -104,6 +104,11 @@ WORDS = {
     # D13: photos of the picked folder that are only in iCloud (an older Mac's hidden stand-ins)
     "icloud_none": "The photos in that folder are only in iCloud, not on this computer, so nothing was copied. Download them first, then pick the folder again.",
     "icloud_some": "{n} photo{s} in that folder {are} only in iCloud, not on this computer, so {they} not in the shoot. Once downloaded, pick the same folder again.",
+    # a folder inside the picked one that will not open (no permission, a drive in trouble): what is in it did not come in
+    "shut_none": "That folder, or a folder in it, couldn't be opened, so nothing was copied. Check that it opens, then pick it again.",
+    "shut_some": "{n} folder{s} inside that one couldn't be opened, so nothing in {it} is in the shoot. Once {it} can be opened, pick the same folder again.",
+    # photos of a copy that was cut off (a drive pulled, a power cut) that turned out not to be whole
+    "mended": "{n} photo{s} from the copy that was cut off {were} not whole, so {they} copied again and checked: {names}. The one{s} that {were} not whole {are} kept in the post kit's hidden folder, not deleted.",
     "log_unread": "The Assistant's list of the shoots it has made can't be read right now, so nothing was copied. Try again in a moment, or tell the Assistant.",
 }
 
@@ -257,8 +262,9 @@ def where_home():
     if place is None:
         raise Trouble(WORDS["no_place"])
     h = place / posts.HOME_NAME
-    if studio_file.is_card(place) is not None:      # D4
-        raise Trouble(studio_file.CARD_WORDS)
+    card = studio_file.is_card(place)               # D4
+    if card is not None:
+        raise Trouble(studio_file.card_line(card))
     row = posts.found_before(h)
     if row:
         raise FoundBefore(row)
@@ -326,10 +332,10 @@ def refusal(h, src, there=True):
 
 # ---------- the plan ----------
 
-def finished_photos(src):
+def finished_photos(src, shut=None):
     """The finished photos under the folder they picked (posts.walk: hidden files, Lightroom catalogs and Photos
-    libraries skipped), as paths relative to it, in name order."""
-    return [rel for rel in posts.walk(src) if posts.kind(rel) == "photo"]
+    libraries skipped), as paths relative to it, in name order. `shut`: a list given the folders that couldn't be opened."""
+    return [rel for rel in posts.walk(src, shut) if posts.kind(rel) == "photo"]
 
 
 def _fold(name):
@@ -481,7 +487,9 @@ def since_then(src, rels, run):
     """What the folder holds now against what its shoot was made from: (the photos that are different now, the photos
     the shoot never had), as paths in the folder. Every photo that was copied then is read once and compared with the
     fingerprint the log kept of it, so a photo of the same name is only "the same" when it is. A copy that never got
-    done (a run cut off) is neither: it is finished as always. A photo that can't be read right now is let be here."""
+    done (a run cut off) has no fingerprint: the size and file time written down with the plan say whether the folder
+    still holds that photo (a plan from before those were kept says nothing, and it is finished as always). A photo
+    that can't be read right now is let be here."""
     was = {m["src"]: m for m in run.get("moves", []) if isinstance(m, dict) and isinstance(m.get("src"), str)}   # the last one of a name is the newest
     differ, new = [], []
     for r in rels:
@@ -494,7 +502,36 @@ def since_then(src, rels, run):
                     differ.append(r)
             except OSError:
                 pass
+        elif type(m.get("size")) is int:
+            try:
+                if _stamp(src / r) != (m["size"], m.get("mtime")):
+                    differ.append(r)
+            except OSError:
+                pass
     return differ, new
+
+
+def _stamp(p):
+    st = os.stat(p)
+    return st.st_size, int(st.st_mtime)
+
+
+def still_whole(m, copy, original, logged):
+    """A copy that a cut-off run had marked done: is it the photo it was? The log is saved every few photos and the
+    drive is only asked to write everything down at the end, so after a pulled drive or a power cut the log can say
+    "done" of a photo that never got there whole. True when it has its fingerprint. One that has not, but was saved
+    after the log's last word on it (`logged`), is one they have worked on since, and is theirs: True, left alone.
+    A copy with its original's own file time was never touched by anyone. Can't be read: False, and it is compared
+    with its original by the copy that follows."""
+    if not (isinstance(m.get("sha256"), str) and m["sha256"]):
+        return True                                 # nothing to go by: as before
+    try:
+        if posts.file_sha(copy) == m["sha256"]:
+            return True
+        when = os.stat(copy).st_mtime
+        return int(when) != _stamp(original)[1] and logged is not None and when > logged + 3
+    except OSError:
+        return False
 
 
 # ---------- the job record the page follows ----------
@@ -600,12 +637,17 @@ def make(folder, progress=None, name=None, add=False):
     if no:
         raise Trouble(WORDS[no])
     src = src.resolve()
-    rels = finished_photos(src)
+    shut = []
+    rels = finished_photos(src, shut)
     away = sum(1 for r in posts.only_in_icloud(src) if posts.kind(r) == "photo")
     if not rels and away:
         raise Trouble(WORDS["icloud_none"])
+    if not rels and shut:
+        raise Trouble(WORDS["shut_none"])
     if not rels:
         raise Trouble(WORDS["none"])
+    if shut:
+        say(WORDS["shut_some"].format(n=len(shut), s=_s(len(shut)), it="it" if len(shut) == 1 else "them"))
     if away:
         say(WORDS["icloud_some"].format(n=away, s=_s(away), are="is" if away == 1 else "are", they="it's" if away == 1 else "they're"))
     done_before, afresh, again = set(), False, []
@@ -638,6 +680,11 @@ def make(folder, progress=None, name=None, add=False):
     content.mkdir(parents=True, exist_ok=True)
     log = read_log(h)
     run = None if afresh else earlier_run(h, src, log)
+    cut_off = run is not None and run.get("status") == "copying"
+    try:
+        logged = log_path(h).stat().st_mtime if cut_off else None        # when the log last said what was done
+    except OSError:
+        logged = None
     if run is None:
         when = shoot_date(src, rels)
         own = posts.clean_name(posts.date_name([{"folders": [src.name]}]))     # the folder's own name
@@ -672,6 +719,8 @@ def make(folder, progress=None, name=None, add=False):
     kit = content / run["kit"]
     before = {m["src"]: m["dst"] for m in run["moves"] if isinstance(m, dict) and isinstance(m.get("src"), str) and isinstance(m.get("dst"), str)}
     names = names_for(rels, before, _listing(kit / "Photos"))
+    undone = {m["src"] for m in run["moves"] if isinstance(m, dict) and not m.get("done")}
+    again = [r for r in again if r not in undone]       # one that never got in has no earlier photo to stand beside
     by_src = {m["src"]: m for m in run["moves"] if isinstance(m, dict) and isinstance(m.get("src"), str)}
     if again:
         # new edits under names the shoot already has: each comes in under a free name; the earlier photo, and its
@@ -688,15 +737,26 @@ def make(folder, progress=None, name=None, add=False):
             run["moves"].append(m)
             by_src[r] = m
     moves = [by_src[r] for r in rels]
+    for m in moves:
+        if not m.get("done"):                       # which photo this is, until it is in (since_then); dropped again then
+            try:
+                m["size"], m["mtime"] = _stamp(src / m["src"])
+            except OSError:
+                pass
     write_log(h, log)                               # the plan first, before a byte is copied
     photos = kit / "Photos"
     photos.mkdir(parents=True, exist_ok=True)
     aside = kit / ".kit" / "copies-set-aside"
-    bad = []
+    bad, mended = [], []
     progress(state="working", words=WORDS["working"].format(n=0, of=len(moves)), done=0, of=len(moves))
     for i, m in enumerate(moves, 1):
         listing = _listing(photos)
         spelled = _listed(listing, m["dst"])
+        if cut_off and m.get("done") and spelled is not None and not still_whole(m, photos / spelled, src / m["src"], logged):
+            if posts.set_bad_copy_aside(photos / spelled, aside):     # our own copy, not whole: kept, and made again below
+                spelled = None
+                mended.append(m)
+            m["done"] = False
         if m.get("done") and spelled is not None:
             pass                                    # copied and checked by an earlier run: left as it is
         else:
@@ -710,17 +770,26 @@ def make(folder, progress=None, name=None, add=False):
                     write_log(h, log)
                     got = posts.copy_checked(src / m["src"], photos / m["dst"], aside=aside)
             except OSError as ex:
+                this_computer.flush_drive(kit)      # the log says "done" of what is in, so that is on the drive first
                 write_log(h, log)                   # still "copying", with what is done marked: the next run finishes it
                 n = sum(1 for x in moves if x.get("done"))
                 raise Trouble(WORDS["held"].format(why=posts.could_not(ex), n=n, of=len(moves)))
             m["done"] = got is not None
             if got:
                 m["sha256"] = got
+                m.pop("size", None)
+                m.pop("mtime", None)
             else:
                 bad.append(m["src"])
         if i % SAVE_EVERY == 0:
             write_log(h, log)
         progress(state="working", words=WORDS["working"].format(n=i, of=len(moves)), done=i, of=len(moves))
+    mended = [m["dst"] for m in mended if m.get("done")]
+    if mended:
+        n = len(mended)
+        say(WORDS["mended"].format(n=n, s=_s(n), were="was" if n == 1 else "were", are="is" if n == 1 else "are",
+                                   they="it was" if n == 1 else "they were",
+                                   names=", ".join(mended[:6]) + (f" and {n - 6} more" if n > 6 else "")))
     if bad:
         run["status"] = "problems"
         run["problems"] = bad[:50]

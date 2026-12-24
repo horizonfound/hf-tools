@@ -106,6 +106,8 @@ BUSY_EXIT = 3                    # a command that could not get its turn ends wi
 # Ours, drafts, said in the chat only (never sent to the page, so the page's own table of words is as it was)
 OUR_CHAT_WORDS = {
     "busy": "The editing queue is busy right now, so nothing was changed. Try again in a moment.",
+    # follow-settle (T49): rows an older backup left behind under a day-folder name that has been used again
+    "not_its": " {n} from another backup with the same day name {was} left as {it} {was}.",
 }
 _POSTS_LOCK = threading.Lock()   # Make posts from this shoot: one look for edited photos at a time
 POSTS_MIN_MATCH = 3              # edited photos that must match the shoot before a folder is taken as its exports
@@ -608,10 +610,60 @@ def noted_same(s, note):
             and this_computer.name_key(d.get("rel") or "") == this_computer.name_key(note.get("rel") or ""))
 
 
+_FACTS = {}
+
+
+def shoot_facts(studio):
+    """What a backup's own records say of its shoots: {a shoot's id: {"folder", "shot", "count", "clips"}}; {} when they
+    can't be read. Read once for each version of the two files, however many rows ask."""
+    try:
+        studio = Path(studio)
+        key = (str(studio),) + tuple((st.st_mtime_ns, st.st_size) for st in (os.stat(studio / n) for n in ("shoots.json", "groups.json")))
+        if key not in _FACTS:
+            groups = {g["id"]: g for g in json.loads((studio / "groups.json").read_text(encoding="utf-8"))["groups"]}
+            got = {}
+            for x in json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["shoots"]:
+                gs = [groups[g] for g in x.get("groups", []) if g in groups]
+                n, c = counted(x, groups)
+                got[x["id"]] = {"folder": x.get("folder"), "shot": gs[0]["start"][:10] if gs else None, "count": n, "clips": c}
+            if len(_FACTS) > 500:
+                _FACTS.clear()
+            _FACTS[key] = got
+        return _FACTS[key]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def is_its_shoot(s, studio):
+    """Is this row one of the shoots of the backup whose records are at `studio`? By what the row and the records both
+    say: the shoot's id, its day, how many photos, its folder. Everything both know must agree, and the folder or the
+    count must be among it. Never by where the records are: that is what is being asked."""
+    x = shoot_facts(studio).get(s.get("shoot"))
+    if not x:
+        return False
+    if s.get("shot") and x["shot"] and s["shot"] != x["shot"]:
+        return False
+    known = 0
+    if type(s.get("count")) is int and type(x["count"]) is int:
+        # (an older row counted the clips with the photos)
+        if (s["count"], s.get("clips") or 0) not in ((x["count"], x["clips"]), (x["count"] + x["clips"], 0)):
+            return False
+        known += 1
+    if s.get("folder") and x["folder"]:
+        def last(p):
+            return this_computer.name_key(str(p).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]).casefold()
+        if last(s["folder"]) != last(x["folder"]):
+            return False
+        known += 1
+    return known > 0
+
+
 def studio_now(s):
     """Where a row's backup records are today: the place on record; the same place on that drive when it is plugged in
-    under another name; None when the drive at the recorded place is positively another one. A row with no note is
-    never guessed at: its place as it is written."""
+    under another name; None when the drive at the recorded place is positively another one, with another backup on it.
+    (A new drive under the old name with everything copied across, or the same one erased and filled again, has
+    another ID and this very backup at this very place: that is where the shoot is now.) A row with no note is never
+    guessed at: its place as it is written."""
     if not s.get("studio"):
         return None
     if not isinstance(s.get("drive"), dict):
@@ -620,7 +672,9 @@ def studio_now(s):
     got = now_at(s["studio"], s["drive"])
     if got is not None:
         return s["studio"] if same_place(got, s["studio"]) else str(got)
-    return None if Path(s["studio"]).exists() else s["studio"]
+    if Path(s["studio"]).exists():
+        return s["studio"] if is_its_shoot(s, s["studio"]) else None
+    return s["studio"]
 
 
 def rows_of(q, studio, shoot_id, note=None):
@@ -628,8 +682,9 @@ def rows_of(q, studio, shoot_id, note=None):
     Dec 23; an older list can hold two (the backup's place typed with other capitals), and a change of name goes to both.
     `note` (note_for): a row of the same backup under the drive's earlier name is one of them too."""
     mine = [x for x in q["shoots"] if x.get("shoot") == shoot_id]
-    if note:                                     # a row of another drive that had this name is not this backup's
-        mine = [x for x in mine if not (isinstance(x.get("drive"), dict) and x["drive"].get("id") and str(x["drive"]["id"]) != str(note["id"]))]
+    if note:                                     # a row of another drive that had this name is not this backup's (studio_now)
+        mine = [x for x in mine if not (isinstance(x.get("drive"), dict) and x["drive"].get("id") and str(x["drive"]["id"]) != str(note["id"]))
+                or (same_backup(x.get("studio"), studio) and same_backup(studio_now(x), studio))]
     exact = [x for x in mine if same_place(x.get("studio"), studio)]
     return exact + [x for x in mine if not any(x is y for y in exact) and (same_backup(x.get("studio"), studio) or noted_same(x, note))]
 
@@ -868,9 +923,11 @@ def register_night(q, night, read=None, staged=None, note=None, late=False):
 
 def follow_settle(day, records):
     """A backup was put away (T49, settle.py's last word): what still points into its day folder is told where its
-    records and its shoot folders are now. (how many rows, how many post kits). Rows of the list; and a post kit made
-    from that backup the older way (its "night", and its "photos_dir" when the photos went along), under that kit's
-    own lock. Only paths in the Assistant's records change; run twice it changes nothing."""
+    records and its shoot folders are now. (how many rows, how many post kits, how many rows were another backup's).
+    Rows of the list; and a post kit made from that backup the older way (its "night", and its "photos_dir" when the
+    photos went along), under that kit's own lock. Only paths in the Assistant's records change; run twice it changes nothing.
+    A day folder's name can be used again (two backups of one day), and versions before Dec 23 left an earlier one's
+    rows pointing at it: only what belongs to THESE records follows (its_own); the rest stays as it is."""
     day, records = Path(day).expanduser(), Path(records).expanduser()
     if day.name == "_studio":
         day = day.parent
@@ -890,11 +947,22 @@ def follow_settle(day, records):
                 return str(place_ / rel_in(p, top))
         return None
 
+    began = str((record_file.look(records / "manifest.json", wait=0.0)[1] or {}).get("started") or "")
+
+    def its_own(x):
+        """Written down after this backup began: its own. Else (before it, or no such time on either side: a clock put
+        back an hour, too) only when what both say of the shoot agrees (is_its_shoot)."""
+        when = str(x.get("added") or "")
+        return bool(when and began and when[:19] >= began[:19]) or is_its_shoot(x, records)
+
     def change(q):
-        n = 0
+        n, left = 0, 0
         for x in q["shoots"]:
             st = moved(x.get("studio"))
             if not st:
+                continue
+            if not its_own(x):
+                left += 1
                 continue
             x["studio"] = str(records)
             f = moved(x.get("folder"))
@@ -903,14 +971,14 @@ def follow_settle(day, records):
             if note:
                 x["drive"] = note
             n += 1
-        out["rows"] = n
-    out = {"rows": 0}
+        out["rows"], out["left"] = n, left
+    out = {"rows": 0, "left": 0}
     if any(moved(x.get("studio")) for x in load()["shoots"]):
         page_after(update(change, wait=REGISTER_WAIT, page=False))
-    return out["rows"], _kits_follow(moved, records)
+    return out["rows"], _kits_follow(moved, records, its_own, began), out["left"]
 
 
-def _kits_follow(moved, records):
+def _kits_follow(moved, records, its_own, began):
     import kit as kit_mod
     import posts
     h, n = posts.home(), 0
@@ -924,6 +992,12 @@ def _kits_follow(moved, records):
             continue
         pd = rec.get("photos_dir")
         new = moved(pd)
+        # A post kit's own folder has a name of its own; the shoot's folder is where its photos were, inside the day folder.
+        # With no time to go by and its photos elsewhere there is nothing to tell by, and it follows as before.
+        inside = Path(new).relative_to(records.parent.parent).parts if new else ()
+        if (inside or (rec.get("made") and began)) and not its_own(
+                {"added": rec.get("made"), "shoot": rec.get("shoot_id"), "folder": inside[0] if inside else None}):
+            continue
         new = new if new and not Path(pd).is_dir() and Path(new).is_dir() else None     # only when the photos really went there
 
         def change(r, night=rec["night"], pd=pd, new=new):
@@ -3014,9 +3088,10 @@ def run_command(a):
         page_after(q)
         say(f"Found {total} shoot{'s' if total != 1 else ''} not on the queue page yet; added. {len(archive(q))} in all, {len(waiting(q))} in the queue.")
     elif a.cmd == "follow-settle":
-        rows, kits = follow_settle(a.day, a.records)
-        say(f"{rows} shoot{'s' if rows != 1 else ''} and {kits} post kit{'s' if kits != 1 else ''} follow the backup to where it was put away."
-            if rows or kits else "Nothing pointed at the day folder.")
+        rows, kits, left = follow_settle(a.day, a.records)
+        say((f"{rows} shoot{'s' if rows != 1 else ''} and {kits} post kit{'s' if kits != 1 else ''} follow the backup to where it was put away."
+             if rows or kits else "Nothing pointed at the day folder." if not left else "None of this backup's shoots pointed at the day folder.")
+            + (OUR_CHAT_WORDS["not_its"].format(n=f"{left} shoot{'s' if left != 1 else ''}", was="was" if left == 1 else "were", it="it" if left == 1 else "they") if left else ""))
     elif a.cmd == "open":
         ok, words = open_folder(find(q, a.which))
         say(words)

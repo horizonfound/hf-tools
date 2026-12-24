@@ -161,6 +161,10 @@ NOT_UNDERSTOOD = "That didn't arrive the way it should have. Reload the page and
 OUR_WORDS = {
     "order_unread": ("STOP: this shoot's saved order can't be read right now, so nothing was changed and nothing was "
                      "saved over it. Try again in a moment. (The order is kept in {file}.)"),
+    # the saved order is damaged and there is none from before it: the shoot starts again from the photos picked
+    "order_damaged": ("(This shoot's saved order is damaged and can't be read, so the order starts again from the photos "
+                      "that were picked. If they had moved photos on the page, they will need to do it again. The file is "
+                      "kept as it is, as {file}.)"),
 }
 TOO_MANY = {"reel": "A reel holds up to 60 photos. Take one out first.",
             "carousel": "Instagram allows up to 20. Take one out first."}       # the page's own words for a full row
@@ -190,10 +194,11 @@ class Busy(Exception):
 
 
 class Unreadable(Busy):
-    """A kit's saved order (arrange.json) is there and can't be read, and there is no version before to use in its
-    place. It is never read as "no order yet" (before Dec 23 it was: the order they had made and every earlier
-    order were replaced by the Assistant's pick, and saved over). A Busy, so every caller that already says "not
-    now, nothing changed" for a held record says it here too. `path` is the file, for the chat's line."""
+    """A kit's saved order (arrange.json) is there and will not open right now. It is never read as "no order yet"
+    (before Dec 23 it was: the order they had made and every earlier order were replaced by the Assistant's pick,
+    and saved over). A Busy, so every caller that already says "not now, nothing changed" for a held record says it
+    here too: trying again in a moment helps. (One that is damaged never comes right by itself: see load.)
+    `path` is the file, for the chat's line."""
     def __init__(self, path):
         self.path = Path(path)
         super().__init__(f"{self.path.name} could not be read")
@@ -1110,13 +1115,20 @@ def arrange_path(kit):
 
 
 def load(kit):
-    """The kit's saved orders. None saved yet: an empty record, as ever. There and unreadable: the version before
-    (arrange.prev.json, kept at every save) when that reads; with none, Unreadable, and nothing is saved over it."""
+    """The kit's saved orders. None saved yet: an empty record, as ever. There and damaged: the version before
+    (arrange.prev.json, kept at every save) when that reads. There and it will not open right now: Unreadable.
+    Damaged with no good version before (any kit last saved before Dec 23 has none): nobody can read that order any
+    more, and refusing for good would shut the pickers and both designers of the shoot, whose designs are in files of
+    their own and are fine. So it is an empty record too, and the order starts from the pick; the next save keeps the
+    damaged file's bytes beside it as arrange.damaged-<date>.json (record_file.write_whole), and the chat is told."""
     p = arrange_path(kit)
     try:
         d, how = record_file.read(p, missing=None)
-    except record_file.Unreadable:
+    except record_file.Busy:
         raise Unreadable(p) from None
+    except record_file.Unreadable:
+        log(f"{kit.name}: arrange.json is damaged and there is no version before; the order starts again from the pick")
+        return {"v": 1}
     if how == "prev":
         log(f"{kit.name}: arrange.json could not be read; its version before was used")
     return d if isinstance(d, dict) else {"v": 1}
@@ -2231,8 +2243,20 @@ def apply_carousel(kit, dry=False, as_it_is=False):
     return 0
 
 
+def say_damaged(kit, since=False):
+    """The chat's line for an order that was damaged with none before it: before the next save (still under its own
+    name) and, with `since`, after it (its bytes kept beside it)."""
+    p = arrange_path(kit)
+    kept = sorted(p.parent.glob("arrange.damaged-*.json")) if since else []
+    if kept:
+        say(OUR_WORDS["order_damaged"].format(file=kept[-1]))
+    elif record_file.look(p)[0] == "damaged" and record_file.look(record_file.prev_path(p))[0] != "ok":
+        say(OUR_WORDS["order_damaged"].format(file=p))
+
+
 def cmd_earlier(kit, piece):
     p = load(kit).get(piece) or {}
+    say_damaged(kit, since=True)
     es = p.get("earlier") or []
     if not es:
         say("Nothing has been replaced.")
@@ -2278,6 +2302,8 @@ def main():
         say(f"  Photos on the numbered list: {len(rows)}" + ("" if rows else "  (none yet: kit.py sheet)"))
         say(f"  Stamp: {sheet_stamp(kit) or '(no list)'}")
         return 0
+    if a.cmd == "apply":
+        say_damaged(kit)
     if a.cmd == "previews":
         got = make_previews(kit, retry=not a.quiet_on_unreadable)
         if got.get("cant"):

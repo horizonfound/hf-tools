@@ -523,14 +523,15 @@ def start_from_night(night, shoot_id, folder=None, only_new=False):
 def unfinished(kit):
     """Is this folder a post kit of ours that was cut off between being made and getting its record? Only when it is
     completely empty, or holds nothing but a .kit that is empty too (or has only the scratch copy of the record that
-    was being saved). With anything else in it, it is somebody's folder and is left alone, as ever."""
+    was being saved). With anything else in it, it is somebody's folder and is left alone, as ever. What the computer
+    itself leaves in a folder that was only opened (.DS_Store and its like) is nothing in it."""
     try:
-        inside = os.listdir(kit)
+        inside = [n for n in os.listdir(kit) if n not in posts.SKIP_NAMES]
         if not inside:
             return True
         if inside != [".kit"] or (Path(kit) / ".kit").is_symlink():
             return False
-        return all(n == "kit.lock" or re.fullmatch(r"kit\.json\.\d+\.tmp", n) for n in os.listdir(Path(kit) / ".kit"))
+        return all(n == "kit.lock" or n in posts.SKIP_NAMES or re.fullmatch(r"kit\.json\.\d+\.tmp", n) for n in os.listdir(Path(kit) / ".kit"))
     except OSError:
         return False
 
@@ -1611,11 +1612,25 @@ def note_theirs(rec, rows):
     rec[SET_ASIDE] = have + [r for r in rows if not any(x.get("kept") == r["kept"] for x in have)]
 
 
+def aside_from_a_stop(kit, rec):
+    """Files of theirs that a Canva export was setting aside when it was cut off (canva_kit.fetch writes them down in
+    canva.coming before it moves anything): the ones that did get to the hidden folder, as rows of SET_ASIDE."""
+    coming = (rec.get("canva") or {}).get("coming") if isinstance(rec.get("canva"), dict) else None
+    rows = [x for c in (coming.values() if isinstance(coming, dict) else []) if isinstance(c, dict) and isinstance(c.get("aside"), list) for x in c["aside"]]
+    return [x for x in rows if isinstance(x, dict) and isinstance(x.get("kept"), str) and isinstance(x.get("name"), str)
+            and (kit / ".kit" / x["kept"]).is_file()]
+
+
 def _theirs_on_record(kit):
     try:
-        got = load_rec(kit).get(SET_ASIDE)
+        rec = load_rec(kit)
+        got = rec.get(SET_ASIDE)
+        late = aside_from_a_stop(kit, rec)
     except (OSError, ValueError):
         return []
+    if late:
+        got = got if isinstance(got, list) else []
+        got = got + [x for x in late if not any(isinstance(y, dict) and y.get("kept") == x["kept"] for y in got)]
     return [x for x in got if isinstance(x, dict) and isinstance(x.get("kept"), str) and isinstance(x.get("name"), str)] if isinstance(got, list) else []
 
 
@@ -1757,7 +1772,11 @@ def bring_back(kit, name):
         r = hits[0]
         folder, src = kit / r["from"], kit / ".kit" / r["kept"]
         back = None
-        if not r["there"]:
+        if r["there"]:
+            # put back by a run cut off between giving the file its new name and dropping the hidden one: one file under
+            # two names. Only the hidden name goes (drop_old_name unlinks nothing else), and it is back already.
+            back = next((f for f in sorted(_listing(folder)) if this_computer.drop_old_name(src, folder / f)), None)
+        else:
             # moved back already (by a run cut off before it was written down, too): it is known by its fingerprint
             back = next((f for f in sorted(_listing(folder)) if f == r.get("back")), None) or next(
                 (f for f in sorted(_listing(folder)) if " yours" in f and (folder / f).is_file() and _sha(folder / f) == r.get("sha256")), None)
