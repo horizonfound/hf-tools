@@ -143,8 +143,9 @@ STEPS = (
     ("Open Plugins, then click Add", "In Claude, open Plugins. Near the top right there is a button called Add. Click it."),
     ("Choose Manage marketplaces", "A short list drops down. Click the last line, Manage marketplaces."),
     ("Click the three dots beside hf-tools", "A small window opens with one line in it, hf-tools. Click the three dots at its right end."),
-    ("Click Check for updates", "It says Syncing for a few seconds, then Synced. That's the new version in."),
-    ("Start a new conversation", "The conversation you have open keeps the older version. A new one has the new version."),
+    ("Click Check for updates", "It says Syncing for a few seconds, then Synced. Your Claude account has the new version now."),
+    ("Give it 20 minutes, then start a new conversation", "The Claude app looks for new versions every 20 minutes, so it can take that long to reach your computer. "
+     "In a hurry? If no backup is running, quit the Claude app and open it again: it looks as it opens. A conversation you already have open keeps the older version."),
 )
 
 CSS = """
@@ -253,9 +254,9 @@ def page_html(home="/home", now=None):
     ready = known if (mine and known and known["number"] > mine["number"]) else None
     if ready:
         lede = (f"Version {ready['number']} of {e(brand.name())} is ready" + (f" ({e(ready['date'])})" if ready["date"] else "")
-                + f". You have version {mine['number']}. Getting it is one button, and it takes a few seconds.")
+                + f". You have version {mine['number']}. Getting it is one button, then up to 20 minutes for it to reach your computer.")
     else:
-        lede = "When a newer version is ready, getting it is one button, and it takes a few seconds. Here is where the button is."
+        lede = "When a newer version is ready, getting it is one button, then up to 20 minutes for it to reach your computer. Here is where the button is."
     out = ["<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>",
            f"<title>Get the newest version · {e(brand.name())}</title><style>{look.head_css()}{CSS}</style></head><body><div class='wrap'>",
            f"<a class='homelink' href='{e(home)}'><span aria-hidden='true'>&larr;</span> Back to home</a>",
