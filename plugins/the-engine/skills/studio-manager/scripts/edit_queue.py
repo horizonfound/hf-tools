@@ -1,0 +1,2747 @@
+#!/usr/bin/env python3
+"""The Assistant, by Horizon Found."""
+import argparse
+import errno
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from datetime import date, datetime, timedelta
+from functools import partial
+from http import HTTPStatus
+from http.server import SimpleHTTPRequestHandler
+from pathlib import Path
+from urllib.parse import quote, urlsplit
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import brand
+import fresh
+import look
+import this_computer
+import clips
+import record_file
+from where import place_key, same_place
+this_computer.utf8_output()
+
+HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
+QFILE = HOME / "queue.json"
+QLOCK = HOME / "queue.lock"
+THUMBS = HOME / "queue-thumbs"
+PAGE = HOME / "queue.html"
+HEADS_UP_DAYS = 3
+DUE_CHOICES = {"1w": ("1 week", 7), "2w": ("2 weeks", 14), "3w": ("3 weeks", 21)}
+_POSTING_LOCK = threading.Lock()
+POST_CAP = 65536
+_QUEUE_LOCK = threading.Lock()
+_PAGE_LOCK = threading.Lock()
+PRESS_WAIT = 10.0
+REGISTER_WAIT = 60.0
+BUSY_EXIT = 3
+OUR_CHAT_WORDS = {
+    "busy": "The editing queue is busy right now, so nothing was changed. Try again in a moment.",
+    "not_its": " {n} from another backup with the same day name {was} left as {it} {was}.",
+}
+_POSTS_LOCK = threading.Lock()
+POSTS_MIN_MATCH = 3
+POSTS_LIMIT = 180
+
+
+def say(msg):
+    try:
+        print(msg, flush=True)
+    except BrokenPipeError:
+        pass
+    except OSError as e:
+        if not (this_computer.WINDOWS and e.errno == errno.EINVAL):
+            raise
+
+
+def load():
+    if QFILE.exists():
+        try:
+            q = json.loads(QFILE.read_text(encoding="utf-8"))
+            q.setdefault("shoots", [])
+            q.setdefault("picks", {})
+            q.setdefault("manual_order", False)
+            return q
+        except ValueError:
+            sys.exit(f"STOP: {QFILE} could not be read. Nothing changed.")
+        except PermissionError as e:
+            raise Busy(str(e)) from None
+    return {"shoots": [], "picks": {}, "manual_order": False}
+
+
+def save(q):
+    HOME.mkdir(parents=True, exist_ok=True)
+    tmp = QFILE.with_name(f"{QFILE.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(q, indent=1, ensure_ascii=False), encoding="utf-8")
+        this_computer.replace(tmp, QFILE)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+class Busy(OSError):
+    words = OUR_CHAT_WORDS["busy"]
+
+    def __init__(self, why=""):
+        super().__init__(self.words + (f" ({why})" if why else ""))
+
+
+def update(change, wait=None, page=True):
+    wait = PRESS_WAIT if wait is None else wait
+    HOME.mkdir(parents=True, exist_ok=True)
+    out = {}
+
+    def step(q):
+        before = json.dumps(q, indent=1, ensure_ascii=False)
+        q.setdefault("shoots", [])
+        q.setdefault("picks", {})
+        q.setdefault("manual_order", False)
+        out["q"] = q
+        if change(q) is record_file.SAME:
+            return record_file.SAME
+        if json.dumps(q, indent=1, ensure_ascii=False) == before:
+            return record_file.SAME
+        out["saved"] = True
+        return None
+
+    if not _QUEUE_LOCK.acquire(timeout=max(0.0, wait)):
+        raise Busy("another press was still being answered")
+    try:
+        record_file.update(QFILE, step, lock=QLOCK, wait=wait, prev=True, fall_back=False, prev_if_missing=False,
+                           indent=1, ensure_ascii=False)
+    except record_file.Busy as e:
+        raise Busy(e.why) from None
+    except record_file.Unreadable:
+        sys.exit(f"STOP: {QFILE} could not be read. Nothing changed.")
+    finally:
+        _QUEUE_LOCK.release()
+    if page and out.get("saved"):
+        page_after(out["q"])
+    return out["q"]
+
+
+def page_after(q):
+    with _PAGE_LOCK:
+        state_, cur = record_file.look(QFILE, wait=0.0)
+        if state_ == "ok":
+            cur.setdefault("shoots", [])
+            cur.setdefault("picks", {})
+            cur.setdefault("manual_order", False)
+            q = cur
+        return write_page(q)
+
+
+def today():
+    override = os.environ.get("STUDIO_TODAY")
+    return date.fromisoformat(override) if override else date.today()
+
+
+def due_date(when, base=None, _quiet=False):
+    base = base or today()
+    w = str(when).strip().lower().replace(" ", "")
+    for key, (_, days) in DUE_CHOICES.items():
+        if w in (key, key[0] + "week", key[0] + "weeks", key[0] + "wk"):
+            return (base + timedelta(days=days)).isoformat(), key
+    if w in ("thisweek", "this-week", "friday"):
+        return (base + timedelta(days=(4 - base.weekday()) % 7)).isoformat(), "this-week"
+    try:
+        return date.fromisoformat(str(when).strip()).isoformat(), "date"
+    except ValueError:
+        pass
+    for fmt in ("%m/%d/%Y", "%m/%d/%y", "%b %d %Y", "%B %d %Y", "%b %d", "%B %d"):
+        try:
+            d = datetime.strptime(str(when).strip().replace(",", ""), fmt).date()
+            if d.year == 1900:
+                d = d.replace(year=base.year)
+                if d < base:
+                    d = d.replace(year=base.year + 1)
+            return d.isoformat(), "date"
+        except ValueError:
+            continue
+    if _quiet:
+        return None, None
+    sys.exit(f"STOP: I could not read '{when}' as a due date. Try 1w, 2w, 3w, this-week, or a date like 2026-11-07.")
+
+
+def shown_name(s):
+    shown = s.get("shown")
+    if isinstance(shown, str) and shown.strip() and shown != s.get("name"):
+        return shown
+    return s.get("name") or ""
+
+
+RENAME_MOST = 80
+
+
+def rename_shown(s, name):
+    name = " ".join(name.split()) if isinstance(name, str) else ""
+    if not name or len(name) > RENAME_MOST:
+        raise ValueError(f"a name of up to {RENAME_MOST} letters is needed")
+    if name == shown_name(s):
+        return False
+    if name == s.get("name"):
+        s.pop("shown", None)
+    else:
+        s["shown"] = name
+    return True
+
+
+def is_waiting(s):
+    return s.get("status", "waiting") == "waiting"
+
+
+def waiting(q):
+    w = [s for s in q["shoots"] if is_waiting(s)]
+    if not q.get("manual_order"):
+        w.sort(key=lambda s: s.get("added", ""))
+    w.sort(key=lambda s: s.get("due") or "9999")
+    return w
+
+
+def archive(q):
+    rest = [s for s in q["shoots"] if not is_waiting(s)]
+    return sorted(rest, key=lambda s: (s.get("shot") or "", s.get("finished_at") or s.get("added") or ""), reverse=True)
+
+
+def finished(q):
+    return sorted((s for s in q["shoots"] if s.get("status") == "finished"), key=lambda s: s.get("finished_at", ""), reverse=True)
+
+
+def is_stored(s):
+    return s.get("status") == "finished" and bool(s.get("stored"))
+
+
+def uploaded(q):
+    return [s for s in archive(q) if s.get("status") != "finished"]
+
+
+def delivered(q):
+    return [s for s in finished(q) if not is_stored(s)]
+
+
+def stored(q):
+    return sorted((s for s in q["shoots"] if is_stored(s)), key=lambda s: s.get("stored_at") or "", reverse=True)
+
+
+_QUEUE_ONLY = ("finished_at", "finished_by", "offered", "reminded", "stored", "stored_at")
+
+
+def mark_delivered(s, by):
+    s["status"], s["finished_at"], s["finished_by"] = "finished", datetime.now().isoformat(timespec="seconds"), by
+    s.pop("stored", None)
+    s.pop("stored_at", None)
+
+
+def back_in_queue(q, s, due=None):
+    s["status"] = "waiting"
+    for k in _QUEUE_ONLY:
+        s.pop(k, None)
+    s["due"] = due
+    q["shoots"].remove(s)
+    place(q, s)
+
+
+def take_out(s):
+    s["status"] = "archived"
+    for k in ("due",) + _QUEUE_ONLY:
+        s.pop(k, None)
+
+
+def remove_due(s):
+    s["due_before"], s["due_removed_at"] = s["due"], datetime.now().isoformat(timespec="seconds")
+    s["due"] = None
+    s.pop("reminded", None)
+
+
+def put_away(s):
+    s["stored"], s["stored_at"] = True, datetime.now().isoformat(timespec="seconds")
+
+
+def bring_back(s):
+    s.pop("stored", None)
+    s.pop("stored_at", None)
+
+
+class Elsewhere(Exception):
+    pass
+
+
+def where_words(s):
+    if is_waiting(s):
+        return "in the editing queue"
+    if s.get("status") != "finished":
+        return "in Uploaded shoots"
+    return "in Archived" if is_stored(s) else "in Delivered"
+
+
+def press(q, act, s, due=None, by="page"):
+    st = s.get("status", "waiting")
+    if act == "done":
+        if st == "finished":
+            return False
+        if st != "waiting":
+            raise Elsewhere(f"{s['name']} is {where_words(s)}")
+        mark_delivered(s, by)
+    elif act in ("undo", "requeue"):
+        if st == "waiting":
+            return False
+        back_in_queue(q, s, due)
+    elif act == "unqueue":
+        if st == "finished":
+            raise Elsewhere(f"{s['name']} is {where_words(s)}")
+        if st != "waiting":
+            return False
+        take_out(s)
+    elif act == "undue":
+        if st != "waiting":
+            raise Elsewhere(f"{s['name']} is {where_words(s)}")
+        if not s.get("due"):
+            return False
+        remove_due(s)
+    elif act == "store":
+        if st != "finished":
+            raise Elsewhere(f"{s['name']} is {where_words(s)}")
+        if is_stored(s):
+            return False
+        put_away(s)
+    elif act == "unstore":
+        if st != "finished":
+            raise Elsewhere(f"{s['name']} is {where_words(s)}")
+        if not is_stored(s):
+            return False
+        bring_back(s)
+    else:
+        raise ValueError("no such action")
+    return True
+
+
+def reorder(q, ids):
+    by_id = {s["id"]: s for s in q["shoots"]}
+    head = [by_id[i] for i in ids if i in by_id and is_waiting(by_id[i])]
+    rest = [s for s in waiting(q) if s not in head]
+    q["shoots"] = head + rest + archive(q)
+    q["manual_order"] = True
+
+
+def find(q, text, include_finished=True):
+    pool = q["shoots"] if include_finished else waiting(q)
+    t = text.strip().lower()
+    names = lambda s: {s["name"].lower(), shown_name(s).lower()}
+    exact = [s for s in pool if s["id"] == text or t in names(s)]
+    if len(exact) > 1:
+        live = [s for s in exact if is_waiting(s)]
+        if len(live) == 1:
+            return live[0]
+        sys.exit("STOP: more than one shoot is called '" + text + "': " + "; ".join(alike_words(s) for s in exact) + ". Say which (its own name, or its id).")
+    if exact:
+        return exact[0]
+    hits = [s for s in pool if any(t in n for n in names(s))]
+    if len(hits) > 1:
+        live = [s for s in hits if is_waiting(s)]
+        hits = live if len(live) == 1 else hits
+    if len(hits) == 1:
+        return hits[0]
+    if not hits:
+        if not include_finished:
+            t2 = [s for s in q["shoots"] if s["id"] == text or any(t in n for n in names(s))]
+            if len(t2) == 1:
+                sys.exit(f"STOP: {t2[0]['name']} isn't in the editing queue: it is {where_words(t2[0])}. "
+                         f"To put it back in the queue: edit_queue.py undo \"{text}\".")
+        sys.exit(f"STOP: no shoot matches '{text}'.")
+    sys.exit("STOP: more than one shoot matches '" + text + "': " + "; ".join(s["name"] for s in hits) + ". Say which.")
+
+
+def alike_words(s):
+    shown = shown_name(s)
+    own = s.get("name") or ""
+    return own + (f" (shown as {shown} in your queue, " if shown != own else " (") + where_words(s) + ")"
+
+
+def same_name_as(q, s, name):
+    want = " ".join((name or "").split()).lower()
+    for x in q["shoots"]:
+        if x is s or not isinstance(x, dict) or not want:
+            continue
+        if want in {(x.get("name") or "").lower(), shown_name(x).lower()}:
+            return x
+    return None
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "shoot"
+
+
+def new_id(q, name, shot):
+    base = f"{slug(name)}-{shot or 'undated'}"
+    have = {s["id"] for s in q["shoots"]}
+    i, out = 2, base
+    while out in have:
+        out, i = f"{base}-{i}", i + 1
+    return out
+
+
+def note_pick(q, how):
+    if how in DUE_CHOICES:
+        q["picks"][how] = q["picks"].get(how, 0) + 1
+
+
+def place(q, shoot):
+    w = waiting(q)
+    if not q.get("manual_order"):
+        q["shoots"].append(shoot)
+        return
+    pos = next((i for i, s in enumerate(w) if (s.get("due") or "9999") > (shoot.get("due") or "9999")), len(w))
+    w.insert(pos, shoot)
+    q["shoots"] = w + archive(q)
+
+
+def night_shoots(night):
+    from where import locate
+    root, studio = locate(night)
+    root, studio = as_spelled(root), as_spelled(studio)
+    shoots = json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["shoots"]
+    names = json.loads((studio / "names.json").read_text(encoding="utf-8")) if (studio / "names.json").exists() else {}
+    groups = {g["id"]: g for g in json.loads((studio / "groups.json").read_text(encoding="utf-8"))["groups"]} if (studio / "groups.json").exists() else {}
+    return root, studio, shoots, names, groups
+
+
+def as_spelled(path):
+    p = Path(path)
+    if this_computer.WINDOWS or not p.is_absolute():
+        return p
+    out = Path(p.anchor)
+    for part in p.parts[1:]:
+        names = this_computer.listing(out)
+        if names is not None and part not in names:
+            key = this_computer.name_key(part)
+            if not any(this_computer.name_key(n) == key for n in names):
+                hits = [n for n in names if this_computer.name_key(n).casefold() == key.casefold()]
+                part = hits[0] if len(hits) == 1 else part
+        out = out / part
+    try:
+        return out if out != p and os.path.samefile(out, p) else p
+    except OSError:
+        return p
+
+
+def same_backup(a, b):
+    if same_place(a, b):
+        return True
+    if not a or not b or this_computer.name_key(a).casefold() != this_computer.name_key(b).casefold():
+        return False
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def note_for(studio):
+    from where import drive_note
+    n = drive_note(studio)
+    return n if isinstance(n, dict) and n.get("id") else None
+
+
+def rel_in(path, top):
+    try:
+        return Path(path).relative_to(top)
+    except (TypeError, ValueError):
+        return None
+
+
+def noted_same(s, note):
+    d = s.get("drive")
+    return (isinstance(d, dict) and isinstance(note, dict) and bool(d.get("id")) and str(d["id"]) == str(note.get("id"))
+            and this_computer.name_key(d.get("rel") or "") == this_computer.name_key(note.get("rel") or ""))
+
+
+_FACTS = {}
+
+
+def shoot_facts(studio):
+    try:
+        studio = Path(studio)
+        key = (str(studio),) + tuple((st.st_mtime_ns, st.st_size) for st in (os.stat(studio / n) for n in ("shoots.json", "groups.json")))
+        if key not in _FACTS:
+            groups = {g["id"]: g for g in json.loads((studio / "groups.json").read_text(encoding="utf-8"))["groups"]}
+            got = {}
+            for x in json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["shoots"]:
+                gs = [groups[g] for g in x.get("groups", []) if g in groups]
+                n, c = counted(x, groups)
+                got[x["id"]] = {"folder": x.get("folder"), "shot": gs[0]["start"][:10] if gs else None, "count": n, "clips": c}
+            if len(_FACTS) > 500:
+                _FACTS.clear()
+            _FACTS[key] = got
+        return _FACTS[key]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def is_its_shoot(s, studio):
+    x = shoot_facts(studio).get(s.get("shoot"))
+    if not x:
+        return False
+    if s.get("shot") and x["shot"] and s["shot"] != x["shot"]:
+        return False
+    known = 0
+    if type(s.get("count")) is int and type(x["count"]) is int:
+        if (s["count"], s.get("clips") or 0) not in ((x["count"], x["clips"]), (x["count"] + x["clips"], 0)):
+            return False
+        known += 1
+    if s.get("folder") and x["folder"]:
+        def last(p):
+            return this_computer.name_key(str(p).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]).casefold()
+        if last(s["folder"]) != last(x["folder"]):
+            return False
+        known += 1
+    return known > 0
+
+
+def studio_now(s):
+    if not s.get("studio"):
+        return None
+    if not isinstance(s.get("drive"), dict):
+        return s["studio"]
+    from where import today as now_at
+    got = now_at(s["studio"], s["drive"])
+    if got is not None:
+        return s["studio"] if same_place(got, s["studio"]) else str(got)
+    if Path(s["studio"]).exists():
+        return s["studio"] if is_its_shoot(s, s["studio"]) else None
+    return s["studio"]
+
+
+def rows_of(q, studio, shoot_id, note=None):
+    mine = [x for x in q["shoots"] if x.get("shoot") == shoot_id]
+    if note:
+        mine = [x for x in mine if not (isinstance(x.get("drive"), dict) and x["drive"].get("id") and str(x["drive"]["id"]) != str(note["id"]))
+                or (same_backup(x.get("studio"), studio) and same_backup(studio_now(x), studio))]
+    exact = [x for x in mine if same_place(x.get("studio"), studio)]
+    return exact + [x for x in mine if not any(x is y for y in exact) and (same_backup(x.get("studio"), studio) or noted_same(x, note))]
+
+
+def existing(q, studio, shoot_id, note=None):
+    return next(iter(rows_of(q, studio, shoot_id, note)), None)
+
+
+def keep_place(x, root, studio, note):
+    if not note:
+        return
+    if noted_same(x, note) and not same_backup(x.get("studio"), studio):
+        was = Path(x["studio"]).parents[len(Path(studio).relative_to(root).parts) - 1]
+        if rel_in(x.get("folder"), was) is not None:
+            x["folder"] = str(Path(root) / rel_in(x["folder"], was))
+        x["studio"] = str(studio)
+    x["drive"] = note
+
+
+def counted(s, groups):
+    gs = [groups[g] for g in s.get("groups", []) if g in groups]
+    if not gs:
+        return s.get("photos"), 0
+    return clips.count(f for g in gs for f in g.get("files", []))
+
+
+def count_words(s):
+    n, c = s.get("count") or 0, s.get("clips") or 0
+    return clips.words(n, c) if (n or c) else ""
+
+
+def _pics(s, groups):
+    gs = [groups[g] for g in s.get("groups", []) if g in groups]
+    return three_of([p for g in gs for p in g.get("previews", [])])
+
+
+def three_of(pics):
+    return [pics[len(pics) // 2], pics[0], pics[-1]] if len(pics) > 3 else pics
+
+
+class Staged:
+
+    def __init__(self):
+        self.root = THUMBS / f".new-{os.getpid()}-{threading.get_ident()}-{int(time.time() * 1000)}"
+        self.shoots = {}
+
+    def add(self, studio, s, groups):
+        got = []
+        for i, p in enumerate(_pics(s, groups)):
+            src = studio / "groups" / p
+            if src.exists():
+                d = self.root / f"{len(self.shoots)}"
+                d.mkdir(parents=True, exist_ok=True)
+                tmp = d / f"{i}{src.suffix.lower()}"
+                shutil.copyfile(src, tmp)
+                got.append((i, tmp))
+        self.shoots[s["id"]] = got
+
+    def clear(self):
+        for got in self.shoots.values():
+            for _, tmp in got:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+        if self.root.is_dir():
+            for d in list(self.root.iterdir()):
+                try:
+                    d.rmdir()
+                except OSError:
+                    pass
+            try:
+                self.root.rmdir()
+            except OSError:
+                pass
+
+
+def build_entry(q, root, studio, s, names, groups, status, due=None, staged=None, note=None):
+    name = names.get(s["id"]) or s.get("name") or s.get("suggested") or s["id"]
+    gs = [groups[g] for g in s.get("groups", []) if g in groups]
+    shot = gs[0]["start"][:10] if gs else None
+    sid = new_id(q, name, shot)
+    thumbs = []
+    (THUMBS / sid).mkdir(parents=True, exist_ok=True)
+    ready = staged.shoots.get(s["id"]) if staged is not None else None
+    if ready is not None:
+        for i, tmp in ready:
+            dst = THUMBS / sid / f"{i}{tmp.suffix}"
+            this_computer.replace(tmp, dst)
+            thumbs.append(dst.relative_to(HOME).as_posix())
+    else:
+        for i, p in enumerate(_pics(s, groups)):
+            src = studio / "groups" / p
+            if src.exists():
+                dst = THUMBS / sid / f"{i}{src.suffix.lower()}"
+                shutil.copyfile(src, dst)
+                thumbs.append(dst.relative_to(HOME).as_posix())
+    n_photos, n_clips = counted(s, groups)
+    return {"id": sid, "name": name, "shot": shot, "due": due, "count": n_photos, "clips": n_clips,
+            "folder": str(root / s["folder"]) if s.get("folder") else None,
+            "studio": str(studio), "shoot": s["id"], "thumbs": thumbs, "status": status,
+            "added": datetime.now().isoformat(timespec="seconds"), **({"drive": note} if note else {})}
+
+
+def add_from_night(q, night, shoot_id, when, name=None, read=None, staged=None, note=None):
+    root, studio, shoots, names, groups = read or night_shoots(night)
+    s = next((x for x in shoots if x["id"] == shoot_id), None)
+    if not s:
+        sys.exit(f"STOP: no shoot {shoot_id} in that backup. Its shoots: " + ", ".join(x["id"] for x in shoots))
+    if name:
+        names = dict(names, **{shoot_id: name})
+    due, how = due_date(when)
+    note_pick(q, how)
+    x = existing(q, studio, shoot_id, note)
+    if x:
+        was_waiting = is_waiting(x)
+        keep_place(x, root, studio, note)
+        x["due"], x["name"] = due, names.get(shoot_id) or x["name"]
+        x["status"] = "waiting"
+        for k in _QUEUE_ONLY:
+            x.pop(k, None)
+        if not was_waiting:
+            q["shoots"].remove(x)
+            place(q, x)
+        return x, False
+    entry = build_entry(q, root, studio, s, names, groups, "waiting", due, staged=staged, note=note)
+    place(q, entry)
+    return entry, True
+
+
+def add_night_shoot(night, shoot_id, when, name=None, wait=None):
+    read = night_shoots(night)
+    root, studio, shoots, names, groups = read
+    s = next((x for x in shoots if x["id"] == shoot_id), None)
+    staged = Staged()
+    note = note_for(studio)
+    out = {}
+    try:
+        if s is not None and not existing(load(), studio, shoot_id, note):
+            staged.add(studio, s, groups)
+
+        def change(q):
+            out["entry"], out["new"] = add_from_night(q, night, shoot_id, when, name, read=read, staged=staged, note=note)
+        q = update(change, wait=wait, page=False)
+    finally:
+        staged.clear()
+    page_after(q)
+    return out["entry"], out["new"], q
+
+
+def register(night, wait=None):
+    read = night_shoots(night)
+    root, studio, shoots, names, groups = read
+    staged = Staged()
+    note, late = note_for(studio), queue_not_told(studio)
+    out = {}
+    try:
+        q0 = load()
+        for s in shoots:
+            if not existing(q0, studio, s["id"], note):
+                staged.add(studio, s, groups)
+
+        def change(q):
+            out["added"] = register_night(q, night, read=read, staged=staged, note=note, late=late)
+        q = update(change, wait=REGISTER_WAIT if wait is None else wait, page=False)
+    finally:
+        staged.clear()
+    if late:
+        told(root, studio)
+    return out["added"], q
+
+
+def told(root, studio):
+    try:
+        import join_shoots
+        import rename_shoot
+        with join_shoots.held(0) as got:
+            if got:
+                rename_shoot.queue_told_later(root, studio)
+    except (Exception, SystemExit):
+        pass
+
+
+def queue_not_told(studio):
+    for name in ("rename-log.json", "join-log.json"):
+        d = record_file.look(Path(studio) / name, wait=0.0)[1] or {}
+        for x in [d] + [e for v in d.values() if isinstance(v, list) for e in v]:
+            if isinstance(x, dict) and x.get("queue_told") is False:
+                return True
+    return False
+
+
+def tell_now(q, root, studio, shoots, note=None):
+    ids = {s["id"] for s in shoots}
+    into = {j.get("id"): s["id"] for s in shoots for j in (s.get("joined") or []) if isinstance(j, dict)}
+    for s in shoots:
+        for x in rows_of(q, studio, s["id"], note) if s.get("folder") else []:
+            x["folder"] = str(root / s["folder"])
+    for old, kept in into.items():
+        for x in rows_of(q, studio, old, note) if old and old not in ids else []:
+            q.setdefault("joined", []).append(dict(x, joined_into=kept, joined_at=datetime.now().isoformat(timespec="seconds")))
+            q["shoots"] = [y for y in q["shoots"] if y is not x]
+
+
+def register_night(q, night, read=None, staged=None, note=None, late=False):
+    root, studio, shoots, names, groups = read or night_shoots(night)
+    added = 0
+    for s in shoots:
+        rows = rows_of(q, studio, s["id"], note)
+        for x in rows:
+            keep_place(x, root, studio, note)
+            x["name"] = names.get(s["id"]) or s.get("name") or x["name"]
+            n_photos, n_clips = counted(s, groups)
+            x["count"], x["clips"] = (n_photos if n_photos is not None else x.get("count")), n_clips
+        if rows:
+            continue
+        q["shoots"].append(build_entry(q, root, studio, s, names, groups, "archived", staged=staged, note=note))
+        added += 1
+    if late:
+        tell_now(q, root, studio, shoots, note)
+    return added
+
+
+def follow_settle(day, records):
+    day, records = Path(day).expanduser(), Path(records).expanduser()
+    if day.name == "_studio":
+        day = day.parent
+    if not (records / "shoots.json").is_file():
+        sys.exit(f"STOP: no records of a backup at {records}. Nothing changed.")
+    place_ = records.parent.parent
+    note = note_for(records)
+
+    def moved(p):
+        if not isinstance(p, str) or not p:
+            return None
+        for top in {str(day), os.path.realpath(day)}:
+            if this_computer.same_place(p, top) or this_computer.same_place(p, Path(top) / "_studio"):
+                return str(records)
+            if rel_in(p, top) is not None:
+                return str(place_ / rel_in(p, top))
+        return None
+
+    began = str((record_file.look(records / "manifest.json", wait=0.0)[1] or {}).get("started") or "")
+
+    def its_own(x):
+        when = str(x.get("added") or "")
+        return bool(when and began and when[:19] >= began[:19]) or is_its_shoot(x, records)
+
+    def change(q):
+        n, left = 0, 0
+        for x in q["shoots"]:
+            st = moved(x.get("studio"))
+            if not st:
+                continue
+            if not its_own(x):
+                left += 1
+                continue
+            x["studio"] = str(records)
+            f = moved(x.get("folder"))
+            if f and not Path(x["folder"]).is_dir():
+                x["folder"] = f
+            if note:
+                x["drive"] = note
+            n += 1
+        out["rows"], out["left"] = n, left
+    out = {"rows": 0, "left": 0}
+    if any(moved(x.get("studio")) for x in load()["shoots"]):
+        page_after(update(change, wait=REGISTER_WAIT, page=False))
+    return out["rows"], _kits_follow(moved, records, its_own, began), out["left"]
+
+
+def _kits_follow(moved, records, its_own, began):
+    import kit as kit_mod
+    import posts
+    h, n = posts.home(), 0
+    try:
+        folders = sorted(d for d in (h / posts.CONTENT_NAME).iterdir() if d.is_dir() and not d.name.startswith(".")) if h else []
+    except OSError:
+        return 0
+    for d in folders:
+        rec = record_file.look(d / ".kit" / "kit.json", wait=0.0)[1]
+        if not rec or not moved(rec.get("night")):
+            continue
+        pd = rec.get("photos_dir")
+        new = moved(pd)
+        inside = Path(new).relative_to(records.parent.parent).parts if new else ()
+        if (inside or (rec.get("made") and began)) and not its_own(
+                {"added": rec.get("made"), "shoot": rec.get("shoot_id"), "folder": inside[0] if inside else None}):
+            continue
+        new = new if new and not Path(pd).is_dir() and Path(new).is_dir() else None
+
+        def change(r, night=rec["night"], pd=pd, new=new):
+            if r.get("night") == night:
+                r["night"] = str(records)
+            if new and r.get("photos_dir") == pd:
+                r["photos_dir"] = new
+                r.setdefault("photos_dir_before", []).append(pd)
+                del r["photos_dir_before"][:-12]
+        kit_mod.update_rec(d, change)
+        n += 1
+    return n
+
+
+def folder_of(s):
+    if s.get("studio"):
+        now = studio_now(s)
+        if now is None:
+            return None
+        try:
+            from where import locate
+            root, studio = locate(now)
+            for x in json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["shoots"]:
+                if x["id"] == s.get("shoot") and x.get("folder"):
+                    return root / x["folder"]
+        except (SystemExit, OSError, ValueError, KeyError):
+            pass
+    return Path(s["folder"]) if s.get("folder") else None
+
+
+def open_folder(s):
+    if s.get("studio") and studio_now(s) is None:
+        return False, f"Plug in {s['drive'].get('shown') or s['drive'].get('name')} to open this one."
+    f = folder_of(s)
+    if not f:
+        return False, "I don't know where that shoot's folder is."
+    if not f.is_dir():
+        drive = this_computer.drive_words(f)
+        return False, (f"Plug in {drive} to open this one." if drive else "That folder isn't where it used to be.")
+    from finder import open_folder as show_in_finder
+    APP = this_computer.FILES_APP
+    ok, note = show_in_finder(f)
+    if not ok:
+        return False, f"Couldn't open {APP}; the folder is {f}."
+    if note == "behind":
+        return True, f"Opened {f.name} in {APP}, behind this window. Click {APP} in {this_computer.APP_BAR} to see it."
+    return True, f"Opened {f.name} in {APP}."
+
+
+CHOOSE_AFTER = ("none", "nobackup", "gone", "taken", "slow", "problem")
+
+
+def kit_made_from(h, studio, shoot_id):
+    import posts
+    from where import locate
+    try:
+        folders = sorted(d for d in (h / posts.CONTENT_NAME).iterdir() if d.is_dir() and not d.name.startswith("."))
+    except OSError:
+        return None
+    for d in folders:
+        try:
+            rec = json.loads((d / ".kit" / "kit.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(rec, dict) or rec.get("shoot_id") != shoot_id or not rec.get("night"):
+            continue
+        try:
+            if same_backup(locate(rec["night"])[1], studio):
+                return d
+        except (SystemExit, OSError):
+            continue
+    return None
+
+
+def drive_gone(path):
+    drive = this_computer.drive_words(path)
+    if not drive:
+        return None
+    top = Path(os.path.splitdrive(str(path))[0] + os.sep) if this_computer.WINDOWS else Path(*Path(path).parts[:3])
+    try:
+        return None if top.is_dir() else drive
+    except OSError:
+        return drive
+
+
+def make_posts(s):
+    name = shown_name(s)
+
+    def out(state, key, kit=None, **kw):
+        return {"state": state, "words": OUR_WORDS[key].format(name=name, **kw), "kit": kit, "choose": state in CHOOSE_AFTER}
+
+    if not s.get("studio") or not s.get("shoot"):
+        return out("nobackup", "posts_nobackup")
+    from where import locate
+    try:
+        now = studio_now(s)
+        if now is None:
+            return out("unplugged", "posts_unplugged", drive=s["drive"].get("shown") or s["drive"].get("name"))
+        root, studio = locate(now)
+        shoots = json.loads((studio / "shoots.json").read_text(encoding="utf-8"))["shoots"]
+        if not any(x.get("id") == s["shoot"] for x in shoots):
+            raise KeyError(s["shoot"])
+    except (SystemExit, OSError, ValueError, KeyError, TypeError):
+        drive = drive_gone(s["studio"])
+        if drive:
+            return out("unplugged", "posts_unplugged", drive=drive)
+        return out("gone", "posts_gone")
+    import find_exports
+    import kit as kit_mod
+    import new_shoot
+    import posts
+    import studio_file
+
+    def plain(words):
+        return {"state": "problem", "words": words, "kit": None, "choose": False}
+    studio_file.load()
+    if studio_file.cant_read():
+        return plain(studio_file.CANT_READ)
+    full = studio_file.own_disk_full()
+    if full:
+        return plain(full)
+    try:
+        h = posts.home()
+        if h is not None and h.is_dir():
+            made = kit_made_from(h, studio, s["shoot"])
+            if made:
+                return out("there", "posts_there", kit=made.name)
+        try:
+            _, photos, found = find_exports.find(root, studio, s["shoot"], studio_file.load().get("exports") or [])
+        except SystemExit:
+            return out("none", "posts_none")
+        best = found[0] if found else None
+        if not best or not best.get("folder") or best.get("matched", 0) < min(POSTS_MIN_MATCH, max(1, len(photos))):
+            return out("none", "posts_none")
+        folder = Path(best["folder"])
+        n = len(kit_mod.photo_files(folder))
+        if not n:
+            return out("none", "posts_none")
+        h, _ = new_shoot.ensure_home()
+        content = h / posts.CONTENT_NAME
+        before = {n for n in os.listdir(content) if not kit_mod.unfinished(content / n)}
+        try:
+            kit = kit_mod.start_from_night(now, s["shoot"], folder=folder, only_new=True)
+        except SystemExit as e:
+            if e.code == 6:
+                x = next(z for z in shoots if z.get("id") == s["shoot"])
+                return out("taken", "posts_taken", folder=Path(x.get("folder") or name).name)
+            return out("problem", "posts_cant")
+        if kit.name in before:
+            return out("there", "posts_there", kit=kit.name)
+        return out("made", "posts_made", kit=kit.name, n=n, photos="photo" if n == 1 else "photos")
+    except new_shoot.FoundBefore as e:
+        return plain(str(e))
+    except (SystemExit, OSError, ValueError, KeyError, TypeError, new_shoot.Trouble):
+        return out("problem", "posts_cant")
+
+
+def posts_for_page(sid):
+    def words(key, state="problem"):
+        return {"state": state, "words": OUR_WORDS[key], "choose": state in CHOOSE_AFTER, "url": None}
+    if not _POSTS_LOCK.acquire(False):
+        return words("posts_busy", "busy")
+    try:
+        try:
+            r = subprocess.run([sys.executable, str(HERE / "edit_queue.py"), "posts", "--id", sid, "--json"], capture_output=True,
+                               encoding="utf-8", errors="replace", timeout=POSTS_LIMIT,
+                               **({"creationflags": 0x08000000} if this_computer.WINDOWS else {}))
+        except subprocess.TimeoutExpired:
+            return words("posts_slow", "slow")
+        except OSError:
+            return words("posts_cant")
+        res = None
+        for line in reversed((r.stdout or "").splitlines()):
+            try:
+                res = json.loads(line)
+                break
+            except ValueError:
+                continue
+        if not isinstance(res, dict) or not isinstance(res.get("words"), str):
+            say(f"queue: Make posts from this shoot gave no answer (exit {r.returncode}): {(r.stderr or r.stdout or '')[-300:]}")
+            return words("posts_cant")
+        ans = {"state": res.get("state"), "words": res["words"], "choose": bool(res.get("choose")), "url": None}
+        kit = res.get("kit")
+        if ans["state"] in ("made", "there") and isinstance(kit, str) and kit:
+            base = posting_up()
+            if base:
+                ans["url"] = base + look.kit_page_path(kit)
+            else:
+                ans["words"] = OUR_WORDS["posts_no_page"]
+        return ans
+    finally:
+        _POSTS_LOCK.release()
+
+
+def nights_known(place=None):
+    out = []
+    try:
+        import cards
+        for entry in cards.load().get("cards", {}).values():
+            for x in entry.get("sessions", []):
+                out.append(cards.folder_today(x) or x["folder"])
+    except Exception:
+        pass
+    places = [place] if place else []
+    try:
+        import studio_file
+        d = studio_file.load().get("drives", {})
+        if d.get("session"):
+            at = studio_file.drive_today(d, "session")
+            places.append(at["path"] if at.get("state") == "elsewhere" and at.get("path") else d["session"])
+    except Exception:
+        pass
+    for place_ in places:
+        try:
+            if not Path(place_).is_dir():
+                continue
+            recs = Path(place_) / ".studio"
+            if recs.is_dir():
+                out += [str(r) for r in recs.iterdir() if (r / "shoots.json").exists()]
+            out += [str(d) for d in Path(place_).iterdir() if (d / "_studio" / "shoots.json").exists()]
+        except Exception:
+            pass
+    seen, uniq = set(), []
+    for n in out:
+        if place_key(n) not in seen:
+            seen.add(place_key(n))
+            uniq.append(n)
+    return uniq
+
+
+def add_manual(q, name, when=None, shot=None, folder=None):
+    due, how = due_date(when) if when else (None, None)
+    shot = date.fromisoformat(shot).isoformat() if shot else None
+    entry = {"id": new_id(q, name, shot), "name": " ".join(name.split()), "shot": shot, "due": due, "count": None,
+             "folder": folder, "studio": None, "shoot": None, "thumbs": [], "status": "waiting",
+             "added": datetime.now().isoformat(timespec="seconds")}
+    if how:
+        note_pick(q, how)
+    place(q, entry)
+    return entry
+
+
+def add_list(q, names):
+    added = []
+    for raw in names:
+        raw = " ".join(str(raw).split()).strip(" -*\u2022\u25cb\u25cf\u2610\u2611")
+        if not raw:
+            continue
+        name, when = raw, None
+        if ":" in raw:
+            a, b = raw.rsplit(":", 1)
+            if b.strip() and due_date(b.strip(), _quiet=True)[0]:
+                name, when = a.strip(), b.strip()
+        if not name:
+            continue
+        seen = [s for s in q["shoots"] if s["name"].lower() == name.lower()]
+        entry = add_manual(q, name, when)
+        entry["dup_of"] = len(seen)
+        added.append(entry)
+    return added
+
+
+def nice_day(iso):
+    d = date.fromisoformat(iso)
+    return d.strftime("%a %b ") + str(d.day)
+
+
+def due_words(iso):
+    if not iso:
+        return "no due date"
+    n = (date.fromisoformat(iso) - today()).days
+    if n < 0:
+        return f"{-n} day{'s' if n != -1 else ''} late"
+    if n == 0:
+        return "due today"
+    if n == 1:
+        return "due tomorrow"
+    if n <= 7:
+        return f"due in {n} days"
+    return "due " + nice_day(iso)
+
+
+def heads_up(q):
+    out = []
+    for s in waiting(q):
+        if not s.get("due"):
+            continue
+        n = (date.fromisoformat(s["due"]) - today()).days
+        if n <= HEADS_UP_DAYS:
+            out.append((n, s))
+    return sorted(out, key=lambda t: t[0])
+
+
+def options(q):
+    order = sorted(DUE_CHOICES, key=lambda k: (-q["picks"].get(k, 0), k))
+    return [DUE_CHOICES[k][0] for k in order]
+
+
+LOOK = r"""
+:root{--accent:#D9603A;--cream:#EDEAE4;--paper:#F5F3EF;--tan:#DED8CD;--ink:#111;--ink-2:#6E6A64;--line:rgba(17,17,17,.14);
+--placeholder:#D3CDC4;--late:#B3402A;
+--coral:#D9603A;--coral-2:#D9603A;--coral-l:#E2DED6;--sand-l:#E2DED6;
+--sans:"Helvetica Neue",Helvetica,Arial,sans-serif;--ease:cubic-bezier(.2,.7,.2,1);--corner:2px;
+--accent-dark:#c4532f;--ok:#2f7d57;--ok-l:#eef6f0}
+"""
+
+WORDS = {
+    "title": "My editing queue",
+    "h1": "My editing <em>queue</em>",
+    "home": "← Home",
+    "sub": "{n} {shoots} to edit · Next up: ",
+    "sub_none": "All caught up.",
+    "add": "+ Add a shoot",
+    "how": "Soonest due date on top. Drag a shoot to move it. Check it off when the gallery is delivered.",
+    "grip": "Drag to move",
+    "no_date": "No date",
+    "no_due": "No due date",
+    "was_due": "Was due {day}",
+    "due_today": "Due today",
+    "due_in": "Due {day} · in {k} {days}",
+    "shot": "Shot {day}",
+    "open": "Open this folder",
+    "set_due": "Set a due date",
+    "change_due": "Change due date",
+    "save": "Save",
+    "cancel": "Cancel",
+    "more": "More",
+    "out": "Take out of my queue",
+    "undue": "Remove the due date",
+    "check_title": "Delivered",
+    "check_aria": "Mark {name} delivered",
+    "done_b": "✓ {name} is delivered.",
+    "done_rest": "Nice work.",
+    "posts": "Make posts from this shoot",
+    "later": "Later",
+    "empty": "Nothing to edit right now. Enjoy it.",
+    "notq_h": "Not in your queue",
+    "notq_p": "Shoots you've backed up that aren't client galleries to edit, or not yet.",
+    "add_to": "+ Add to my queue",
+    "delivered": "Delivered",
+    "archived": "Archived",
+    "delivered_on": "Delivered {day}",
+    "nothing_archived": "Nothing archived.",
+    "pop_h": "Add a shoot to <em>your queue</em>",
+    "pop_p": "Pick a shoot you've backed up. You can set its due date next.",
+    "pop_none": "Every shoot you've backed up is already in your queue.",
+    "close": "Close",
+    "toast_due": "Due {day}",
+    "toast_out": "{name} is out of your queue. It's under Not in your queue.",
+    "toast_in": "{name} is in your queue. Set a due date when you know it.",
+    "toast_dated": "That one has a due date, so it stays in date order. Remove its date to move it freely.",
+    "toast_delivered": "{name}: delivered, moved to Delivered below",
+    "requeue": "Put back in my editing queue",
+    "store": "Archive",
+    "sure": "Are you sure you want to archive this?",
+    "sure_yes": "Yes, archive it",
+    "unstore": "Bring it back",
+    "toast_stored": "Archived. You can bring it back any time.",
+    "toast_unstored": "Back in Delivered.",
+    "toast_requeued": "Back in your editing queue. No due date yet.",
+    "nothing_delivered": "Nothing delivered yet. Press the check mark on a shoot once its gallery is delivered.",
+    "preview": "That was a preview. Nothing changed.",
+    "search": "Search your shoots",
+    "offline": "This is a saved copy. Ask the Assistant to “pull up my queue” to check things off and change dates.",
+    "offline_save": "Open the queue through the Assistant to save changes",
+    "offline_open": "Ask the Assistant to “show my shoots” to open folders from here",
+    "rename": "Rename",
+    "renamed": "Renamed. Your folder keeps its name.",
+    "rename_label": "Name in your queue",
+}
+
+OUR_WORDS = {
+    "stale": "This shoot was changed somewhere else. Here's the newest.",
+    "not_saved": "That did not save. Try again.",
+    "cant_open": "Could not open that folder.",
+    "moved_up": "Moved up. New due date?",
+    "moved_down": "Moved down. New due date?",
+    "keep": "Keep {day}",
+    "keep_none": "Keep no due date",
+    "pick": "Pick a date",
+    "toast_undated": "{name} has no due date, so it stays below the shoots that have one.",
+    "rename_alike": "Another shoot is called {name} too, so the two read alike here.",
+    "due_label": "Due date for {name}",
+    "see_all": "See all {n}",
+    "no_match": "No shoot by that name.",
+    "by_name": "Not one you've backed up? Add it by name:",
+    "by_name_box": "Client or shoot name",
+    "by_name_go": "Add to my queue",
+    "by_name_cant": "Could not add it. Try again.",
+    "by_name_offline": "This is a saved copy. Ask the Assistant to pull up your queue, then add it there.",
+    "more_for": "More for {name}",
+    "delivered_look": "Delivered",
+    "posts_looking": "Looking for your edited photos from {name}…",
+    "posts_made": "Found {n} edited {photos} from {name}. Opening its post kit…",
+    "posts_there": "{name} already has a post kit. Opening it…",
+    "posts_none": ("I couldn't find edited photos from {name} yet. Export them the way you always do, then press "
+                   "Make posts from this shoot again. Or choose the photos yourself."),
+    "posts_nobackup": "{name} was added by name, so there are no backed-up photos to match its edits to. Choose its finished photos yourself.",
+    "posts_unplugged": "This one's on {drive}. Plug it in to make its posts.",
+    "posts_gone": "I can't find the backup {name} came from, so I can't look for its edits. Choose its finished photos yourself.",
+    "posts_taken": ("There's already a folder called “{folder}” with your post kits that isn't a post kit, so I left it "
+                    "alone. Choose the photos yourself and give the post kit another name."),
+    "posts_slow": "That took too long, so I stopped looking. Try again, or choose the photos yourself.",
+    "posts_cant": "I couldn't make that post kit just now. Try again in a moment, or choose the photos yourself.",
+    "posts_busy": "Still looking for another shoot's photos. Try again in a little while.",
+    "posts_no_page": "Its post kit is ready. I couldn't open it just now: go to Home, then Post kits.",
+    "posts_offline": "Open the queue through the Assistant to make posts from here",
+    "choose": "Choose the photos myself",
+    "cant_go": "I couldn't open that just now. Go to Home, then Post kits.",
+}
+
+NOT_IN_MOST = 8
+ADD_SEARCH_FROM = 7
+ADD_BY_NAME = True
+CONFETTI = 34
+
+CSS = r"""
+html{-webkit-text-size-adjust:100%;background:var(--cream)}
+body{margin:0;min-height:100vh;background:var(--cream);color:var(--ink);font:400 15px/1.45 var(--sans);letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;letter-spacing:inherit;color:inherit}
+[hidden]{display:none!important}
+.wrap{max-width:1100px;margin:0 auto;padding:0 clamp(16px,4vw,40px) 64px}
+.bar{display:flex;align-items:center;gap:14px;min-height:52px;border-bottom:1px solid var(--ink)}
+.brand{margin-right:auto;white-space:nowrap;min-width:0}
+.brand b{font:700 12px/1 var(--sans);color:var(--accent);letter-spacing:.02em;text-transform:uppercase}
+.brand small{font:400 12px/1 var(--sans);color:var(--ink-2);margin-left:8px;letter-spacing:0}
+.bar .homelink{display:inline;font:400 12px/1 var(--sans);color:var(--ink);background:none;padding:6px 0;border-radius:0;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.bar .homelink:hover{background:none;color:var(--accent)}
+.bar .when{font:400 12px/1 var(--sans);color:var(--ink-2);white-space:nowrap}
+@media(max-width:560px){.bar .when{display:none}.brand small{display:none}}
+.lnk{background:none;border:0;padding:0;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.lnk:hover{color:var(--accent)}
+.btn{border:1px solid var(--ink);background:#fff;padding:9px 12px;font:700 12.5px/1 var(--sans);cursor:pointer;white-space:nowrap;border-radius:0}
+.btn:hover{background:var(--ink);color:#fff}
+.btn.solid{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.solid:hover{background:var(--accent-dark);border-color:var(--accent-dark)}
+.btn:disabled{opacity:.5;cursor:default}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:34px 0 0}
+h1{margin:0;font:700 clamp(28px,3vw,40px)/1.05 var(--sans);letter-spacing:-.01em}
+h1 em{font-style:normal;color:var(--accent)}
+.sub{margin:6px 0 0;color:var(--ink-2);font-size:15px;min-height:1.45em}
+.sub b{color:var(--ink);font-style:normal;overflow-wrap:anywhere}
+.new{display:inline-flex;align-items:center;gap:6px;background:var(--accent);color:#fff;border:0;padding:13px 18px;font:700 15px/1 var(--sans);cursor:pointer;border-radius:0}
+.new:hover{background:var(--accent-dark)}
+.how{margin:10px 0 0;font-size:13.5px;color:var(--ink-2)}
+.offline{margin:10px 0 0;font-size:13.5px;color:var(--ink);background:var(--paper);padding:8px 12px}
+
+.queue{margin:24px 0 0;padding:0;list-style:none;border-top:1px solid var(--ink)}
+.row{display:grid;grid-template-columns:22px 92px 120px minmax(0,1fr) auto 44px;gap:6px 16px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line);background:var(--cream)}
+.row.dragging{opacity:.4}
+.row.over-top{box-shadow:inset 0 3px 0 var(--accent)}.row.over-bottom{box-shadow:inset 0 -3px 0 var(--accent)}
+.grip{cursor:grab;color:#a39d94;font-size:16px;text-align:center;user-select:none;letter-spacing:-2px}
+.grip:active{cursor:grabbing}.grip.off{cursor:default}
+.date{background:var(--paper);height:72px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1}
+.date b{font:700 26px/1 var(--sans);letter-spacing:-.01em}
+.date small{font:700 11px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin-bottom:5px}
+.date.none{background:none;border:1.5px dashed #bdb7ae}
+.date.none span{font-size:12px;color:var(--ink-2)}
+.date.late small{color:var(--ink)}
+.fan{position:relative;height:72px}
+.fan span{position:absolute;top:6px;width:58px;height:60px;background:var(--placeholder);border:3px solid #fff;box-shadow:0 4px 10px -6px rgba(0,0,0,.5);overflow:hidden}
+.fan img{width:100%;height:100%;object-fit:cover;display:block}
+.fan span:nth-child(1){left:0;transform:rotate(-7deg)}
+.fan span:nth-child(2){left:28px;transform:rotate(2deg);z-index:1}
+.fan span:nth-child(3){left:56px;transform:rotate(8deg)}
+.fan.one span:nth-child(1){transform:rotate(-4deg)}
+.who{min-width:0}
+.who .name{display:block;font:700 17px/1.2 var(--sans);overflow-wrap:anywhere}
+.who small{display:block;font-size:13px;color:var(--ink-2);margin-top:3px}
+.who .due{display:block;font-size:13px;margin-top:3px}
+.who .due.none{color:var(--ink-2)}
+.who .due.late{font-weight:700}
+.acts{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.pick{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.pick input,.ask input[type=date]{font:400 13px/1 var(--sans);padding:7px 8px;border:1px solid var(--ink-2);background:#fff;border-radius:0}
+.more{position:relative;display:inline-block}
+.more>.dots{width:32px;height:32px;border:0;background:none;cursor:pointer;font:700 16px/1 var(--sans);padding:0}
+.more>.dots:hover{color:var(--accent)}
+.menu{position:absolute;right:0;top:34px;z-index:5;background:#fff;border:1px solid var(--ink);min-width:210px;display:none}
+.menu.on{display:block}
+.menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;cursor:pointer;font-size:14px}
+.menu button:hover{background:var(--cream)}
+.check{width:36px;height:36px;border-radius:50%;border:1.5px solid var(--ink);background:#fff;cursor:pointer;font-size:16px;line-height:1;color:transparent;display:grid;place-items:center;padding:0;justify-self:center}
+button.check:hover{color:var(--ink-2)}
+.row.sending .check{color:var(--ink-2)}
+.row.done{background:var(--ok-l)}
+.row.done .check{background:var(--ok);border-color:var(--ok);color:#fff;cursor:default}
+.donemsg{grid-column:3/6;display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;font-size:14px;min-width:0}
+.donemsg>span{overflow-wrap:anywhere;min-width:0}
+.donemsg b{color:var(--ok)}
+.pnote{flex-basis:100%;margin:0;font-size:13px;color:var(--ink);overflow-wrap:anywhere}
+.pnote:empty{display:none}
+.pnote .choose{margin-left:8px}
+.rnote{grid-column:4/-1;margin:0;font-size:13px;color:var(--ink-2);text-align:right;overflow-wrap:anywhere}
+.rnote:empty{display:none}
+.ask{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;background:var(--paper);padding:10px 12px;font-size:14px}
+.ask b{font-weight:700}
+.ask .when{display:inline-flex;gap:6px;align-items:center}
+.empty{padding:22px 0;color:var(--ink-2);list-style:none}
+.confetti{position:fixed;border-radius:2px;z-index:9999;pointer-events:none}
+
+.sec{margin-top:36px}
+.sec h2{margin:0;font:700 18px/1.2 var(--sans);display:flex;align-items:baseline;gap:10px}
+.sec h2 small{font:400 13px/1 var(--sans);color:var(--ink-2)}
+.sec p{margin:6px 0 0;font-size:13.5px;color:var(--ink-2)}
+.mini{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0 0;padding:0;list-style:none}
+@media(max-width:860px){.mini{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.mini{grid-template-columns:minmax(0,1fr)}}
+.mc{background:var(--paper);padding:10px;display:flex;gap:10px;align-items:flex-start;min-width:0}
+.mc .th{width:52px;height:52px;flex:none;background:var(--placeholder);overflow:hidden;display:block}
+.mc .th img{width:100%;height:100%;object-fit:cover;display:block}
+.mc>div{min-width:0;flex:1}
+.mc .name{display:block;font-size:14px;font-weight:700;overflow-wrap:anywhere}
+.mc small{display:block;font-size:12px;color:var(--ink-2)}
+.mc .macts{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center;margin-top:4px}
+.mc .lnk{font-size:12.5px;text-align:left}
+.mc .more>.dots{width:24px;height:22px}
+.mc .menu{top:24px;right:auto;left:0}
+.mc .pnote{margin-top:6px;font-size:12.5px}
+.mc .pnote .choose{margin:6px 0 0;display:block}
+.sure{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:8px;font-size:12.5px}
+.sure b{font-weight:700;flex-basis:100%}
+.listnote{margin:10px 0 0;font-size:13.5px;color:var(--ink-2);list-style:none;grid-column:1/-1}
+.seeall{margin-top:10px;font-size:13px}
+details.fold{margin-top:22px;border-top:1px solid var(--line);padding-top:12px}
+details.fold>summary{cursor:pointer;font:700 15px/1.2 var(--sans);list-style:none}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::after{content:' +';color:var(--accent)}
+details.fold[open]>summary::after{content:' \2013'}
+details.fold>summary:focus-visible,.btn:focus-visible,.lnk:focus-visible,.check:focus-visible,.dots:focus-visible,.new:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.pop{position:fixed;inset:0;z-index:20;background:rgba(17,17,17,.45);display:none;place-items:center;padding:16px}
+.pop.on{display:grid}
+.box{width:min(560px,100%);max-height:86vh;overflow:auto;background:var(--paper);padding:clamp(18px,3vw,26px)}
+.box h2{margin:0;font:700 24px/1.1 var(--sans);letter-spacing:-.01em}
+.box h2 em{font-style:normal;color:var(--accent)}
+.box .x{float:right;border:0;background:none;font-size:22px;line-height:1;cursor:pointer;padding:0 0 0 10px}
+.box p{margin:8px 0 14px;font-size:14px;color:var(--ink-2)}
+.box ul{margin:0;padding:0;list-style:none}
+.box .mc{background:#fff;margin-top:6px}
+.box .find{display:block;width:100%;margin:0 0 8px;padding:9px 10px;border:1px solid var(--ink-2);background:#fff;font-size:14px;border-radius:0}
+.byname{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.byname label{display:block;font-size:13.5px;color:var(--ink-2);margin-bottom:8px}
+.byname .line{display:flex;gap:6px;flex-wrap:wrap}
+.byname input{flex:1 1 12em;min-width:0;padding:9px 10px;border:1px solid var(--ink-2);background:#fff;font-size:14px;border-radius:0}
+.byname .added{margin:8px 0 0;font-size:13px;color:var(--ink);min-height:1em}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:11px 16px;font-size:14px;opacity:0;transition:.25s;z-index:30;pointer-events:none;max-width:calc(100% - 32px)}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+@media(max-width:760px){.row{grid-template-columns:18px 72px minmax(0,1fr) 40px}.fan{display:none}
+ .grip{grid-column:1;grid-row:1}.date{grid-column:2;grid-row:1;height:60px}.date b{font-size:20px}.who{grid-column:3;grid-row:1}.check{grid-column:4;grid-row:1}
+ .acts{grid-column:2/-1;grid-row:2;justify-content:flex-start}.rnote{grid-column:2/-1;grid-row:3;text-align:left}.ask{grid-row:4}
+ .donemsg{grid-column:3;grid-row:1}.menu{right:auto;left:0}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+"""
+
+SCRIPT = r"""
+const LIVE = location.protocol.startsWith('http');
+let Q = JSON.parse(document.getElementById('data').textContent);
+const W = JSON.parse(document.getElementById('words').textContent);
+const $ = s => document.querySelector(s);
+const TODAY = new Date(Q.today + 'T12:00:00');
+const JUST = {};
+let ALL_NQ = false;
+function at(iso){return new Date(iso + 'T12:00:00')}
+function days(iso){return Math.round((at(iso) - TODAY) / 864e5)}
+function day(iso, o){return at(iso).toLocaleDateString('en-US', o || {month:'short', day:'numeric'})}
+function nice(iso){return day(iso, {weekday:'short', month:'short', day:'numeric'})}
+function fill(t, o){return String(t).replace(/\{(\w+)\}/g, (m, k) => (o && o[k] != null) ? o[k] : '')}
+function esc(s){return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toast(t){const el = $('#toast');el.textContent = t;el.classList.add('on');clearTimeout(el._t);el._t = setTimeout(() => el.classList.remove('on'), 2600)}
+function calm(){ return matchMedia('(prefers-reduced-motion: reduce)').matches }
+function played(a, ms){ return Promise.race([a.finished.catch(() => {}), new Promise(r => setTimeout(r, ms + 500))]) }
+async function send(body){
+  if(!LIVE){toast(W.offline_save);return false}
+  try{const r = await fetch('/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      if(r.status == 409){ Q = await r.json(); render(); toast(W.stale); return false }
+      if(!r.ok) throw 0; Q = await r.json(); return true}
+  catch(e){toast(W.not_saved);return false}
+}
+function dueWords(s){
+  if(!s.due) return `<span class="due none">${esc(W.no_due)}</span>`;
+  const k = days(s.due);
+  if(k < 0) return `<span class="due late">${esc(fill(W.was_due, {day:day(s.due)}))}</span>`;
+  if(k == 0) return `<span class="due">${esc(W.due_today)}</span>`;
+  return `<span class="due">${esc(fill(W.due_in, {day:nice(s.due), k:k, days:k == 1 ? 'day' : 'days'}))}</span>`;
+}
+function dateBlock(s){
+  if(!s.due) return `<div class="date none"><span>${esc(W.no_date)}</span></div>`;
+  return `<div class="date${days(s.due) < 0 ? ' late' : ''}"><small>${esc(day(s.due, {month:'short'}))}</small><b>${at(s.due).getDate()}</b></div>`;
+}
+function fan(s){
+  const t = s.thumbs || [], ims = t.length >= 3 ? t.slice(0, 3) : t.slice(0, 1);
+  return `<div class="fan pics${ims.length == 3 ? '' : ' one'}">${ims.length ? ims.map(u => `<span><img src="${esc(u)}" alt="" loading="lazy"></span>`).join('') : '<span></span>'}</div>`;
+}
+function shotLine(s){
+  return [s.shot ? fill(W.shot, {day:day(s.shot, {month:'short', day:'numeric', year:'numeric'})}) : '', s.count_words || ''].filter(Boolean).join(' · ');
+}
+function closeMenus(but){ document.querySelectorAll('.menu.on').forEach(m => { if(m !== but){ m.classList.remove('on'); const d = m.parentNode.querySelector('.dots'); if(d) d.setAttribute('aria-expanded', 'false') } }) }
+function wireMenu(root){
+  const dots = root.querySelector('.dots'), menu = root.querySelector('.menu'); if(!dots) return;
+  dots.onclick = e => { e.stopPropagation(); closeMenus(menu); const on = menu.classList.toggle('on'); dots.setAttribute('aria-expanded', on ? 'true' : 'false') };
+}
+function row(s){
+  const li = document.createElement('li'); li.className = 'card row'; li.dataset.id = s.id; li.draggable = true;
+  const shot = shotLine(s);
+  li.innerHTML = `<span class="grip" title="${esc(W.grip)}">&#8942;&#8942;</span>${dateBlock(s)}${fan(s)}
+    <div class="who"><b class="name">${esc(s.name)}</b>${shot ? `<small>${esc(shot)}</small>` : ''}${dueWords(s)}</div>
+    <div class="acts">${s.has_folder ? `<button class="btn open-folder" type="button">${esc(W.open)}</button>` : ''}
+      <button class="btn setdue" type="button">${esc(s.due ? W.change_due : W.set_due)}</button>
+      <span class="pick" hidden><input type="date" min="${esc(Q.today)}" value="${esc(s.due || '')}" aria-label="${esc(fill(W.due_label, {name:s.name}))}"><button class="btn solid save" type="button">${esc(W.save)}</button><button class="lnk cancel" type="button">${esc(W.cancel)}</button></span>
+      <span class="more"><button type="button" class="dots" aria-label="${esc(fill(W.more_for, {name:s.name}))}" aria-expanded="false" title="${esc(W.more)}">&#8943;</button><span class="menu"><button type="button" class="unq">${esc(W.out)}</button>${s.due ? `<button type="button" class="undue">${esc(W.undue)}</button>` : ''}</span></span></div>
+    <button class="check" type="button" title="${esc(W.check_title)}" aria-label="${esc(fill(W.check_aria, {name:s.name}))}">&#10003;</button>
+    <p class="rnote" aria-live="polite"></p>`;
+  const q = sel => li.querySelector(sel), pick = q('.pick'), input = q('.pick input');
+  if(q('.open-folder')) q('.open-folder').onclick = () => openFolder(s.id, q('.rnote'));
+  q('.setdue').onclick = () => { q('.setdue').hidden = true; pick.hidden = false; input.focus(); try{ input.showPicker() }catch(e){} };
+  q('.cancel').onclick = () => { pick.hidden = true; q('.setdue').hidden = false; input.value = s.due || '' };
+  q('.save').onclick = async () => { const v = input.value; if(!v) { input.focus(); return }
+    if(v == s.due){ q('.cancel').onclick(); return }
+    if(await send({action:'due', id:s.id, due:v})){ render(); toast(fill(W.toast_due, {day:day(v, {weekday:'long', month:'long', day:'numeric'})})) } };
+  input.onkeydown = e => { if(e.key == 'Enter'){ e.preventDefault(); q('.save').onclick() } if(e.key == 'Escape'){ e.stopPropagation(); q('.cancel').onclick() } };
+  wireMenu(li);
+  q('.unq').onclick = async () => { if(await send({action:'unqueue', id:s.id})){ render(); toast(fill(W.toast_out, {name:s.name})) } };
+  if(q('.undue')) q('.undue').onclick = async () => { if(await send({action:'undue', id:s.id})) render() };
+  q('.check').onclick = () => finish(li, s);
+  return li;
+}
+function doneRow(s, preview){
+  const li = document.createElement('li'); li.className = 'card row done'; li.dataset.id = s.id;
+  li.innerHTML = `<span class="grip off" aria-hidden="true"></span>${dateBlock(s)}
+    <div class="donemsg"><span><b class="name"></b> ${esc(W.done_rest)}</span>
+      <button class="btn solid posts" type="button">${esc(W.posts)}</button><button class="lnk later" type="button">${esc(W.later)}</button>
+      <p class="pnote" aria-live="polite"></p></div>
+    <span class="check on" role="img" aria-label="${esc(W.delivered_look)}">&#10003;</span>`;
+  li.querySelector('.name').textContent = fill(W.done_b, {name:s.name});
+  const posts = li.querySelector('.posts'), later = li.querySelector('.later');
+  if(preview){ posts.disabled = true; later.disabled = true; return li }
+  posts.onclick = () => makePosts(s, posts, li.querySelector('.pnote'));
+  later.onclick = () => { delete JUST[s.id]; render(); toast(fill(W.toast_delivered, {name:s.name})) };
+  return li;
+}
+function render(order){
+  const w = order ? order.map(id => Q.waiting.find(s => s.id == id)).filter(Boolean) : Q.waiting, list = $('#list'), first = Q.waiting[0];
+  const n = Q.waiting.length;
+  $('#sub').innerHTML = n ? esc(fill(W.sub, {n:n, shoots:n == 1 ? 'shoot' : 'shoots'})) + `<b>${esc(first.name)}</b>` : esc(W.sub_none);
+  const rows = w.map(s => row(s));
+  Object.keys(JUST).sort((a, b) => JUST[a].at - JUST[b].at).forEach(id => {
+    const d = (Q.delivered || []).find(x => x.id == id);
+    if(!d){ delete JUST[id]; return }
+    rows.splice(Math.min(JUST[id].at, rows.length), 0, doneRow(d, JUST[id].preview)) });
+  list.replaceChildren(...rows);
+  if(!rows.length) list.innerHTML = `<li class="empty">${esc(W.empty)}</li>`;
+  renderBelow();
+  if(!render.dealt && !order){ render.dealt = true;
+    if(!calm()) [...list.querySelectorAll('.card')].forEach((c, i) => { const d = Math.min(i, DEAL_STEPS) * 90;
+      c.animate([{opacity:0, transform:'translateY(26px) scale(.97)'},{opacity:1, transform:'none'}],{duration:520, delay:120 + d, easing:'cubic-bezier(.2,.8,.2,1)', fill:'backwards'});
+      c.querySelectorAll('.pics span').forEach((p, j) => p.animate([{opacity:0, transform:`translateX(${-18 - j*10}px) rotate(${-6 + j*3}deg)`},{opacity:1}],{duration:480, delay:260 + d + j*60, easing:'cubic-bezier(.2,.8,.2,1)', fill:'backwards'})) }) }
+}
+const DEAL_STEPS = 8;
+function mini(s, kind){
+  const t = (s.thumbs || [])[0];
+  const when = (kind == 'notq') ? (s.shot ? fill(W.shot, {day:day(s.shot, {month:'short', day:'numeric', year:'numeric'})}) : '')
+    : (s.finished_at ? fill(W.delivered_on, {day:day(s.finished_at.slice(0, 10))}) : '');
+  const meta = [when, s.count_words || ''].filter(Boolean).join(' · ');
+  let acts = '';
+  if(kind == 'notq') acts = `<button class="lnk requeue addq" type="button">${esc(W.add_to)}</button>`;
+  if(kind == 'del') acts = `<button class="lnk mk" type="button">${esc(W.posts)}</button>
+    <span class="more"><button type="button" class="dots" aria-label="${esc(fill(W.more_for, {name:s.name}))}" aria-expanded="false" title="${esc(W.more)}">&#8943;</button><span class="menu">${s.has_folder ? `<button type="button" class="open-folder">${esc(W.open)}</button>` : ''}<button type="button" class="requeue">${esc(W.requeue)}</button><button type="button" class="store">${esc(W.store)}</button></span></span>`;
+  if(kind == 'sto') acts = `<button class="lnk unstore" type="button">${esc(W.unstore)}</button>${s.has_folder ? `<button class="lnk open-folder" type="button">${esc(W.open)}</button>` : ''}`;
+  const li = document.createElement('li'); li.className = 'mc acard'; li.dataset.id = s.id;
+  li.innerHTML = `<span class="th">${t ? `<img src="${esc(t)}" alt="" loading="lazy">` : ''}</span><div><b class="name">${esc(s.name)}</b>${meta ? `<small>${esc(meta)}</small>` : ''}
+    <div class="macts">${acts}</div><p class="pnote" aria-live="polite"></p></div>`;
+  const q = sel => li.querySelector(sel), note = q('.pnote');
+  wireMenu(li);
+  if(q('.open-folder')) q('.open-folder').onclick = () => { closeMenus(); openFolder(s.id, note) };
+  if(q('.addq')) q('.addq').onclick = () => addToQueue(s);
+  if(q('.mk')) q('.mk').onclick = () => makePosts(s, q('.mk'), note);
+  if(kind == 'del'){
+    q('.requeue').onclick = async () => { closeMenus(); if(await send({action:'requeue', id:s.id})){ render(); toast(W.toast_requeued); window.scrollTo({top:0, behavior:calm() ? 'auto' : 'smooth'}) } };
+    q('.store').onclick = () => { closeMenus(); if(li.querySelector('.sure')) return;
+      const box = document.createElement('div'); box.className = 'sure';
+      box.innerHTML = `<b>${esc(W.sure)}</b><button class="btn yes" type="button">${esc(W.sure_yes)}</button><button class="lnk no" type="button">${esc(W.cancel)}</button>`;
+      li.querySelector('div').appendChild(box);
+      box.querySelector('.no').onclick = () => box.remove();
+      box.querySelector('.yes').onclick = async () => { if(await send({action:'store', id:s.id})){ render(); toast(W.toast_stored) } } } }
+  if(q('.unstore')) q('.unstore').onclick = async () => { if(await send({action:'unstore', id:s.id})){ render(); $('#delivered').open = true; toast(W.toast_unstored) } };
+  return li;
+}
+async function addToQueue(s){
+  if(await send({action:'requeue', id:s.id})){ closePop(); render(); toast(fill(W.toast_in, {name:s.name})) }
+}
+function renderBelow(){
+  const a = Q.archive || [], box = $('#alist');
+  $('#nqN').textContent = `(${a.length})`;
+  const shown = ALL_NQ ? a : a.slice(0, NOT_IN_MOST);
+  box.replaceChildren(...shown.map(s => mini(s, 'notq')));
+  const all = $('#allnq'); all.hidden = a.length <= shown.length; all.textContent = fill(W.see_all, {n:a.length});
+  const d = (Q.delivered || []).filter(s => !JUST[s.id] || JUST[s.id].preview), st = Q.stored || [];
+  $('#dtitle').textContent = `${W.delivered} (${d.length})`; $('#stitle').textContent = `${W.archived} (${st.length})`;
+  $('#dlist').replaceChildren(...d.map(s => mini(s, 'del')));
+  if(!d.length) $('#dlist').innerHTML = `<li class="listnote">${esc(W.nothing_delivered)}</li>`;
+  $('#slist').replaceChildren(...st.map(s => mini(s, 'sto')));
+  if(!st.length) $('#slist').innerHTML = `<li class="listnote">${esc(W.nothing_archived)}</li>`;
+  if($('#pop').classList.contains('on')) fillPop();
+}
+async function goTo(route, fallback){
+  if(!LIVE){ if(fallback) location.href = fallback; else toast(W.posts_offline); return }
+  try{ const r = await fetch(route); const j = await r.json(); if(j.url){ location.href = j.url; return } }catch(e){}
+  if(fallback) location.href = fallback; else toast(W.cant_go);
+}
+async function openFolder(id, note){
+  const tell = t => { if(note){ note.textContent = t } else toast(t) };
+  if(!LIVE){ tell(W.offline_open); return }
+  try{const r = await fetch('/open?id=' + encodeURIComponent(id)); const j = await r.json(); tell(j.words)}
+  catch(e){ tell(W.cant_open) }
+}
+async function makePosts(s, btn, note){
+  if(btn.disabled) return;
+  if(!LIVE){ note.textContent = W.posts_offline; return }
+  btn.disabled = true; note.textContent = fill(W.posts_looking, {name:s.name});
+  let j = null;
+  try{ const r = await fetch('/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'posts', id:s.id})});
+       if(r.status == 409){ Q = await r.json(); delete JUST[s.id]; render(); toast(W.stale); return }
+       if(r.ok) j = await r.json() }catch(e){}
+  btn.disabled = false;
+  const p = j && j.posts;
+  if(!p){ note.textContent = W.posts_cant; return }
+  note.textContent = p.words;
+  if(p.url){ location.href = p.url; return }
+  if(p.choose){ const b = document.createElement('button'); b.type = 'button'; b.className = 'btn choose'; b.textContent = W.choose;
+    b.onclick = () => newKitBox(s); note.appendChild(b) }
+}
+async function newKitBox(s){
+  if(!LIVE){ toast(W.cant_go); return }
+  try{ const r = await fetch('/make-posts-url'); const j = await r.json();
+       if(j.url && /^http:\/\/(127\.0\.0\.1|localhost):\d+\/make-posts$/.test(j.url)){ location.href = j.url + '#new'; return } }catch(e){}
+  toast(W.cant_go);
+}
+async function finish(li, s){
+  if(li.dataset.busy) return;
+  li.dataset.busy = '1'; li.classList.add('sending');
+  const was = Math.max(Q.waiting.findIndex(x => x.id == s.id), 0);
+  if(!(await send({action:'done', id:s.id}))){ delete li.dataset.busy; li.classList.remove('sending'); return }
+  JUST[s.id] = {at:was};
+  render();
+  celebrate(s.id);
+}
+function celebrate(id){
+  if(calm()) return;
+  const li = document.querySelector(`#list .card.done[data-id="${CSS.escape(id)}"]`);
+  if(li) confetti(li.querySelector('.check'));
+}
+function confetti(from){
+  if(!from) return;
+  const r = from.getBoundingClientRect(), cs = ['#D9603A','#F2CF72','#5EB5A9','#2f7d57','#B9A8F5'];
+  for(let k = 0; k < CONFETTI; k++){ const c = document.createElement('i'), a = Math.random()*6.283, d = 70 + Math.random()*150, ms = 1000 + Math.random()*600;
+    c.className = 'confetti'; c.setAttribute('aria-hidden', 'true');
+    c.style.cssText = `left:${r.left + r.width/2}px;top:${r.top + r.height/2}px;width:${6+Math.random()*5}px;height:${4+Math.random()*4}px;background:${cs[k%cs.length]}`;
+    document.body.appendChild(c);
+    played(c.animate([{transform:'translate(-50%,-50%) rotate(0)',opacity:1},{transform:`translate(calc(-50% + ${Math.cos(a)*d}px),calc(-50% + ${Math.sin(a)*d + 50}px)) rotate(${Math.random()*540}deg)`,opacity:0}],{duration:ms,easing:'cubic-bezier(.2,.7,.3,1)',fill:'forwards'}), ms).then(() => c.remove()) }
+}
+function tryDelivered(){
+  const s = Q.waiting[0]; if(!s) return;
+  const real = Q, pretend = JSON.parse(JSON.stringify(real));
+  pretend.waiting = pretend.waiting.filter(x => x.id != s.id);
+  pretend.delivered = [Object.assign({}, s, {status:'finished', finished_at:new Date().toISOString()})].concat(pretend.delivered || []);
+  Q = pretend; JUST[s.id] = {at:0, preview:true}; render(); celebrate(s.id);
+  setTimeout(() => { delete JUST[s.id]; if(Q === pretend){ Q = real; render.dealt = false } render(); toast(W.preview) }, TRY_MS);
+}
+const TRY_MS = 2600;
+let dragId = null;
+document.addEventListener('dragstart', e => {const c = e.target.closest && e.target.closest('.card');if(!c || !c.draggable) return;dragId = c.dataset.id;c.classList.add('dragging');e.dataTransfer.effectAllowed = 'move'});
+document.addEventListener('dragend', e => {dragId = null;document.querySelectorAll('.card').forEach(c => c.classList.remove('dragging','over-top','over-bottom'))});
+document.addEventListener('dragover', e => {const c = e.target.closest && e.target.closest('.card');if(!c || !dragId || c.dataset.id == dragId || c.classList.contains('done')) return;e.preventDefault();
+  const r = c.getBoundingClientRect(), top = e.clientY < r.top + r.height / 2;
+  document.querySelectorAll('.card').forEach(x => x.classList.remove('over-top','over-bottom'));c.classList.add(top ? 'over-top' : 'over-bottom')});
+document.addEventListener('drop', async e => {
+  const c = e.target.closest && e.target.closest('.card');if(!c || !dragId || c.dataset.id == dragId || c.classList.contains('done')) return;e.preventDefault();
+  const ids = Q.waiting.map(s => s.id), from = ids.indexOf(dragId);
+  if(from < 0 || ids.indexOf(c.dataset.id) < 0) return;
+  const r = c.getBoundingClientRect(), top = e.clientY < r.top + r.height / 2;
+  ids.splice(from, 1);
+  let to = ids.indexOf(c.dataset.id) + (top ? 0 : 1);
+  ids.splice(to, 0, dragId);
+  const moved = Q.waiting.find(s => s.id == dragId);
+  const old = Q.waiting.map(s => s.id), now = ids.indexOf(dragId);
+  const wentUp = Q.waiting.filter(s => old.indexOf(s.id) < from && ids.indexOf(s.id) > now);
+  const wentDown = Q.waiting.filter(s => old.indexOf(s.id) > from && ids.indexOf(s.id) < now);
+  const key = s => s.due || '9999';
+  const dir = wentUp.some(s => key(s) < key(moved)) ? 'up'
+    : wentDown.some(s => key(s) > key(moved)) ? 'down' : null;
+  const id = dragId; dragId = null;
+  if(dir){ render(ids); askDue(id, dir); return }
+  if(await send({action:'order', ids})) render();
+});
+function askDue(id, dir){
+  const s = Q.waiting.find(x => x.id == id);const li = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);if(!s || !li) return;
+  const box = document.createElement('div');box.className = 'ask';
+  box.innerHTML = `<b>${esc(dir == 'down' ? W.moved_down : W.moved_up)}</b>
+    <button class="lnk keep" type="button">${esc(s.due ? fill(W.keep, {day:nice(s.due)}) : W.keep_none)}</button>
+    <button class="btn pickd" type="button">${esc(W.pick)}</button>
+    <span class="when" hidden><input type="date" min="${esc(Q.today)}" value="${esc(s.due || '')}" aria-label="${esc(fill(W.due_label, {name:s.name}))}"><button class="btn solid go" type="button" disabled>${esc(W.save)}</button></span>`;
+  li.appendChild(box);
+  const when = box.querySelector('.when'), input = box.querySelector('input'), go = box.querySelector('.go');
+  box.querySelector('.keep').onclick = () => { render(); toast(s.due ? W.toast_dated : fill(W.toast_undated, {name:s.name})) };
+  box.querySelector('.pickd').onclick = ev => {
+    ev.target.hidden = true; when.hidden = false; input.focus();
+    try{ input.showPicker() }catch(e){}
+  };
+  input.oninput = () => { go.disabled = !input.value || input.value == s.due };
+  go.onclick = async () => { const v = input.value; if(v && await send({action:'due', id, due:v})){render();toast(fill(W.toast_due, {day:day(v, {weekday:'long', month:'long', day:'numeric'})}))} };
+  li.scrollIntoView({block:'nearest', behavior:calm() ? 'auto' : 'smooth'});
+}
+let POPF = '';
+function fillPop(){
+  const a = Q.archive || [], l = $('#plist'), f = POPF.trim().toLowerCase();
+  $('#pfind').hidden = a.length < ADD_SEARCH_FROM;
+  const hits = f ? a.filter(s => s.name.toLowerCase().includes(f)) : a;
+  l.replaceChildren(...hits.map(s => mini(s, 'notq')));
+  if(!a.length) l.innerHTML = `<li class="listnote">${esc(W.pop_none)}</li>`;
+  else if(!hits.length) l.innerHTML = `<li class="listnote">${esc(W.no_match)}</li>`;
+}
+let popFrom = null;
+function openPop(){ popFrom = document.activeElement; POPF = ''; $('#pfind').value = ''; $('#added').textContent = ''; $('#pop').classList.add('on'); fillPop(); ($('#pfind').hidden ? $('#px') : $('#pfind')).focus() }
+function closePop(){ if(!$('#pop').classList.contains('on')) return; $('#pop').classList.remove('on'); if(popFrom && popFrom.isConnected) popFrom.focus() }
+$('#addbtn').onclick = openPop;
+$('#px').onclick = closePop;
+$('#pop').onclick = e => { if(e.target.id === 'pop') closePop() };
+$('#pfind').addEventListener('input', e => { POPF = e.target.value; fillPop() });
+if($('#addform')) $('#addform').onsubmit = async e => {
+  e.preventDefault(); const name = $('#addname').value.trim();
+  if(!name){ $('#addname').focus(); return }
+  if(!LIVE){ $('#added').textContent = W.by_name_offline; return }
+  if(await send({action:'add', name})){ $('#addname').value = ''; closePop(); render(); toast(fill(W.toast_in, {name:name})) }
+  else $('#added').textContent = W.by_name_cant;
+};
+$('#allnq').onclick = () => { ALL_NQ = true; renderBelow() };
+document.addEventListener('click', e => { if(!(e.target.closest && e.target.closest('.more'))) closeMenus() });
+document.addEventListener('keydown', e => { if(e.key == 'Escape'){ closeMenus(); closePop() } });
+if(!LIVE) $('#offline').hidden = false;
+render();
+if(new URLSearchParams(location.search).get('try') === 'delivered' && Q.waiting.length) setTimeout(tryDelivered, 1800);
+if(location.hash == '#archive') setTimeout(() => document.getElementById('archive').scrollIntoView({behavior:calm() ? 'auto' : 'smooth'}), 200);
+if(location.hash == '#delivered' || location.hash == '#stored') setTimeout(() => { const d = document.getElementById(location.hash.slice(1)); d.open = true; d.scrollIntoView({behavior:calm() ? 'auto' : 'smooth'}) }, 200);
+{ const h = document.querySelector('.homelink'); if(h && LIVE) h.onclick = e => { e.preventDefault(); goTo('/home-url', h.getAttribute('href')) } }
+"""
+
+
+def state(q):
+    def pub(s):
+        d = {k: s.get(k) for k in ("id", "name", "shot", "due", "count", "thumbs", "finished_at", "status", "stored_at")}
+        d["name"] = shown_name(s)
+        d["has_folder"] = bool(s.get("studio") or s.get("folder"))
+        d["count_words"] = count_words(s)
+        return d
+    return {"today": today().isoformat(), "waiting": [pub(s) for s in waiting(q)],
+            "archive": [pub(s) for s in uploaded(q)],
+            "delivered": [pub(s) for s in delivered(q)],
+            "stored": [pub(s) for s in stored(q)],
+            "make_posts": make_posts_link()}
+
+
+def posting_base():
+    try:
+        f = HOME / "posting-url.txt"
+        if f.exists():
+            base = f.read_text(encoding="utf-8").strip().rsplit("/", 1)[0]
+            if re.fullmatch(r"http://(127\.0\.0\.1|localhost):\d{2,5}", base):
+                return base
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def posting_up(wait=8.0):
+    def alive(base):
+        try:
+            this_computer.open_local(base + "/home", timeout=1).read(1)
+            return True
+        except Exception:
+            return False
+    with _POSTING_LOCK:
+        base = posting_base()
+        if base and alive(base):
+            return base
+        cmd = [sys.executable, str(HERE / "posting_queue.py"), "serve"]
+        port = os.environ.get("STUDIO_POSTING_PORT", "")
+        if port.isdigit():
+            cmd += ["--port", port]
+        try:
+            fresh.start_server(cmd, "posting")
+        except OSError:
+            return None
+        end = time.time() + wait
+        while time.time() < end:
+            time.sleep(0.1)
+            base = posting_base()
+            if base and alive(base):
+                return base
+    return None
+
+
+def make_posts_link():
+    base = posting_base()
+    return base + "/make-posts" if base else None
+
+
+def home_link_v35():
+    base = posting_base()
+    if base:
+        return f"<a class='homelink' href='{html.escape(base)}/home'>{html.escape(WORDS['home'])}</a>"
+    return ""
+
+
+def page_words():
+    return dict(WORDS, **OUR_WORDS)
+
+
+def page_html_v35(q):
+    e = html.escape
+    as_json = lambda o: json.dumps(o, ensure_ascii=False).replace("</", "<\\/")
+    when = today().strftime("%A, %B ") + str(today().day)
+    by_name = ("<form class='byname' id='addform'><label for='addname'>" + e(OUR_WORDS["by_name"]) + "</label>"
+               "<span class='line'><input type='text' id='addname' placeholder='" + e(OUR_WORDS["by_name_box"], quote=True) + "' maxlength='80' autocomplete='off'>"
+               "<button type='submit' class='btn'>" + e(OUR_WORDS["by_name_go"]) + "</button></span>"
+               "<p class='added' id='added' aria-live='polite'></p></form>") if ADD_BY_NAME else "<p class='added' id='added' hidden></p>"
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{e(brand.title(WORDS['title']))}</title><style>{look.head_css()}{LOOK}{CSS}</style></head><body>"
+            f"<div class='wrap'><div class='bar'>{brand.bar()}{home_link_v35()}"
+            f"<span class='when'>{e(when)}</span></div>"
+            f"<header class='head'><div><h1>{WORDS['h1']}</h1><p class='sub' id='sub'></p></div>"
+            f"<button class='new' id='addbtn' type='button'>{e(WORDS['add'])}</button></header>"
+            f"<p class='how'>{e(WORDS['how'])}</p>"
+            f"<p class='offline' id='offline' hidden>{e(WORDS['offline'])}</p>"
+            "<ol class='queue' id='list'></ol>"
+            f"<section class='sec' id='archive'><h2>{e(WORDS['notq_h'])} <small id='nqN'></small></h2>"
+            f"<p>{e(WORDS['notq_p'])}</p><ul class='mini' id='alist'></ul>"
+            "<button class='lnk seeall' id='allnq' type='button' hidden></button></section>"
+            f"<details class='fold' id='delivered'><summary id='dtitle'>{e(WORDS['delivered'])}</summary><ul class='mini' id='dlist'></ul></details>"
+            f"<details class='fold' id='stored'><summary id='stitle'>{e(WORDS['archived'])}</summary><ul class='mini' id='slist'></ul></details></div>"
+            "<div class='pop' id='pop'><div class='box' role='dialog' aria-modal='true' aria-labelledby='poph'>"
+            f"<button class='x' type='button' id='px' aria-label='{e(WORDS['close'], quote=True)}'>&times;</button>"
+            f"<h2 id='poph'>{WORDS['pop_h']}</h2><p>{e(WORDS['pop_p'])}</p>"
+            f"<input class='find' id='pfind' type='search' placeholder='{e(WORDS['search'], quote=True)}' aria-label='{e(WORDS['search'], quote=True)}' autocomplete='off' hidden>"
+            f"<ul id='plist'></ul>{by_name}</div></div>"
+            "<div class='toast' id='toast' role='status'></div>"
+            f"<script type='application/json' id='data'>{as_json(state(q))}</script>"
+            f"<script type='application/json' id='words'>{as_json(page_words())}</script>"
+            f"<script>const NOT_IN_MOST = {int(NOT_IN_MOST)}, ADD_SEARCH_FROM = {int(ADD_SEARCH_FROM)}, CONFETTI = {int(CONFETTI)};{SCRIPT}</script></body></html>")
+
+
+V10_CSS = r"""
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--cream);color:var(--ink);font:400 16px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1040px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+.bar{display:flex;align-items:center;gap:1rem;min-height:64px;border-bottom:1px solid var(--line)}
+.brand b{font:600 16px/1 var(--sans);letter-spacing:-.01em}.brand small{display:block;margin-top:4px;font:600 10px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--coral-2)}
+.bar .when{margin-left:auto;font:500 13px/1 var(--sans);color:var(--ink-2)}
+.bar .homelink{display:inline-flex;align-items:center;gap:.45em;margin-right:.25rem;font:600 13.5px/1 var(--sans);color:#fff;background:var(--ink);text-decoration:none;padding:10px 16px 10px 13px;border-radius:999px;white-space:nowrap;transition:background .2s}.bar .homelink:hover{background:var(--coral-2)}.bar .homelink .short{display:none}@media(max-width:560px){.bar .homelink .long{display:none}.bar .homelink .short{display:inline}}
+.head{padding:clamp(2rem,5vw,3.6rem) 0 1.2rem;display:grid;gap:.7rem}
+.eyebrow{font:600 11px/1.3 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--coral-2)}
+h1{margin:0;font:600 clamp(34px,5vw,58px)/1.03 var(--sans);letter-spacing:-.035em;text-wrap:balance}
+.lede{margin:0;color:var(--ink-2);font-size:clamp(16px,1.4vw,18px);max-width:38em}
+#next em{font-style:normal;font-weight:600;color:var(--ink)}
+.talk{margin-top:.6rem;display:flex;flex-wrap:wrap;gap:.3rem .7rem;align-items:baseline;background:var(--sun-l);border-radius:22px;padding:.65rem 1.1rem;font-size:14px;color:var(--ink-2);width:fit-content;max-width:100%}
+.talk i{font:400 16px/1.3 var(--sans);color:var(--ink)}
+.list{display:grid;gap:1rem;padding:1rem 0 2rem;margin:0;list-style:none}
+.card{position:relative;display:grid;grid-template-columns:auto 168px 1fr auto;gap:clamp(.8rem,2vw,1.4rem);align-items:center;background:var(--paper);border-radius:var(--r);padding:1rem 1.2rem 1rem .6rem;box-shadow:0 1px 0 var(--line);transition:transform .45s var(--ease),box-shadow .45s var(--ease),opacity .6s var(--ease),filter .6s var(--ease);user-select:none}
+.card:hover{box-shadow:var(--shadow);transform:translateY(-2px)}
+.card.dragging{opacity:.45;transform:scale(.98)}
+.card.over-top{box-shadow:inset 0 4px 0 var(--coral)}.card.over-bottom{box-shadow:inset 0 -4px 0 var(--coral)}
+.grip{cursor:grab;color:#B7BBC4;font-size:20px;line-height:1;padding:.6rem .2rem;letter-spacing:-2px}
+.grip:active{cursor:grabbing}
+.pics{position:relative;height:104px}
+.pics span{position:absolute;top:8px;width:84px;height:88px;border-radius:14px;overflow:hidden;background:var(--sand-l);border:3px solid var(--paper);box-shadow:0 10px 20px -12px rgba(31,36,48,.45);transition:transform .5s var(--ease)}
+.pics span:nth-child(1){left:0;transform:rotate(-5deg);z-index:1}
+.pics span:nth-child(2){left:42px;transform:rotate(2deg);z-index:2;top:0;width:90px;height:100px}
+.pics span:nth-child(3){left:86px;transform:rotate(6deg);z-index:1}
+.card:hover .pics span:nth-child(1){transform:rotate(-8deg) translateX(-6px)}.card:hover .pics span:nth-child(3){transform:rotate(9deg) translateX(6px)}
+.pics img{width:100%;height:100%;object-fit:cover;display:block}
+.pics .none{display:grid;place-items:center;font:400 15px/1.2 var(--sans);color:var(--ink-2);background:var(--sand-l);border-radius:14px;height:96px;width:150px}
+.info{display:grid;gap:.35rem;min-width:0}
+.name{font:600 clamp(19px,2vw,23px)/1.15 var(--sans);letter-spacing:-.02em;overflow-wrap:anywhere}
+.meta{display:flex;flex-wrap:wrap;gap:.35rem .7rem;align-items:center;font-size:13.5px;color:var(--ink-2)}
+.acard.justnow{outline:3px solid var(--coral);outline-offset:-3px;position:relative;z-index:1}
+.acard .pnote{grid-column:1/-1;margin:0;font-size:13.5px;color:var(--ink-2)}.acard .pnote:empty{display:none}
+.acard .pnote .choose{margin-left:.6rem;font:600 12.5px/1 var(--sans);padding:.45rem .8rem;border-radius:999px;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer}.acard .pnote .choose:hover{background:var(--ink);color:#fff}
+.meta .more{position:relative;display:inline-block}.meta .dots{border:0;background:none;cursor:pointer;font:700 16px/1 var(--sans);padding:0 .3rem;color:var(--ink-2)}.meta .dots:hover{color:var(--ink)}
+.meta .menu{position:absolute;left:0;top:26px;z-index:5;background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);min-width:200px;display:none;padding:.3rem}.meta .menu.on{display:block}
+.meta .menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:.55rem .7rem;border-radius:8px;cursor:pointer;font:500 13.5px/1.2 var(--sans);color:var(--ink)}.meta .menu button:hover{background:var(--sand-l)}
+.rnbox{display:inline-flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+.rnbox input{font:600 16px/1.2 var(--sans);padding:.35rem .55rem;border:1px solid var(--line);border-radius:8px;min-width:12rem}
+.rnbox button{font:600 13px/1 var(--sans);padding:.45rem .7rem;border-radius:999px;border:1px solid var(--line);background:var(--paper);cursor:pointer}
+.rnbox .rnsave{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tag{display:inline-flex;align-items:center;gap:.35rem;padding:.32rem .7rem;border-radius:999px;font:600 12.5px/1 var(--sans);background:var(--sand-l);color:var(--ink)}
+.tag.soon{background:var(--sun-l)}.tag.near{background:var(--coral-l);color:var(--coral-2)}.tag.today{background:var(--coral);color:#fff}.tag.late{background:#C8442A;color:#fff}
+.n{font:600 30px/1 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:#C9CCD3;min-width:1.6em;text-align:right}
+.check{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;border:2px solid var(--line);background:var(--paper);cursor:pointer;transition:background .3s var(--ease),border-color .3s var(--ease),transform .3s var(--ease)}
+.check:hover{border-color:var(--ocean);transform:scale(1.06)}
+.check svg{width:22px;height:22px;stroke:#fff;stroke-width:3;fill:none;opacity:0;transition:opacity .2s}
+.card.flipped{display:block;background:#E8F5EE;box-shadow:0 0 0 2px rgba(47,125,86,.35),0 18px 40px -18px rgba(47,125,86,.5)}
+.dface{display:flex;align-items:center;gap:16px;padding:6px 4px 6px 10px}.dface .dcheck{width:46px;height:46px;border-radius:50%;background:#2f7d56;color:#fff;display:grid;place-items:center;font:700 22px/1 var(--sans);flex:none;box-shadow:0 8px 20px rgba(47,125,86,.35)}
+.dface .dwords{min-width:0}.dface b{display:block;font:600 24px/1.1 var(--sans);letter-spacing:-.02em;color:#2f7d56}.dface .w{display:block;color:var(--ink-2);font-size:14px;margin-top:2px;overflow-wrap:anywhere}.dface .dp{margin-left:auto;display:flex;flex:none;padding-left:14px}.dface .dp img{width:44px;height:56px;object-fit:cover;border-radius:7px;margin-left:-14px;box-shadow:0 4px 12px rgba(0,0,0,.18);border:2px solid #fff}
+.confetti{position:fixed;border-radius:2px;z-index:9999;pointer-events:none}
+.card.done{filter:grayscale(1);opacity:.55}.card.done .check{background:var(--ocean);border-color:var(--ocean)}.card.done .check svg{opacity:1}
+.card.done .name{text-decoration:line-through;text-decoration-color:var(--ink-2)}
+.card.leaving{opacity:0;transform:translateY(12px) scale(.97)}
+.right{display:flex;align-items:center;gap:.9rem}
+.ask{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding:.8rem 1rem;margin-top:.2rem;background:var(--sun-l);border-radius:16px;font-size:14px;animation:pop .45s var(--ease)}
+.ask b{font-weight:600;margin-right:.3rem}
+.addrow{margin-top:1rem}.addbtn{font:600 14px/1 var(--sans);padding:.65rem 1.1rem;border-radius:999px;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:.5rem}.addbtn:hover{background:var(--ink);color:#fff}.addbtn .plus{font-size:18px;line-height:1}
+.addform{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;padding:.9rem 1rem;background:var(--sun-l);border-radius:16px;animation:pop .45s var(--ease)}.addform[hidden]{display:none}
+.addform input[type=text]{flex:1 1 14em;font:500 15px/1.2 var(--sans);padding:.55rem .8rem;border:1.5px solid var(--sand);border-radius:10px;background:var(--paper)}.addform input[type=date]{font:500 14px/1.2 var(--sans);padding:.5rem .7rem;border:1.5px solid var(--sand);border-radius:10px;background:var(--paper)}
+.addform .go{font:600 13px/1 var(--sans);padding:.6rem 1rem;border-radius:999px;border:0;background:var(--coral);color:#fff;cursor:pointer}.addform .go:disabled{opacity:.45;cursor:default}.addform .cancel{font:600 13px/1 var(--sans);padding:.6rem .9rem;border-radius:999px;border:1.5px solid var(--ink);background:transparent;color:var(--ink);cursor:pointer}
+.addform .hint{flex-basis:100%;font-size:13px;color:var(--ink-2)}.added{margin:.5rem 0 0;font-size:14px;color:var(--ink-2);min-height:1em}
+.setdue{font:600 12.5px/1 var(--sans);padding:.32rem .7rem;border-radius:999px;border:1.5px solid var(--sand);background:transparent;color:var(--ink-2);cursor:pointer}.setdue:hover{border-color:var(--ink);color:var(--ink)}
+.ask button{font:600 13px/1 var(--sans);padding:.55rem .9rem;border-radius:999px;border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);cursor:pointer;transition:background .2s,color .2s}
+.ask button:hover{background:var(--ink);color:#fff}
+.ask label{display:inline-flex;align-items:center;gap:.45rem;font:600 13px/1 var(--sans);color:var(--ink-2)}
+.ask button.keep{border-color:transparent;background:transparent;text-decoration:underline;text-underline-offset:3px}
+.ask input[type=date]{font:500 14px var(--sans);border:1.5px solid var(--ink);border-radius:999px;padding:.45rem .8rem;background:var(--paper);color:var(--ink)}
+.ask .when{display:inline-flex;gap:.5rem;align-items:center}.ask .when[hidden]{display:none}
+.ask .go{background:var(--coral);border-color:var(--coral);color:#fff}.ask .go:hover{background:var(--coral-2);border-color:var(--coral-2)}
+.ask .go:disabled{opacity:.4;cursor:default;background:var(--coral);color:#fff}
+@keyframes pop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.empty{background:var(--paper);border-radius:var(--r);padding:2.4rem;text-align:center;display:grid;gap:.4rem}
+.empty b{font:600 30px/1.1 var(--sans);letter-spacing:-.02em}.empty span{color:var(--ink-2)}
+.line{display:flex;align-items:center;gap:1rem;margin:1.6rem 0 0;color:var(--ink-2)}
+.line::before,.line::after{content:"";flex:1;height:1px;background:var(--line)}
+.line span{font:600 11px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase}
+.fold{margin-top:1rem}.fold>summary{list-style:none;cursor:pointer}.fold>summary::-webkit-details-marker{display:none}
+.fold>summary .line span::after{content:' \25BE';font-size:10px}.fold[open]>summary .line span::after{content:' \25B4'}
+.fold>summary:focus-visible{outline:2px solid var(--coral);outline-offset:4px;border-radius:8px}
+.foldsay{margin:.8rem 0 .4rem;font-size:14px;color:var(--ink-2)}.foldempty{list-style:none;padding:.8rem 0;color:var(--ink-2);font-size:14px}
+.fold .alist{padding-bottom:1rem}.fold .acts{flex-wrap:wrap;justify-content:flex-end;gap:.5rem 1rem;max-width:34rem}
+.acts .mk{font:600 12.5px/1 var(--sans);color:var(--coral-2);text-decoration:none;padding:.45rem .2rem;white-space:nowrap;background:none;border:0;cursor:pointer}.acts .mk:hover{text-decoration:underline;text-underline-offset:3px}
+.acts .store,.acts .unstore{font:500 12.5px var(--sans);background:none;border:0;color:var(--ink-2);cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:0;white-space:nowrap}
+.acts .store:hover,.acts .unstore:hover{color:var(--coral-2)}
+.meta .unq,.meta .ren{border:0;background:none;padding:0;font:500 12.5px/1 var(--sans);color:var(--ink-2);text-decoration:underline;text-underline-offset:3px;cursor:pointer}.meta .unq:hover,.meta .ren:hover{color:var(--coral-2)}
+.sure{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .6rem;margin-top:.4rem;padding:.5rem .7rem;border-radius:12px;background:var(--coral-l);font-size:13px}
+.sure b{font-weight:600}
+.sure .yes{background:var(--ink);color:#fff;border:0;border-radius:999px;padding:.4rem .75rem;font:600 12.5px/1 var(--sans);cursor:pointer}
+.sure .no{background:transparent;border:0;font:600 12.5px/1 var(--sans);color:var(--ink-2);cursor:pointer;text-decoration:underline}
+.findall{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem 1rem;margin:1.8rem 0 0}.findall .findsay{font-size:13px;color:var(--ink-2)}
+.arch-head{display:flex;flex-wrap:wrap;gap:.8rem 1rem;align-items:center;justify-content:space-between;padding:1.2rem 0 .2rem}
+.arch-head .count{font:500 14px/1.4 var(--sans);color:var(--ink-2)}
+.search{display:flex;align-items:center;gap:.5rem;background:var(--paper);border:1.5px solid var(--line);border-radius:999px;padding:.45rem .9rem;min-width:min(280px,100%);transition:border-color .2s}
+.search:focus-within{border-color:var(--coral)}
+.search input{border:0;outline:0;background:transparent;font:500 14px var(--sans);color:var(--ink);width:100%}
+.search svg{width:16px;height:16px;stroke:var(--ink-2);fill:none;stroke-width:2;flex:none}
+.month{font:400 17px/1 var(--sans);color:var(--ink-2);margin:1.4rem 0 .5rem;padding-left:.2rem}
+.alist{display:block;margin:0;padding:0 0 1.4rem;list-style:none}.wrap{padding-bottom:3rem}
+.acard{display:grid;grid-template-columns:78px 1fr auto;gap:1rem;align-items:center;background:var(--paper);padding:.6rem 1rem .6rem .8rem;border-bottom:1px solid var(--line);transition:background .25s}
+.acard:hover{background:#FFFDF8}
+.month + .acard{border-top-left-radius:16px;border-top-right-radius:16px}
+.acard:has(+ .month),.acard:last-child{border-bottom:0;border-bottom-left-radius:16px;border-bottom-right-radius:16px;margin-bottom:.2rem}
+.acard .pics{height:52px}
+.acard .pics span{width:40px;height:44px;top:5px;border-width:2px;border-radius:9px;box-shadow:0 6px 12px -8px rgba(31,36,48,.45)}
+.acard .pics span:nth-child(1){left:0}.acard .pics span:nth-child(2){left:20px;width:44px;height:50px;top:0}.acard .pics span:nth-child(3){left:38px}
+.acard:hover .pics span:nth-child(1){transform:rotate(-7deg) translateX(-3px)}.acard:hover .pics span:nth-child(3){transform:rotate(8deg) translateX(3px)}
+.acard .pics .none{height:46px;width:70px;font-size:11px;border-radius:9px}
+.acard .info{display:flex;flex-wrap:wrap;align-items:baseline;gap:.15rem .9rem}
+.acard .name{font:600 15.5px/1.3 var(--sans);letter-spacing:-.01em}
+.acard .meta{font-size:13px;gap:.2rem .7rem}
+.acts{display:flex;align-items:center;gap:1rem}
+.open-folder{font:600 13px/1 var(--sans);color:var(--coral-2);background:transparent;border:1.5px solid var(--coral);border-radius:999px;padding:.5rem .85rem;cursor:pointer;white-space:nowrap;transition:background .2s,color .2s}
+.open-folder:hover{background:var(--coral);color:#fff}
+.requeue{font:500 12.5px var(--sans);background:none;border:0;color:var(--ink-2);cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:0;white-space:nowrap}
+.requeue:hover{color:var(--coral-2)}
+.requeue.addq{font:600 13px/1 var(--sans);color:var(--ink);background:transparent;border:1.5px solid var(--ink-2);border-radius:999px;padding:.5rem .85rem;text-decoration:none;transition:background .2s,color .2s,border-color .2s}
+.requeue.addq:hover{background:var(--ink);border-color:var(--ink);color:#fff}
+.tag.edited{background:var(--ocean-l);color:#2F6F6B;padding:.25rem .55rem;font-size:11.5px}
+.nomatch{color:var(--ink-2);padding:1rem 0 0;margin:0}
+.acard.fresh{animation:pop .6s var(--ease)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:.7rem 1.2rem;border-radius:999px;font:500 14px var(--sans);opacity:0;transition:opacity .3s,transform .3s;pointer-events:none}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+.offline{background:var(--coral-l);color:var(--coral-2);border-radius:14px;padding:.7rem 1rem;font-size:14px;margin-top:.4rem}
+@media (max-width:720px){.card{grid-template-columns:auto 1fr auto;padding:.9rem}.card .pics{grid-column:2/3;height:96px}.card .info{grid-column:2/3}.right{grid-row:1/3;grid-column:3}.n{display:none}.ask{grid-column:1/-1}.acard{grid-template-columns:84px 1fr;column-gap:.7rem;row-gap:.45rem;padding:.7rem .8rem}.acard .pics{grid-column:1;grid-row:1/3;align-self:start}.acard .info{grid-column:2}.acard .acts{grid-column:2;flex-wrap:wrap;gap:.4rem .9rem}.fold .acts{justify-content:flex-start}.search{min-width:0;width:100%}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+"""
+
+V10_SCRIPT = r"""
+const LIVE = location.protocol.startsWith('http');
+let Q = JSON.parse(document.getElementById('data').textContent);
+const W = JSON.parse(document.getElementById('words').textContent);
+const $ = s => document.querySelector(s);
+const JUST = {};
+function fill(t, o){return String(t).replace(/\{(\w+)\}/g, (m, k) => (o && o[k] != null) ? o[k] : '')}
+const TODAY = new Date(Q.today + 'T12:00:00');
+function days(iso){return Math.round((new Date(iso + 'T12:00:00') - TODAY) / 864e5)}
+function nice(iso){const d = new Date(iso + 'T12:00:00');return d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})}
+function dueTag(iso){
+  if(!iso) return '<span class="tag">No due date</span>';
+  const n = days(iso);
+  if(n < 0) return `<span class="tag late">${-n} day${n==-1?'':'s'} late</span>`;
+  if(n == 0) return '<span class="tag today">Due today</span>';
+  if(n <= 3) return `<span class="tag near">Due in ${n} day${n==1?'':'s'}</span>`;
+  if(n <= 7) return `<span class="tag soon">Due in ${n} days</span>`;
+  return `<span class="tag">Due ${nice(iso)}</span>`;
+}
+function esc(s){return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toast(t){const el = $('#toast');el.textContent = t;el.classList.add('on');clearTimeout(el._t);el._t = setTimeout(() => el.classList.remove('on'), 2200)}
+async function send(body){
+  if(!LIVE){toast(W.offline_save);return false}
+  try{const r = await fetch('/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      if(r.status == 409){ Q = await r.json(); render(); toast(W.stale); return false }
+      if(!r.ok) throw 0; Q = await r.json(); return true}
+  catch(e){toast(W.not_saved);return false}
+}
+function render(order){
+  const w = order ? order.map(id => Q.waiting.find(s => s.id == id)) : Q.waiting, list = $('#list'), first = Q.waiting[0];
+  const fresh = !Q.waiting.length && !(Q.delivered || []).length && !(Q.stored || []).length;
+  const ft = document.getElementById('ft');
+  const showing = order ? !!(ft && !ft.hidden) : (window.FTSYNC ? window.FTSYNC(ft, fresh) : false);
+  document.querySelectorAll('.head .talk').forEach(t => t.hidden = showing);
+  $('#count').innerHTML = w.length ? `${w.length} shoot${w.length==1?'':'s'} to edit` : (fresh && showing ? 'Your editing queue' : 'All caught up');
+  $('#next').innerHTML = first ? `Next up: <em>${esc(first.name)}</em>, ${esc(dueWords(first.due))}.` : '';
+  list.innerHTML = w.length || (fresh && showing) ? '' : '<li class="empty"><b>Nothing waiting.</b><span>Shoots land here when you add them after a backup.</span></li>';
+  w.forEach((s, i) => {
+    const li = document.createElement('li');
+    li.className = 'card'; li.dataset.id = s.id; li.draggable = true;
+    const pics = (s.thumbs || []).length ? s.thumbs.map(t => `<span><img src="${esc(t)}" alt=""></span>`).join('') : '<div class="none">no previews</div>';
+    li.innerHTML = `<span class="grip" title="Drag to reorder">&#8942;&#8942;</span>
+      <div class="pics">${pics}</div>
+      <div class="info"><div class="name">${esc(s.name)}</div>
+        <div class="meta">${dueTag(s.due)}<button class="setdue" type="button">${s.due ? 'Change the date' : 'Set a due date'}</button><button class="unq" type="button">Take out of my queue</button><button class="ren" type="button">${esc(W.rename)}</button>${s.due ? `<span class="more"><button type="button" class="dots" aria-label="${esc(fill(W.more_for, {name:s.name}))}" aria-expanded="false" title="${esc(W.more)}">&#8943;</button><span class="menu"><button type="button" class="undue">${esc(W.undue)}</button></span></span>` : ''}${s.shot ? `<span>Shot ${nice(s.shot)}</span>` : ''}${s.count_words ? `<span>${esc(s.count_words)}</span>` : ''}</div></div>
+      <div class="right"><span class="n">${String(i + 1).padStart(2, '0')}</span>
+        <button class="check" title="Mark as delivered" aria-label="Mark ${esc(s.name)} as delivered"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></div>`;
+    li.querySelector('.check').onclick = () => finish(li, s);
+    li.querySelector('.setdue').onclick = () => pickDue(li, s);
+    li.querySelector('.unq').onclick = async () => { if(await send({action:'unqueue', id:s.id})){ render(); toast(`${s.name} is back in your uploaded shoots`) } };
+    li.querySelector('.ren').onclick = () => {
+      const nm = li.querySelector('.name'); if (nm.querySelector('input')){ nm.querySelector('input').focus(); return }
+      li.draggable = false;
+      nm.innerHTML = `<span class="rnbox"><input type="text" maxlength="80" aria-label="${esc(W.rename_label)}"><button class="rnsave" type="button">${esc(W.save)}</button><button class="rncancel" type="button">${esc(W.cancel)}</button></span>`;
+      const inp = nm.querySelector('input'); inp.value = s.name; inp.focus(); inp.select();
+      const close = () => { li.draggable = true; nm.textContent = s.name };
+      const save = async () => { const v = inp.value.trim().replace(/\s+/g, ' '); if(!v){ inp.focus(); return } if(v == s.name){ close(); return }
+        if(await send({action:'rename', id:s.id, name:v})){ const a = Q.alike, ch = Q.changed !== false; render();
+          if(ch) toast(a ? W.renamed + ' ' + fill(W.rename_alike, {name:a}) : W.renamed); else close() } };
+      nm.querySelector('.rnsave').onclick = save; nm.querySelector('.rncancel').onclick = close;
+      inp.onkeydown = e => { if(e.key == 'Enter'){ e.preventDefault(); save() } if(e.key == 'Escape'){ e.stopPropagation(); close() } };
+    };
+    wireMenu(li);
+    if(li.querySelector('.undue')) li.querySelector('.undue').onclick = async () => { if(await send({action:'undue', id:s.id})){ render(); toast(fill(W.toast_undated, {name:s.name})) } };
+    list.appendChild(li);
+  });
+  renderBelow();
+  if(!render.dealt && !order){ render.dealt = true;
+    if(!calm()) [...list.querySelectorAll('.card')].forEach((c, i) => { const d = Math.min(i, DEAL_STEPS) * 90;
+      c.animate([{opacity:0, transform:'translateY(26px) scale(.97)'},{opacity:1, transform:'none'}],{duration:520, delay:120 + d, easing:'cubic-bezier(.2,.8,.2,1)', fill:'backwards'});
+      c.querySelectorAll('.pics span').forEach((p, j) => p.animate([{opacity:0, transform:`translateX(${-18 - j*10}px) rotate(${-6 + j*3}deg)`},{opacity:1}],{duration:480, delay:260 + d + j*60, easing:'cubic-bezier(.2,.8,.2,1)', fill:'backwards'})) }) }
+}
+const DEAL_STEPS = 8;
+function closeMenus(except){ document.querySelectorAll('.menu.on').forEach(m => { if(m !== except){ m.classList.remove('on'); const d = m.parentElement.querySelector('.dots'); if(d) d.setAttribute('aria-expanded', 'false') } }) }
+document.addEventListener('click', () => closeMenus());
+document.addEventListener('keydown', e => { if(e.key == 'Escape') closeMenus() });
+function wireMenu(root){
+  const dots = root.querySelector('.dots'), menu = root.querySelector('.menu'); if(!dots) return;
+  dots.onclick = e => { e.stopPropagation(); closeMenus(menu); const on = menu.classList.toggle('on'); dots.setAttribute('aria-expanded', on ? 'true' : 'false') };
+}
+function calm(){ return matchMedia('(prefers-reduced-motion: reduce)').matches }
+function glide(){ return calm() ? 'auto' : 'smooth' }
+function played(a, ms){ return Promise.race([a.finished.catch(() => {}), new Promise(r => setTimeout(r, ms + 500))]) }
+function renderBelow(){ renderArchive(); renderFolds(); searchAll() }
+let FILTER = '';
+function renderArchive(fresh){
+  const a = Q.archive, box = $('#alist');
+  $('#acount').textContent = (a.length ? `${a.length} shoot${a.length==1?'':'s'}, newest first. ` : '') + 'Every shoot you back up lands here. When one is a client gallery you need to edit and deliver, add it to your editing queue.';
+  const f = FILTER.trim().toLowerCase();
+  const shown = f ? a.filter(s => s.name.toLowerCase().includes(f)) : a;
+  let html = '', month = null;
+  shown.forEach(s => {
+    const m = s.shot ? new Date(s.shot + 'T12:00:00').toLocaleDateString('en-US', {month:'long', year:'numeric'}) : 'No date';
+    if(m != month){ html += `<li class="month">${esc(m)}</li>`; month = m }
+    const pics = (s.thumbs || []).length ? s.thumbs.map(t => `<span><img src="${esc(t)}" alt="" loading="lazy"></span>`).join('') : '<div class="none">no previews</div>';
+    html += `<li class="acard${fresh == s.id ? ' fresh' : ''}" data-id="${esc(s.id)}"><div class="pics">${pics}</div>
+      <div class="info"><div class="name">${esc(s.name)}</div>
+        <div class="meta">${s.shot ? `<span>Shot ${nice(s.shot)}</span>` : ''}${s.count_words ? `<span>${esc(s.count_words)}</span>` : ''}</div></div>
+      <div class="acts">${s.has_folder ? `<button class="open-folder" data-id="${esc(s.id)}">Open photo folder</button>` : ''}
+        <button class="requeue addq" data-id="${esc(s.id)}">Add to my editing queue</button></div></li>`;
+  });
+  box.innerHTML = html;
+  box.querySelectorAll('.open-folder').forEach(b => b.onclick = () => openFolder(b.dataset.id));
+  box.querySelectorAll('.requeue').forEach(b => b.onclick = async () => {
+    if(await send({action:'requeue', id:b.dataset.id})){render(); toast('Added to your editing queue. No due date yet.'); window.scrollTo({top:0, behavior:glide()})}});
+}
+function smallCard(s, acts){
+  const pics = (s.thumbs || []).length ? s.thumbs.map(t => `<span><img src="${esc(t)}" alt="" loading="lazy"></span>`).join('') : '<div class="none">no previews</div>';
+  return `<li class="acard" data-id="${esc(s.id)}"><div class="pics">${pics}</div>
+    <div class="info"><div class="name">${esc(s.name)}</div>
+      <div class="meta">${s.finished_at ? `<span class="tag edited">Delivered ${nice(s.finished_at.slice(0,10))}</span>` : ''}${s.shot ? `<span>Shot ${nice(s.shot)}</span>` : ''}${s.count_words ? `<span>${esc(s.count_words)}</span>` : ''}</div></div>
+    <div class="acts">${acts}</div><p class="pnote" aria-live="polite"></p></li>`;
+}
+function renderFolds(){
+  const f = FILTER.trim().toLowerCase(), hit = s => !f || s.name.toLowerCase().includes(f);
+  const d = (Q.delivered || []).filter(hit), st = (Q.stored || []).filter(hit);
+  if(f){ if(d.length) $('#delivered').open = true; if(st.length) $('#stored').open = true; }
+  $('#dtitle').textContent = `Delivered (${d.length})`; $('#stitle').textContent = `Archived (${st.length})`;
+  const posts = `<button class="mk" type="button">${esc(W.posts)}</button>`;
+  $('#dlist').innerHTML = d.map(s => smallCard(s,
+    `${s.has_folder ? `<button class="open-folder" data-id="${esc(s.id)}">Open photo folder</button>` : ''}
+     ${posts}
+     <button class="requeue" data-id="${esc(s.id)}">Put back in my editing queue</button>
+     <button class="store" data-id="${esc(s.id)}">Archive</button>`)).join('') || '<li class="foldempty">Nothing delivered yet. Press the check mark on a shoot once its gallery is delivered.</li>';
+  $('#slist').innerHTML = st.map(s => smallCard(s,
+    `${s.has_folder ? `<button class="open-folder" data-id="${esc(s.id)}">Open photo folder</button>` : ''}
+     <button class="unstore" data-id="${esc(s.id)}">Bring it back</button>`)).join('') || '<li class="foldempty">Nothing archived.</li>';
+  document.querySelectorAll('#dlist .open-folder, #slist .open-folder').forEach(b => b.onclick = () => openFolder(b.dataset.id));
+  document.querySelectorAll('#dlist .mk').forEach(b => { const li = b.closest('.acard'), s = d.find(x => x.id == li.dataset.id); if(!s) return;
+    const note = li.querySelector('.pnote'); if(JUST[s.id]){ note.textContent = JUST[s.id] } b.onclick = () => makePosts(s, b, note) });
+  document.querySelectorAll('#dlist .requeue').forEach(b => b.onclick = async () => { if(await send({action:'requeue', id:b.dataset.id})){render(); toast(W.toast_requeued); window.scrollTo({top:0, behavior:glide()})} });
+  document.querySelectorAll('#dlist .store').forEach(b => b.onclick = () => {
+    const acts = b.closest('.acts'); if(acts.querySelector('.sure')) return;
+    const box = document.createElement('div'); box.className = 'sure';
+    box.innerHTML = `<b>Are you sure you want to archive this?</b><button class="yes" type="button">Yes, archive it</button><button class="no" type="button">Cancel</button>`;
+    acts.appendChild(box);
+    box.querySelector('.no').onclick = () => box.remove();
+    box.querySelector('.yes').onclick = async () => { if(await send({action:'store', id:b.dataset.id})){ render(); toast(W.toast_stored) } };
+  });
+  document.querySelectorAll('#slist .unstore').forEach(b => b.onclick = async () => { if(await send({action:'unstore', id:b.dataset.id})){ render(); $('#delivered').open = true; toast(W.toast_unstored) } });
+}
+async function goTo(route, fallback){
+  if(!LIVE){ if(fallback) location.href = fallback; else toast(W.posts_offline); return }
+  try{ const r = await fetch(route); const j = await r.json(); if(j.url){ location.href = j.url; return } }catch(e){}
+  if(fallback) location.href = fallback; else toast(W.cant_go);
+}
+async function makePosts(s, btn, note){
+  if(btn.disabled) return;
+  if(!LIVE){ note.textContent = W.posts_offline; return }
+  btn.disabled = true; note.textContent = JUST[s.id] = fill(W.posts_looking, {name:s.name});
+  let j = null;
+  try{ const r = await fetch('/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'posts', id:s.id})});
+       if(r.status == 409){ delete JUST[s.id]; Q = await r.json(); render(); toast(W.stale); return }
+       if(r.ok) j = await r.json() }catch(e){}
+  btn.disabled = false; delete JUST[s.id];
+  const p = j && j.posts;
+  if(!p){ note.textContent = W.posts_cant; return }
+  note.textContent = p.words;
+  if(p.url){ location.href = p.url; return }
+  if(p.choose){ const b = document.createElement('button'); b.type = 'button'; b.className = 'choose'; b.textContent = W.choose;
+    b.onclick = () => newKitBox(s); note.appendChild(b) }
+}
+async function newKitBox(s){
+  if(!LIVE){ toast(W.cant_go); return }
+  try{ const r = await fetch('/make-posts-url'); const j = await r.json();
+       if(j.url && /^http:\/\/(127\.0\.0\.1|localhost):\d+\/make-posts$/.test(j.url)){ location.href = j.url + '#new'; return } }catch(e){}
+  toast(W.cant_go);
+}
+async function openFolder(id){
+  if(!LIVE){toast(W.offline_open);return}
+  try{const r = await fetch('/open?id=' + encodeURIComponent(id)); const j = await r.json(); toast(j.words)}
+  catch(e){toast(W.cant_open)}
+}
+function dueWords(iso){if(!iso) return 'no due date';const n = days(iso);if(n<0) return `${-n} day${n==-1?'':'s'} late`;if(n==0) return 'due today';if(n==1) return 'due tomorrow';if(n<=7) return `due in ${n} days`;return 'due ' + nice(iso)}
+async function finish(li, s, after){
+  if(li.classList.contains('done') || li.classList.contains('flipped')) return;
+  li.classList.add('done');
+  if(!after && !(await send({action:'done', id:s.id}))){li.classList.remove('done');return}
+  toast(`${s.name}: delivered, moved to Delivered below`);
+  const leave = ms => setTimeout(() => {li.classList.add('leaving'); setTimeout(() => { if(after) after(); else if(li.isConnected){ render(); showDelivered(s.id) } }, 600)}, ms);
+  if(calm() || !li.isConnected){ leave(1400); return }
+  li.draggable = false; li.style.pointerEvents = 'none';
+  await played(li.animate([{transform:'perspective(900px) rotateX(0)'},{transform:'perspective(900px) rotateX(90deg)'}],{duration:260,easing:'ease-in',fill:'forwards'}), 260);
+  if(!li.isConnected) return;
+  li.classList.remove('done'); li.classList.add('flipped');
+  li.replaceChildren(deliveredFace(s));
+  await played(li.animate([{transform:'perspective(900px) rotateX(-90deg)'},{transform:'perspective(900px) rotateX(0)'}],{duration:420,easing:'cubic-bezier(.2,.9,.3,1.25)',fill:'forwards'}), 420);
+  if(li.isConnected) confetti(li.querySelector('.dcheck'));
+  leave(2000);
+}
+function showDelivered(id){
+  const d = $('#delivered'); if(!d) return; d.open = true;
+  const c = [...document.querySelectorAll('#dlist .acard')].find(x => x.dataset.id == id);
+  (c || d).scrollIntoView({behavior: calm() ? 'auto' : 'smooth', block: 'center'});
+  if(c){ c.classList.add('justnow'); setTimeout(() => c.classList.remove('justnow'), 2600) }
+}
+function deliveredFace(s){
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; return e };
+  const face = el('div', 'dface'), words = el('div', 'dwords'), pics = el('div', 'dp');
+  words.append(el('b', '', 'Delivered.'), el('span', 'w', `${s.name}: gallery sent. Make posts from it whenever you're ready.`));
+  (s.thumbs || []).slice(0, 3).forEach(t => { const im = el('img'); im.alt = ''; im.src = t; pics.append(im) });
+  face.append(el('span', 'dcheck', '\u2713'), words, pics);
+  return face;
+}
+const CONFETTI = 34;
+function confetti(from){
+  if(!from) return;
+  const r = from.getBoundingClientRect(), cs = ['#F07F5A','#F2CF72','#5EB5A9','#2f7d56','#B9A8F5'];
+  for(let k = 0; k < CONFETTI; k++){ const c = document.createElement('i'), a = Math.random()*6.283, d = 70 + Math.random()*150, ms = 1000 + Math.random()*600;
+    c.className = 'confetti'; c.setAttribute('aria-hidden', 'true');
+    c.style.cssText = `left:${r.left + r.width/2}px;top:${r.top + r.height/2}px;width:${6+Math.random()*5}px;height:${4+Math.random()*4}px;background:${cs[k%cs.length]}`;
+    document.body.appendChild(c);
+    played(c.animate([{transform:'translate(-50%,-50%) rotate(0)',opacity:1},{transform:`translate(calc(-50% + ${Math.cos(a)*d}px),calc(-50% + ${Math.sin(a)*d + 50}px)) rotate(${Math.random()*540}deg)`,opacity:0}],{duration:ms,easing:'cubic-bezier(.2,.7,.3,1)',fill:'forwards'}), ms).then(() => c.remove()) }
+}
+function tryDelivered(){
+  const li = document.querySelector('#list .card'), s = Q.waiting[0];
+  if(!li || !s || li.dataset.id != s.id) return;
+  const real = Q;
+  finish(li, s, () => {
+    if(Q !== real) return;
+    const pretend = JSON.parse(JSON.stringify(real));
+    pretend.waiting = pretend.waiting.filter(x => x.id != s.id);
+    pretend.delivered = [Object.assign({}, s, {status:'finished', finished_at:new Date().toISOString()})].concat(pretend.delivered || []);
+    Q = pretend; render();
+    setTimeout(() => { if(Q === pretend){ Q = real; render.dealt = false; render() } toast(W.preview) }, 1900);
+  });
+}
+let dragId = null;
+document.addEventListener('dragstart', e => {const c = e.target.closest('.card');if(!c) return;dragId = c.dataset.id;c.classList.add('dragging');e.dataTransfer.effectAllowed = 'move'});
+document.addEventListener('dragend', e => {document.querySelectorAll('.card').forEach(c => c.classList.remove('dragging','over-top','over-bottom'))});
+document.addEventListener('dragover', e => {const c = e.target.closest('.card');if(!c || c.dataset.id == dragId) return;e.preventDefault();
+  const r = c.getBoundingClientRect(), top = e.clientY < r.top + r.height / 2;
+  document.querySelectorAll('.card').forEach(x => x.classList.remove('over-top','over-bottom'));c.classList.add(top ? 'over-top' : 'over-bottom')});
+document.addEventListener('drop', async e => {
+  const c = e.target.closest('.card');if(!c || !dragId || c.dataset.id == dragId) return;e.preventDefault();
+  const ids = Q.waiting.map(s => s.id), from = ids.indexOf(dragId);
+  const r = c.getBoundingClientRect(), top = e.clientY < r.top + r.height / 2;
+  ids.splice(from, 1);
+  let to = ids.indexOf(c.dataset.id) + (top ? 0 : 1);
+  ids.splice(to, 0, dragId);
+  const moved = Q.waiting.find(s => s.id == dragId);
+  const old = Q.waiting.map(s => s.id), at = ids.indexOf(dragId);
+  const wentUp = Q.waiting.filter(s => old.indexOf(s.id) < from && ids.indexOf(s.id) > at);
+  const wentDown = Q.waiting.filter(s => old.indexOf(s.id) > from && ids.indexOf(s.id) < at);
+  const key = s => s.due || '9999';
+  const dir = wentUp.some(s => key(s) < key(moved)) ? 'up'
+    : wentDown.some(s => key(s) > key(moved)) ? 'down' : null;
+  const id = dragId; dragId = null;
+  if(dir){ render(ids); askDue(id, dir); return }
+  if(await send({action:'order', ids})) render();
+});
+function askDue(id, dir){
+  const s = Q.waiting.find(x => x.id == id);const li = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);if(!s || !li) return;
+  const box = document.createElement('div');box.className = 'ask';
+  box.innerHTML = `<b>Moved ${dir == 'down' ? 'down' : 'up'}. New due date?</b>
+    <button class="keep" data-v="keep">Keep ${s.due ? esc(nice(s.due)) : 'no due date'}</button>
+    <button class="pick">Pick a date</button>
+    <span class="when" hidden><input type="date" min="${Q.today}" value="${esc(s.due || '')}"><button class="go" disabled>Change date</button></span>`;
+  li.appendChild(box);
+  const when = box.querySelector('.when'), input = box.querySelector('input'), go = box.querySelector('.go');
+  box.querySelector('.keep').onclick = () => { render(); toast(`Kept the date, so ${s.name} goes back in due-date order`) };
+  box.querySelector('.pick').onclick = ev => {
+    ev.target.hidden = true; when.hidden = false; input.focus();
+    try{ input.showPicker() }catch(e){}
+  };
+  input.oninput = () => { go.disabled = !input.value || input.value == s.due };
+  go.onclick = async () => { if(input.value && await send({action:'due', id, due:input.value})){render();toast('Due date changed to ' + nice(input.value))} };
+  li.scrollIntoView({block:'nearest', behavior:glide()});
+}
+function pickDue(li, s){
+  if(li.querySelector('.ask')) return;
+  const box = document.createElement('div');box.className = 'ask';
+  box.innerHTML = `<b>${s.due ? 'New due date for ' + esc(s.name) + '?' : 'When is ' + esc(s.name) + ' due?'}</b>
+    <span class="when"><input type="date" min="${Q.today}" value="${esc(s.due || '')}"><button class="go" disabled>${s.due ? 'Change date' : 'Save'}</button></span>
+    <button class="keep">${s.due ? 'Keep ' + esc(nice(s.due)) : 'Not now'}</button>`;
+  li.appendChild(box);
+  const input = box.querySelector('input'), go = box.querySelector('.go');
+  input.focus(); try{ input.showPicker() }catch(e){}
+  input.oninput = () => { go.disabled = !input.value || input.value == s.due };
+  go.onclick = async () => { if(input.value && await send({action:'due', id:s.id, due:input.value})){render();toast(s.name + ' due ' + nice(input.value))} };
+  box.querySelector('.keep').onclick = () => box.remove();
+  li.scrollIntoView({block:'nearest', behavior:glide()});
+}
+$('#addbtn').onclick = () => { const f = $('#addform'); f.hidden = !f.hidden; if(!f.hidden){ $('#addname').focus() } };
+$('#addcancel').onclick = () => { $('#addform').hidden = true; $('#addname').value = ''; $('#adddue').value = '' };
+$('#addform').onsubmit = async e => {
+  e.preventDefault(); const name = $('#addname').value.trim(), due = $('#adddue').value;
+  if(!name){ $('#addname').focus(); return }
+  if(!LIVE){ $('#added').textContent = 'This is a saved copy. Ask the Assistant to pull up your queue, then add it there.'; return }
+  if(await send({action:'add', name, due})){ render(); $('#addname').value = ''; $('#adddue').value = '';
+    $('#added').textContent = name + (due ? ' added, due ' + nice(due) + '.' : ' added, no due date yet.'); toast(name + ' is in your queue'); $('#addname').focus() }
+  else $('#added').textContent = 'Could not add it. Tell the Assistant instead.';
+};
+$('#q').addEventListener('input', e => {FILTER = e.target.value; renderBelow()});
+function searchAll(){
+  const f = FILTER.trim().toLowerCase();
+  let n = 0;
+  document.querySelectorAll('#list .card').forEach(c => { const ok = !f || (c.querySelector('.name') || c).textContent.toLowerCase().includes(f); c.style.display = ok ? '' : 'none'; if(ok) n++; });
+  n += document.querySelectorAll('#alist .acard, #dlist .acard, #slist .acard').length;
+  $('#nomatch').hidden = !(f && !n);
+}
+if(!LIVE) $('#offline').hidden = false;
+render();
+if(new URLSearchParams(location.search).get('try') === 'delivered' && Q.waiting.length) setTimeout(tryDelivered, 1800);
+if(location.hash == '#archive') setTimeout(() => document.getElementById('archive').scrollIntoView({behavior:glide()}), 200);
+if(location.hash == '#delivered' || location.hash == '#stored') setTimeout(() => { const d = document.getElementById(location.hash.slice(1)); d.open = true; d.scrollIntoView({behavior:glide()}) }, 200);
+{ const h = document.querySelector('.homelink'); if(h && LIVE) h.onclick = e => { e.preventDefault(); goTo('/home-url', h.getAttribute('href')) } }
+"""
+
+
+def home_link():
+    base = posting_base()
+    if base:
+        return f"<a class='homelink' href='{html.escape(base)}/home'><span aria-hidden='true'>&larr;</span><span class='long'>Back to home</span><span class='short'>Home</span></a>"
+    return ""
+
+
+FIRST_LEAD = "Your editing queue keeps every shoot you need to edit in one place, so you always know what’s due next and nothing gets forgotten."
+FIRST_STEPS = [("Add your shoots.", "Press + Add a shoot below and type the client’s name. Shoots you back up with the Assistant show up below too, so you can easily add them to your queue."),
+               ("Give each one a due date.", "The one due soonest is always at the top, and I’ll remind you when a due date is coming up."),
+               ("Check it off when the gallery is delivered.", "It moves to Delivered, and you can make posts from it whenever you’re ready.")]
+FIRST_NOTE = "These steps go away once you add your first shoot."
+
+
+def page_html(q):
+    import first_time
+    data = json.dumps(state(q)).replace("</", "<\\/")
+    words = json.dumps(page_words(), ensure_ascii=False).replace("</", "<\\/")
+    when = today().strftime("%A, %B ") + str(today().day)
+    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{html.escape(brand.title('Your shoots'))}</title><style>{look.head_css()}{V10_CSS}{first_time.CSS}.head .talk[hidden]{{display:none}}</style></head><body>"
+            f"<div class='wrap'><div class='bar'>{home_link()}{brand.bar()}"
+            f"<span class='when'>{html.escape(when)}</span></div>"
+            "<header class='head'><span class='eyebrow'>Editing queue</span><h1 id='count'></h1><p class='lede' id='next'></p>"
+            "<span class='talk'>This is your editing queue: the client shoots you need to edit and deliver. The soonest due date is always on top, and shoots with no due date keep the order you put them in. Press Set a due date on any shoot, or drag one up or down. When a gallery is delivered, press the check mark. Not a client shoot? Take it out of your queue and it goes back to your uploaded shoots below.</span>"
+            + first_time.block(FIRST_LEAD, FIRST_STEPS, FIRST_NOTE, page="queue") +
+            "<div class='addrow'><button class='addbtn' id='addbtn' type='button'><span class='plus'>+</span> Add a shoot</button>"
+            "<form class='addform' id='addform' hidden><input type='text' id='addname' placeholder='Client or shoot name' maxlength='80' autocomplete='off'>"
+            "<input type='date' id='adddue' title='Due date (optional)'><button type='submit' class='go'>Add to the queue</button><button type='button' class='cancel' id='addcancel'>Cancel</button>"
+            "<span class='hint'>The date is optional. A shoot added here has no photos behind it yet, so its card shows no previews.</span></form><p class='added' id='added'></p></div>"
+            "<p class='offline' id='offline' hidden>This is a saved copy. Ask the Assistant to “pull up my queue” to check things off and change dates.</p></header>"
+            "<ol class='list' id='list'></ol>"
+            "<div class='findall'><label class='search'><svg viewBox='0 0 24 24'><circle cx='11' cy='11' r='7'/><path d='M20 20l-3.5-3.5'/></svg>"
+            "<input id='q' type='search' data-nomag placeholder='Find a shoot' autocomplete='off'></label>"
+            "<span class='findsay'>Looks through every shoot: your queue, uploaded, delivered and archived.</span></div>"
+            "<p class='nomatch' id='nomatch' hidden>No shoot by that name.</p>"
+            "<div class='line' id='archive'><span>Uploaded shoots</span></div>"
+            "<div class='arch-head'><span class='count' id='acount'></span></div>"
+            "<ul class='alist' id='alist'></ul>"
+            "<details class='fold' id='delivered'><summary><span class='line'><span id='dtitle'>Delivered</span></span></summary>"
+            "<p class='foldsay'>Galleries you've delivered, newest first. When you're done with one, archive it to keep this list tidy. Nothing is deleted.</p><ul class='alist' id='dlist'></ul></details>"
+            "<details class='fold' id='stored'><summary><span class='line'><span id='stitle'>Archived</span></span></summary>"
+            "<p class='foldsay'>Shoots you've archived. Bring one back any time.</p><ul class='alist' id='slist'></ul></details></div>"
+            "<div class='toast' id='toast'></div>"
+            f"<script type='application/json' id='data'>{data}</script>"
+            f"<script type='application/json' id='words'>{words}</script>"
+            "<script>window.FT_POST = (page, what) => fetch('/queue', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({action: 'first_time', page, what})}).catch(() => {});"
+            "window.FT_AFTER = () => { if (typeof render === 'function') render(); };</script>"
+            + first_time.script_tag() +
+            f"<script>{V10_SCRIPT}</script></body></html>")
+
+
+def write_page(q):
+    HOME.mkdir(parents=True, exist_ok=True)
+    PAGE.write_text(page_html(q), encoding="utf-8")
+    return PAGE
+
+
+def _thumb_wanted(p):
+    import posting_queue
+    return p.startswith("/queue-thumbs/") and posting_queue.thumb_wanted(p)
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def ours(self):
+        port = self.server.server_address[1]
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host in (f"127.0.0.1:{port}", f"localhost:{port}"):
+            return True
+        self.send_error(HTTPStatus.FORBIDDEN)
+        return False
+
+    def same_page(self):
+        port = self.server.server_address[1]
+        origin = self.headers.get("Origin")
+        if ((origin is not None and origin.strip().lower() not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"))
+                or (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site"):
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return False
+        return True
+
+    def answer(self, d, code=HTTPStatus.OK):
+        out = json.dumps(d).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def list_directory(self, path):
+        self.send_error(HTTPStatus.NOT_FOUND)
+        return None
+
+    def do_HEAD(self):
+        if not self.ours():
+            return
+        if _thumb_wanted(urlsplit(self.path).path):
+            return super().do_HEAD()
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+    def do_GET(self):
+        if not self.ours():
+            return
+        p = urlsplit(self.path).path
+        if fresh.page_path(p) and fresh.stale() and fresh.restart(self):
+            return
+        if p == look.FONT_ROUTE:
+            return look.serve_font(self, urlsplit(self.path).query)
+        if p in ("/", "/queue.html", "/queue-list.html"):
+            body = (page_html_v35 if p == "/queue-list.html" else page_html)(load()).encode()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if p.startswith("/queue-thumbs/"):
+            if _thumb_wanted(p):
+                return super().do_GET()
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        if p in ("/make-posts-url", "/home-url"):
+            if not self.same_page():
+                return
+            base = posting_up()
+            return self.answer({"url": (base + ("/make-posts" if p == "/make-posts-url" else "/home")) if base else None})
+        if p == "/open":
+            if not self.same_page():
+                return
+            from urllib.parse import parse_qs
+            sid = parse_qs(urlsplit(self.path).query).get("id", [""])[0]
+            s = next((x for x in load()["shoots"] if x["id"] == sid), None)
+            ok, words = open_folder(s) if s else (False, "I don't know that shoot.")
+            return self.answer({"ok": ok, "words": words})
+        self.send_error(HTTPStatus.NOT_FOUND)
+
+    def do_POST(self):
+        if not self.ours():
+            return
+        if urlsplit(self.path).path != "/queue":
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        if not self.same_page():
+            return
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            n = -1
+        if not 0 <= n <= POST_CAP:
+            self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if body.get("action") == "posts":
+                sid = body.get("id")
+                q = load()
+                s = next((x for x in q["shoots"] if x["id"] == sid), None) if isinstance(sid, str) else None
+                if s is None:
+                    raise ValueError("no such shoot")
+                if s.get("status") != "finished":
+                    return self.answer(state(q), HTTPStatus.CONFLICT)
+                return self.answer(dict(state(q), posts=posts_for_page(sid)))
+            if body.get("action") == "first_time":
+                import first_time
+                try:
+                    if (set(body) - {"action", "page", "what"} or body.get("page") != "queue"
+                            or not first_time.mark(body.get("page"), body.get("what"))):
+                        raise ValueError("not a how-to we know")
+                except first_time.CantRead:
+                    return self.answer({"ok": False, "busy": True}, HTTPStatus.SERVICE_UNAVAILABLE)
+                return self.answer({"ok": True})
+            act = body.get("action")
+            box = {"alike": None, "changed": True, "elsewhere": False}
+
+            def change(q):
+                if act in ("done", "undo", "due", "requeue", "unqueue", "undue", "store", "unstore"):
+                    sid = body.get("id")
+                    s = next((x for x in q["shoots"] if x["id"] == sid), None) if isinstance(sid, str) else None
+                    if s is None:
+                        raise ValueError("no such shoot")
+                    try:
+                        if act == "due":
+                            if not is_waiting(s):
+                                raise Elsewhere(f"{s['name']} is {where_words(s)}")
+                            s["due"], how = due_date(body.get("due"))
+                            s.pop("reminded", None)
+                        else:
+                            box["changed"] = press(q, act, s, due_date(body["due"])[0] if act == "requeue" and body.get("due") else
+                                                   (s.get("due") if act == "undo" else None))
+                    except Elsewhere:
+                        box["elsewhere"] = True
+                        return record_file.SAME
+                elif act == "rename":
+                    sid = body.get("id")
+                    s = next((x for x in q["shoots"] if x["id"] == sid), None) if isinstance(sid, str) else None
+                    if s is None:
+                        raise ValueError("no such shoot")
+                    box["changed"] = rename_shown(s, body.get("name"))
+                    box["alike"] = same_name_as(q, s, shown_name(s)) if box["changed"] and s.get("shown") else None
+                elif act == "order":
+                    reorder(q, [str(i) for i in body.get("ids", [])])
+                elif act == "add":
+                    name = body.get("name")
+                    name = " ".join(name.split()) if isinstance(name, str) else ""
+                    if not name or len(name) > 80:
+                        raise ValueError("a name of up to 80 letters is needed")
+                    add_manual(q, name, body.get("due") or None)
+                else:
+                    raise ValueError("no such action")
+                return None if box["changed"] else record_file.SAME
+
+            q = update(change, page=False)
+            if box["elsewhere"]:
+                return self.answer(state(q), HTTPStatus.CONFLICT)
+            changed, alike = box["changed"], box["alike"]
+            if changed:
+                page_after(q)
+            out = state(q)
+            if act == "rename":
+                out["changed"] = bool(changed)
+                if alike is not None:
+                    out["alike"] = shown_name(alike)
+        except (StopIteration, ValueError, SystemExit, TypeError, AttributeError) as e:
+            self.send_error(HTTPStatus.BAD_REQUEST, str(e)[:200])
+            return
+        except OSError as e:
+            say(f"queue: couldn't save the editing queue ({e.__class__.__name__}: {str(e)[:160]})")
+            self.send_error(HTTPStatus.SERVICE_UNAVAILABLE, "The editing queue couldn't be saved just now")
+            return
+        self.answer(out)
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def serve(port):
+    HOME.mkdir(parents=True, exist_ok=True)
+    for p in range(port, port + 20):
+        try:
+            srv = fresh.Server(("127.0.0.1", p), partial(Handler, directory=str(HOME)))
+            break
+        except OSError:
+            continue
+    else:
+        sys.exit(f"STOP: no free port between {port} and {port + 19}.")
+    url = f"http://127.0.0.1:{p}/queue.html"
+    (HOME / "queue-url.txt").write_text(url, encoding="utf-8")
+    print(f"Editing queue: {url}", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+def show(q, all_=False):
+    w = waiting(q)
+    if not w:
+        say("Nothing waiting in the editing queue.")
+    for i, s in enumerate(w, 1):
+        extra = f", {count_words(s)}" if count_words(s) else ""
+        say(f"{i}. {shown_name(s)}: {due_words(s.get('due'))}{extra}")
+    if all_:
+        for title, rows in (("Uploaded shoots", uploaded(q)), ("Delivered", delivered(q)), ("Archived", stored(q))):
+            say(f"{title} ({len(rows)}):")
+            for s in rows:
+                say(f"   {s.get('shot') or 'no date'}  {shown_name(s)}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a1 = sub.add_parser("add"); a1.add_argument("--night", required=True); a1.add_argument("--shoot", required=True)
+    a1.add_argument("--due", required=True); a1.add_argument("--name")
+    a2 = sub.add_parser("add-manual"); a2.add_argument("--name", required=True); a2.add_argument("--due")
+    a2.add_argument("--shot"); a2.add_argument("--folder")
+    a3 = sub.add_parser("add-list"); a3.add_argument("--file", help="one name per line"); a3.add_argument("--names", help="names separated by commas")
+    l = sub.add_parser("list"); l.add_argument("--all", action="store_true")
+    for c in ("done", "undo", "unqueue", "undue", "store", "unstore", "where"):
+        x = sub.add_parser(c); x.add_argument("which")
+    mp = sub.add_parser("posts"); mp.add_argument("which", nargs="?"); mp.add_argument("--id"); mp.add_argument("--json", action="store_true")
+    d = sub.add_parser("due"); d.add_argument("which"); d.add_argument("when")
+    rn = sub.add_parser("rename", help="the name the queue shows for a shoot (its folder keeps its name)"); rn.add_argument("which"); rn.add_argument("--to", required=True)
+    m = sub.add_parser("move"); m.add_argument("which"); m.add_argument("--to", type=int, required=True)
+    sub.add_parser("options")
+    r = sub.add_parser("reminders"); r.add_argument("--mark", action="store_true", help="only ones not yet sent today, and remember them")
+    sub.add_parser("page")
+    st = sub.add_parser("setup"); g = st.add_mutually_exclusive_group(required=True)
+    g.add_argument("--on", action="store_true"); g.add_argument("--off", action="store_true")
+    sub.add_parser("status")
+    o = sub.add_parser("offers"); o.add_argument("--mark", action="store_true", help="remember they were offered")
+    rg = sub.add_parser("register"); rg.add_argument("--night", required=True)
+    sc = sub.add_parser("scan"); sc.add_argument("--place", help="look in this place too (a drive or folder backups were put away in)")
+    fs = sub.add_parser("follow-settle", help="a backup was put away: what points into its day folder is told where it is now")
+    fs.add_argument("--from", dest="day", required=True); fs.add_argument("--to", dest="records", required=True)
+    op = sub.add_parser("open"); op.add_argument("which")
+    s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=8770)
+    a = ap.parse_args()
+
+    if a.cmd != "serve":
+        fresh.announce()
+    if a.cmd == "serve":
+        write_page(load())
+        return serve(a.port)
+    try:
+        return run_command(a)
+    except Busy as e:
+        say("STOP: " + e.words)
+        sys.exit(BUSY_EXIT)
+
+
+def run_command(a):
+    q = load()
+    got = {}
+    if a.cmd == "add":
+        entry, new, q = add_night_shoot(a.night, a.shoot, a.due, a.name)
+        say(f"{'Added' if new else 'Updated'}: {entry['name']}, {due_words(entry['due'])}.")
+    elif a.cmd == "add-manual":
+        def change(q):
+            got["entry"] = add_manual(q, a.name, a.due, a.shot, a.folder)
+        q = update(change, page=False)
+        page_after(q)
+        entry = got["entry"]
+        say(f"Added: {entry['name']}, {due_words(entry['due'])}.")
+    elif a.cmd == "add-list":
+        names = Path(a.file).read_text(encoding="utf-8").splitlines() if a.file else [n for n in (a.names or "").split(",")]
+
+        def change(q):
+            got["added"] = add_list(q, names)
+            if not got["added"]:
+                sys.exit("STOP: I didn't find any names in that list.")
+            got["twins"] = [e.pop("dup_of", 0) for e in got["added"]]
+        q = update(change, page=False)
+        page_after(q)
+        added = got["added"]
+        say(f"Added {len(added)} shoot{'s' if len(added) != 1 else ''} to the editing queue, in this order:")
+        for e, dup in zip(added, got["twins"]):
+            twin = f"  (there was already a {e['name']}; this is a second one)" if dup else ""
+            say(f"  {e['name']}" + (f", {due_words(e['due'])}" if e.get("due") else "") + twin)
+        dated = [e for e in added if e.get("due")]
+        if len(dated) < len(added):
+            say("No due dates yet on the rest; they sit in this order below anything with a date. Set one on the page (Set a due date on the shoot) or just say it: \"Cassandra's due Friday.\"")
+    elif a.cmd == "list":
+        show(q, a.all)
+    elif a.cmd in ("done", "undo"):
+        def change(q):
+            s = got["s"] = find(q, a.which)
+            if a.cmd == "done":
+                if not is_waiting(s):
+                    got["said"] = (f"{shown_name(s)} was already delivered." if s.get("status") == "finished"
+                                   else f"{shown_name(s)} isn't in the editing queue, so there is nothing to mark.")
+                    return record_file.SAME
+                mark_delivered(s, "claude")
+            else:
+                if is_waiting(s):
+                    got["said"] = f"{shown_name(s)} is already in the queue."
+                    return record_file.SAME
+                back_in_queue(q, s, s.get("due"))
+        q = update(change, page=False)
+        if got.get("said"):
+            say(got["said"])
+            return
+        page_after(q)
+        s = got["s"]
+        say(f"{'Delivered' if a.cmd == 'done' else 'Back in the queue'}: {shown_name(s)}.")
+        if a.cmd == "done" and s.get("studio"):
+            say(f"backup: {Path(s['studio'])}  shoot: {s['shoot']}")
+    elif a.cmd == "where":
+        s = find(q, a.which)
+        say(f"{shown_name(s)}: {where_words(s)}" + (f", {due_words(s.get('due'))}" if is_waiting(s) else "") + ".")
+        if s.get("studio"):
+            say(f"backup: {Path(s['studio'])}  shoot: {s['shoot']}")
+    elif a.cmd == "posts":
+        if a.id:
+            s = next((x for x in q["shoots"] if x["id"] == a.id), None)
+            if s is None:
+                sys.exit("STOP: no shoot with that id.")
+        elif a.which:
+            s = find(q, a.which)
+        else:
+            sys.exit("STOP: say which shoot.")
+        res = make_posts(s)
+        say(json.dumps(res, ensure_ascii=False) if a.json else res["words"] + (f"\npost kit: {res['kit']}" if res.get("kit") else ""))
+        sys.exit(0 if res["state"] in ("made", "there") else 7 if res["state"] == "none" else 2)
+    elif a.cmd in ("unqueue", "undue", "store", "unstore"):
+        def change(q):
+            pool = {"unqueue": waiting(q), "undue": waiting(q), "store": delivered(q), "unstore": stored(q)}[a.cmd]
+            t = a.which.strip().lower()
+            hits = [x for x in pool if x["id"] == a.which or t in x["name"].lower() or t in shown_name(x).lower()]
+            exact = [x for x in hits if x["id"] == a.which or t in (x["name"].lower(), shown_name(x).lower())]
+            hits = exact[:1] or hits
+            if len(hits) > 1:
+                sys.exit("STOP: more than one shoot matches '" + a.which + "': " + "; ".join(x["name"] for x in hits) + ". Say which.")
+            s = got["s"] = hits[0] if hits else find(q, a.which)
+            try:
+                got["changed"] = press(q, a.cmd, s)
+            except Elsewhere:
+                sys.exit(f"STOP: {shown_name(s)} is {where_words(s)}, so there is nothing to " +
+                         {"unqueue": "take out of the queue.", "store": "archive: only a delivered shoot can be archived.",
+                          "undue": "take a due date off: only a shoot in the queue has one.",
+                          "unstore": "bring back: it isn't archived."}[a.cmd])
+            return None if got["changed"] else record_file.SAME
+        q = update(change, page=False)
+        s = got["s"]
+        if not got["changed"]:
+            say({"unqueue": f"{shown_name(s)} is already out of your queue.", "store": f"{shown_name(s)} is already archived.",
+                 "undue": f"{shown_name(s)} has no due date.",
+                 "unstore": f"{shown_name(s)} is already in Delivered."}[a.cmd])
+            return
+        was = s.get("due_before")
+        page_after(q)
+        say({"unqueue": f"{shown_name(s)} is out of your queue. It's back in Uploaded shoots.",
+             "undue": f"{shown_name(s)}: no due date now" + (f" (it was {nice_day(was)})." if was else "."),
+             "store": f"Archived: {shown_name(s)}. Nothing is deleted; it can come back any time.",
+             "unstore": f"Back in Delivered: {shown_name(s)}."}[a.cmd])
+    elif a.cmd == "rename":
+        def change(q):
+            s = got["s"] = find(q, a.which)
+            got["before"] = shown_name(s)
+            try:
+                got["changed"] = rename_shown(s, a.to)
+            except ValueError as e:
+                sys.exit(f"STOP: {e}.")
+            return None if got["changed"] else record_file.SAME
+        q = update(change, page=False)
+        s, before = got["s"], got["before"]
+        if not got["changed"]:
+            say(f"{before} is already called that in your queue.")
+            return
+        page_after(q)
+        if s.get("shown"):
+            say(f"Renamed: {before} is {shown_name(s)} in your queue now. Your folder keeps its name.")
+        else:
+            say(f"{shown_name(s)} shows its own name again in your queue. Your folder keeps its name.")
+        other = same_name_as(q, s, shown_name(s))
+        if other is not None:
+            say(f"Another shoot is called that too ({alike_words(other)}), so the two read alike in your queue. "
+                f"To tell them apart, say the shoot's own name, or its id: {s['id']}.")
+    elif a.cmd == "due":
+        def change(q):
+            s = got["s"] = find(q, a.which, include_finished=False)
+            s["due"], how = due_date(a.when)
+            s.pop("reminded", None)
+        q = update(change, page=False)
+        page_after(q)
+        s = got["s"]
+        say(f"{shown_name(s)}: now {due_words(s['due'])}.")
+    elif a.cmd == "move":
+        def change(q):
+            s = got["s"] = find(q, a.which, include_finished=False)
+            ids = [x["id"] for x in waiting(q) if x["id"] != s["id"]]
+            got["want"] = max(0, min(len(ids), a.to - 1))
+            ids.insert(got["want"], s["id"])
+            reorder(q, ids)
+        q = update(change, page=False)
+        page_after(q)
+        s, want = got["s"], got["want"]
+        w = waiting(q)
+        at = [x["id"] for x in w].index(s["id"])
+        if at != want:
+            other = w[want]
+            say(f"{shown_name(s)} is {due_words(s.get('due'))} and {shown_name(other)} is {due_words(other.get('due'))}, "
+                f"so the soonest stays on top. To move {shown_name(s)} there, give it a new due date.")
+        show(q)
+    elif a.cmd == "options":
+        say(json.dumps(options(q)))
+    elif a.cmd == "reminders" and not brand.EDITING_QUEUE:
+        pass
+    elif a.cmd == "reminders":
+        hits = heads_up(q)
+        if a.mark:
+            def change(q):
+                stamp = today().isoformat()
+                got["hits"] = [(n, s) for n, s in heads_up(q) if s.get("reminded") != stamp]
+                for _, s in got["hits"]:
+                    s["reminded"] = stamp
+                return None if got["hits"] else record_file.SAME
+            update(change, page=False)
+            hits = got["hits"]
+        for n, s in hits:
+            say(f"{shown_name(s)} is {due_words(s['due'])}.")
+    elif a.cmd == "page":
+        say(str(write_page(q)))
+    elif a.cmd == "setup":
+        def change(q):
+            q["enabled"] = bool(a.on)
+        update(change, page=False)
+        say("The editing queue is on." if a.on else "No editing queue. Ask any time to turn it on.")
+    elif a.cmd == "status":
+        say("on" if q.get("enabled") else ("off" if "enabled" in q else "never asked"))
+    elif a.cmd == "register":
+        n, q = register(a.night)
+        page_after(q)
+        say(f"{n} shoot{'s' if n != 1 else ''} added, in Uploaded shoots." if n else "Those shoots were already there.")
+    elif a.cmd == "scan":
+        import studio_file
+        studio_file.load()
+        if studio_file.cant_read():
+            sys.exit("STOP: " + studio_file.CANT_READ)
+        total = 0
+        for night in nights_known(a.place):
+            try:
+                total += register(night, wait=PRESS_WAIT)[0]
+            except Busy:
+                raise
+            except (SystemExit, OSError, ValueError, KeyError):
+                continue
+        q = update(lambda q: None, page=False)
+        page_after(q)
+        say(f"Found {total} shoot{'s' if total != 1 else ''} not on the queue page yet; added. {len(archive(q))} in all, {len(waiting(q))} in the queue.")
+    elif a.cmd == "follow-settle":
+        rows, kits, left = follow_settle(a.day, a.records)
+        say((f"{rows} shoot{'s' if rows != 1 else ''} and {kits} post kit{'s' if kits != 1 else ''} follow the backup to where it was put away."
+             if rows or kits else "Nothing pointed at the day folder." if not left else "None of this backup's shoots pointed at the day folder.")
+            + (OUR_CHAT_WORDS["not_its"].format(n=f"{left} shoot{'s' if left != 1 else ''}", was="was" if left == 1 else "were", it="it" if left == 1 else "they") if left else ""))
+    elif a.cmd == "open":
+        ok, words = open_folder(find(q, a.which))
+        say(words)
+        if not ok:
+            sys.exit(1)
+    elif a.cmd == "offers":
+        def pick(q):
+            return [s for s in delivered(q) if s.get("finished_by") == "page" and not s.get("offered")]
+        hits = pick(q)
+        if a.mark:
+            def change(q):
+                got["hits"] = pick(q)
+                for s in got["hits"]:
+                    s["offered"] = datetime.now().isoformat(timespec="seconds")
+                return None if got["hits"] else record_file.SAME
+            update(change, page=False)
+            hits = got["hits"]
+        for s in hits:
+            say(f"{shown_name(s)}" + (f"  (backup: {s['studio']}  shoot: {s['shoot']})" if s.get("studio") else ""))
+
+
+if __name__ == "__main__":
+    main()

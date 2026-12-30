@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""The Assistant, by Horizon Found."""
+import json
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from urllib.parse import quote
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import new_shoot
+import addons
+import this_computer
+
+GET_ROUTES = ("/make-list", "/make-new-status", "/make-single-status")
+POST_ROUTES = ("/make-new", "/make-new-name", "/make-vault", "/make-single")
+POST_CAP = 200
+NAME_CAP = 700
+NAME_TYPED_MOST = 120
+VAULT_THUMBS = 4
+_PICKING = threading.Lock()
+
+OUR_WORDS = {
+    "no_folder": "No folder chosen.",
+    "no_window_mac": "The folder window didn't open. Tell the Assistant which folder your finished photos are in, and it'll make the shoot for you.",
+    "no_window_pc": ("The folder window didn't open. Tell the Assistant which folder your finished photos are in (you can copy its "
+                     "address from the top of its File Explorer window), and it'll make the shoot for you."),
+    "cant_start": "Couldn't start the copy. Try again in a moment.",
+    "one_prompt": "Pick the video. The Assistant copies it; nothing is moved.",
+    "no_file": "No video chosen.",
+    "no_file_window_mac": "The file window didn't open. Tell the Assistant where the video is, and it'll make the reel's page for you.",
+    "no_file_window_pc": ("The file window didn't open. Tell the Assistant where the video is (in File Explorer, right-click it and "
+                          "choose Copy as path), and it'll make the reel's page for you."),
+    "didnt_work": "That didn't work. Try again in a moment.",
+}
+
+
+def _log(msg):
+    try:
+        print("make: " + msg, flush=True)
+    except (BrokenPipeError, OSError, ValueError):
+        pass
+
+
+def _send(handler, obj, code=200):
+    body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    try:
+        handler.send_response(code)
+        handler.send_header("Content-Type", "application/json; charset=utf-8")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.send_header("Cache-Control", "no-store")
+        handler.end_headers()
+        handler.wfile.write(body)
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        pass
+
+
+def _cross_site(handler):
+    return (handler.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site"
+
+
+def thumb(kit_folder, i=1):
+    return f"/kit-thumb?kit={quote(kit_folder, safe='')}&i={i}"
+
+
+WORKED_FILES = ("kit.json", "reel-page.json", "talking.json", "single-posts.json", "post-words.json", "reel-sounds.json")
+WORKED_FOLDERS = ("designs", "story-designs")
+
+
+def worked(kit_folder):
+    try:
+        import arrange
+        kit = arrange.kit_by_name(kit_folder)
+        if kit is None:
+            return 0
+        top, newest = kit / ".kit", 0.0
+        for name in WORKED_FILES:
+            try:
+                newest = max(newest, (top / name).stat().st_mtime)
+            except OSError:
+                pass
+        for sub in WORKED_FOLDERS:
+            try:
+                for q in (top / sub).iterdir():
+                    if q.suffix.lower() == ".json" and not q.name.startswith("."):
+                        try:
+                            newest = max(newest, q.stat().st_mtime)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        return int(newest)
+    except (Exception, SystemExit):
+        return 0
+
+
+def listing():
+    import home_base
+    kits = []
+    for k in home_base.kits():
+        if k.get("archived"):
+            continue
+        kits.append({"folder": k["folder"], "name": k["name"], "date": k.get("date") or "", "photos": k.get("photos") or 0,
+                     "thumb": thumb(k["folder"]), "go": new_shoot.go(k["folder"]), "worked": worked(k["folder"])})
+    vault = None
+    if kits:
+        with_photos = [k["folder"] for k in kits if k["photos"]][:VAULT_THUMBS]
+        vault = {"thumbs": [thumb(f, 2) for f in with_photos]}
+    try:
+        import one_video
+        singles = one_video.singles()
+    except (Exception, SystemExit) as e:
+        _log(f"the single posts couldn't be listed ({e.__class__.__name__})")
+        singles = []
+    try:
+        import single_posts
+        count = single_posts.row_facts()["count"]
+    except (Exception, SystemExit) as e:
+        _log(f"the single posts couldn't be counted ({e.__class__.__name__})")
+        count = len(singles)
+    return {"ok": True, "kits": kits, "vault": vault, "singles": singles, "single_posts": count}
+
+
+def handle_get(handler, path, query):
+    import arrange
+    try:
+        if not arrange.our_host(handler) or _cross_site(handler):
+            return _send(handler, {"ok": False}, 403)
+        if path == "/make-list":
+            return _send(handler, listing())
+        if path == "/make-new-status":
+            return _send(handler, dict(new_shoot.job(), ok=True))
+        if path == "/make-single-status":
+            import one_video
+            return _send(handler, dict(one_video.job(), ok=True))
+        return _send(handler, {"ok": False}, 404)
+    except (Exception, SystemExit) as e:
+        _log(f"GET {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
+        return _send(handler, {"ok": False, "words": OUR_WORDS["didnt_work"]}, 500)
+
+
+def _start(folder, name=None):
+    new_shoot.job_write(state="working", words=new_shoot.WORDS["starting"], done=0, of=0)
+    logs = new_shoot.HOME / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    with open(logs / "new-shoot.log", "ab") as out:
+        p = this_computer.popen_detached([sys.executable, str(HERE / "new_shoot.py"), "make", str(folder), "--job"]
+                                         + (["--name=" + name] if name is not None else []),
+                                         stdin=subprocess.DEVNULL, stdout=out, stderr=out)
+    new_shoot.job_write_pid(p.pid)
+    return p
+
+
+def _start_single(file, kind):
+    import one_video
+    one_video.job_write(state="working", words=one_video.WORDS["starting"])
+    logs = one_video.HOME / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    with open(logs / "one-video.log", "ab") as out:
+        p = this_computer.popen_detached([sys.executable, str(HERE / "one_video.py"), "make", str(file), "--as", kind, "--job"],
+                                         stdin=subprocess.DEVNULL, stdout=out, stderr=out)
+    one_video.job_write_pid(p.pid)
+    return p
+
+
+def handle_post(handler, path, query):
+    import arrange
+    try:
+        refused = arrange.guard(handler, "application/json", NAME_CAP if path == "/make-new-name" else POST_CAP, path)
+        if refused is None and _cross_site(handler):
+            refused = (403, arrange.NOT_UNDERSTOOD)
+        if refused:
+            arrange._drain(handler)
+            return _send(handler, {"ok": False, "words": refused[1]}, refused[0])
+        n = int(handler.headers.get("Content-Length"))
+        try:
+            body = json.loads(handler.rfile.read(n).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+
+        if path == "/make-vault":
+            if not isinstance(body, dict) or set(body) != {"make"} or body["make"] not in new_shoot.MAKES:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            import vault
+            try:
+                v, made = vault.ensure()
+                try:
+                    vault.relist(v, quick=True)
+                except vault.Trouble:
+                    pass
+            except vault.Trouble as t:
+                return _send(handler, {"ok": False, "words": str(t)})
+            if made:
+                _log(f"made the vault ({v.name})")
+            pages = new_shoot.vault_go(v.name)
+            return _send(handler, {"ok": True, "url": pages[body["make"]], "go": pages})
+
+        if path == "/make-new-name":
+            if (not isinstance(body, dict) or set(body) != {"name"} or not isinstance(body["name"], str)
+                    or len(body["name"]) > NAME_TYPED_MOST):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            if not _PICKING.acquire(blocking=False):
+                return _send(handler, {"ok": True, "state": "working", "words": new_shoot.WORDS["busy"]})
+            try:
+                now = new_shoot.job()
+                if now["state"] == "working":
+                    return _send(handler, {"ok": True, "state": "working", "words": new_shoot.WORDS["busy"]})
+                folder = new_shoot.waiting_folder()
+                if not folder:
+                    return _send(handler, {"ok": False, "words": new_shoot.WORDS["name_gone"]})
+                name = new_shoot.typed_name(body["name"])
+                if not name:
+                    return _send(handler, {"ok": False, "state": "taken", "name": now.get("name") or "", "words": new_shoot.WORDS["name_empty"]})
+                try:
+                    _start(folder, name)
+                except OSError as e:
+                    _log(f"couldn't start the copy ({e.__class__.__name__})")
+                    return _send(handler, {"ok": False, "state": "taken", "name": name, "words": OUR_WORDS["cant_start"]})
+                return _send(handler, {"ok": True, "state": "working", "words": new_shoot.WORDS["starting"]})
+            finally:
+                _PICKING.release()
+
+        if path == "/make-single":
+            import one_video
+            if not isinstance(body, dict) or set(body) != {"as"} or body["as"] not in one_video.KINDS:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            if body["as"] == "talking" and not addons.talking_possible():
+                return _send(handler, {"ok": False, "words": this_computer.NO_TALKING_PC})
+            if not _PICKING.acquire(blocking=False):
+                return _send(handler, {"ok": True, "state": "working", "words": one_video.WORDS["busy"]})
+            try:
+                if one_video.job()["state"] == "working":
+                    return _send(handler, {"ok": True, "state": "working", "words": one_video.WORDS["busy"]})
+                file, why = this_computer.pick_file(OUR_WORDS["one_prompt"], tuple(e.lstrip(".") for e in one_video.VIDEO_EXTS))
+                if not file:
+                    if why == "cancelled":
+                        return _send(handler, {"ok": False, "cancelled": True, "words": OUR_WORDS["no_file"]})
+                    return _send(handler, {"ok": False, "words": OUR_WORDS["no_file_window_pc" if this_computer.WINDOWS else "no_file_window_mac"]})
+                if one_video.job()["state"] == "working":
+                    return _send(handler, {"ok": True, "state": "working", "words": one_video.WORDS["busy"]})
+                try:
+                    _start_single(file, body["as"])
+                except OSError as e:
+                    _log(f"couldn't start the video's copy ({e.__class__.__name__})")
+                    one_video.job_write(state="stopped", words=OUR_WORDS["cant_start"])
+                    return _send(handler, {"ok": False, "words": OUR_WORDS["cant_start"]})
+                return _send(handler, {"ok": True, "state": "working", "words": one_video.WORDS["starting"]})
+            finally:
+                _PICKING.release()
+
+        if path == "/make-new":
+            if body != {}:
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            if not _PICKING.acquire(blocking=False):
+                return _send(handler, {"ok": True, "state": "working", "words": new_shoot.WORDS["busy"]})
+            try:
+                if new_shoot.job()["state"] == "working":
+                    return _send(handler, {"ok": True, "state": "working", "words": new_shoot.WORDS["busy"]})
+                folder, why = this_computer.pick_folder("Pick the folder with your finished photos. The Assistant copies the photos; nothing is moved.")
+                if not folder:
+                    if why == "cancelled":
+                        return _send(handler, {"ok": False, "cancelled": True, "words": OUR_WORDS["no_folder"]})
+                    return _send(handler, {"ok": False, "words": OUR_WORDS["no_window_pc" if this_computer.WINDOWS else "no_window_mac"]})
+                if new_shoot.job()["state"] == "working":
+                    return _send(handler, {"ok": True, "state": "working", "words": new_shoot.WORDS["busy"]})
+                try:
+                    _start(folder)
+                except OSError as e:
+                    _log(f"couldn't start the copy ({e.__class__.__name__})")
+                    new_shoot.job_write(state="stopped", words=OUR_WORDS["cant_start"], done=0, of=0)
+                    return _send(handler, {"ok": False, "words": OUR_WORDS["cant_start"]})
+                return _send(handler, {"ok": True, "state": "working", "words": new_shoot.WORDS["starting"]})
+            finally:
+                _PICKING.release()
+
+        return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 404)
+    except (Exception, SystemExit) as e:
+        _log(f"POST {path} failed: {e.__class__.__name__}: {str(e)[:200]}")
+        return _send(handler, {"ok": False, "words": OUR_WORDS["didnt_work"]}, 500)

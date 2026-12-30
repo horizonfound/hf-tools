@@ -1,0 +1,744 @@
+#!/usr/bin/env python3
+"""A new shoot from a folder the photographer picked."""
+import argparse
+import json
+import os
+import sys
+import unicodedata
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import posts
+import record_file
+import studio_file
+import this_computer
+
+HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
+JOB = HOME / "new-shoot-job.json"
+LOCK = HOME / "new-shoot.lock"
+LOG_NAME = "new-shoots.json"
+MAKES = ("reel", "carousel", "stories", "captions")
+SAVE_EVERY = 10
+NAME_MOST = 60
+NAMES_MOST = 500
+DATE_READS = 200
+ROOM_SPARE = 1 << 30
+
+WORDS = {
+    "starting": "Looking at the photos in that folder…",
+    "working": "Copying {n} of {of}…",
+    "numbering": "Getting your post kit ready…",
+    "done": "Done. Opening it now…",
+    "none": "No finished photos (JPEGs) in that folder. Nothing was copied.",
+    "no_folder": "I can't see that folder right now. Nothing was copied.",
+    "inside": "That folder is already in your Assistant folder. Pick its shoot from Your shoots instead.",
+    "holds": "That folder holds your Assistant folder. Pick the folder your finished photos were exported to.",
+    "would_hold": "Your Assistant folder will be made in that folder, so it can't be a shoot itself. Pick the folder your finished photos were exported to.",
+    "clash": "There's already a shoot called \"{name}\" in Your Content. Nothing was copied. Tell the Assistant what to call this one (it runs this again with --name).",
+    "taken": "You already have a shoot called \"{name}\". Type a new name for this one. Nothing is copied until you do.",
+    "name_empty": "Type a name for this shoot first.",
+    "name_gone": "That folder isn't waiting for a name anymore. Pick it again with + A new shoot.",
+    "unplugged": "Your Assistant folder isn't there right now. Check that its drive is plugged in, then try again.",
+    "no_place": "There's no place for your Assistant folder yet. Ask the Assistant to set one up.",
+    "held": "Something stopped the copy part way: {why}. {n} of {of} photos are in, each one checked. Nothing is lost and your originals weren't moved; pick the same folder again to finish.",
+    "mismatch": "{n} photo{s} did not match the original after copying, so {they} not in your shoot. Your originals weren't moved. Pick the same folder again to try again, or tell the Assistant.",
+    "too_many_names": "{name} couldn't be given a name of its own in the shoot. Nothing was written over. Tell the Assistant.",
+    "unnumbered": "Your photos are in, but I couldn't get the post kit ready. Tell the Assistant.",
+    "busy": "A shoot is being copied in right now. One moment.",
+    "room": "There isn't room for these photos on the drive your Assistant folder is on: they need about {need}, and {free} is free. Nothing was copied.",
+    "stopped": "The copy stopped before it finished. Nothing is lost; pick the same folder again to finish.",
+    "changed": "That folder made \"{name}\" before, and it has changed since then: {what}. Nothing was copied.",
+    "changed_chat": " Ask them: are these new edits of the same shoot, or a different shoot? The same shoot: run this again with --add (what is already in it stays as it is, and the rest comes in beside it). A different shoot: run it again with --name \"<its name>\".",
+    "changed_page": " If this is a different shoot, or new edits of the same one, tell the Assistant.",
+    "changed_differ": "{n} photo{s} {are} different now",
+    "changed_new": "{n} photo{s} {are} new",
+    "icloud_none": "The photos in that folder are only in iCloud, not on this computer, so nothing was copied. Download them first, then pick the folder again.",
+    "icloud_some": "{n} photo{s} in that folder {are} only in iCloud, not on this computer, so {they} not in the shoot. Once downloaded, pick the same folder again.",
+    "shut_none": "That folder, or a folder in it, couldn't be opened, so nothing was copied. Check that it opens, then pick it again.",
+    "shut_some": "{n} folder{s} inside that one couldn't be opened, so nothing in {it} is in the shoot. Once {it} can be opened, pick the same folder again.",
+    "mended": "{n} photo{s} from the copy that was cut off {were} not whole, so {they} copied again and checked: {names}. The one{s} that {were} not whole {are} kept in the post kit's hidden folder, not deleted.",
+    "log_unread": "The Assistant's list of the shoots it has made can't be read right now, so nothing was copied. Try again in a moment, or tell the Assistant.",
+}
+
+
+class Trouble(Exception):
+    pass
+
+
+class FoundBefore(Trouble):
+
+    def __init__(self, row):
+        super().__init__(studio_file.FOUND_WORDS)
+        self.chat = posts.found_ask(row)
+
+
+class NeedsName(Trouble):
+
+    def __init__(self, chat, page, suggest):
+        super().__init__(chat)
+        self.page = page
+        self.suggest = suggest
+
+
+class FolderChanged(Trouble):
+
+    def __init__(self, kit_name, differ, new):
+        def part(key, n):
+            return WORDS[key].format(n=n, s=_s(n), are="is" if n == 1 else "are")
+        what = " and ".join(([part("changed_differ", differ)] if differ else []) + ([part("changed_new", new)] if new else []))
+        line = WORDS["changed"].format(name=kit_name, what=what)
+        super().__init__(line + WORDS["changed_chat"])
+        self.page = line + WORDS["changed_page"]
+
+
+def typed_name(name):
+    if not isinstance(name, str):
+        return ""
+    return this_computer.safe_name(posts.clean_name(name), limit=NAME_MOST, fallback="")
+
+
+def say(msg):
+    try:
+        print(msg, flush=True)
+    except (BrokenPipeError, OSError, ValueError):
+        pass
+
+
+def _s(n):
+    return "" if n == 1 else "s"
+
+
+def _json(p):
+    try:
+        d = json.loads(Path(p).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_whole(path, obj):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(obj, indent=1, ensure_ascii=False), encoding="utf-8")
+        this_computer.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _words_pages(q):
+    return {"captions": f"/words.html?kit={q}&piece=reel", "captions_reel": f"/words.html?kit={q}&piece=reel",
+            "captions_carousel": f"/words.html?kit={q}&piece=carousel"}
+
+
+def go(kit_folder):
+    import kit as kit_mod
+    q = quote(kit_folder, safe="")
+    return dict({"reel": kit_mod.reel_door(kit_folder), "carousel": kit_mod.design_door(kit_folder),
+                 "stories": kit_mod.design_door(kit_folder, stories=True)}, **_words_pages(q))
+
+
+def vault_go(vault_folder):
+    q = quote(vault_folder, safe="")
+    kit_page = "/content/" + q + "/Post%20kit.html"
+    return dict({"reel": "/reel.html?kit=" + q, "carousel": kit_page, "stories": kit_page}, **_words_pages(q))
+
+
+def home_place():
+    sess = (studio_file.load().get("drives") or {}).get("session")
+    try:
+        if sess and Path(sess).is_dir():
+            return Path(sess)
+    except OSError:
+        pass
+    pics = this_computer.known_folder("Pictures")
+    try:
+        return pics if pics.is_dir() else None
+    except OSError:
+        return None
+
+
+def where_home():
+    h = posts.home()
+    if h is None and posts.settings_unread():
+        raise Trouble(studio_file.CANT_READ)
+    if h is not None:
+        try:
+            ok = h.is_dir()
+        except OSError:
+            ok = False
+        if not ok:
+            raise Trouble(WORDS["unplugged"])
+        other = posts.home_other()
+        if other:
+            raise Trouble(other)
+        return h, True
+    place = home_place()
+    if place is None:
+        raise Trouble(WORDS["no_place"])
+    h = place / posts.HOME_NAME
+    card = studio_file.is_card(place)
+    if card is not None:
+        raise Trouble(studio_file.card_line(card))
+    row = posts.found_before(h)
+    if row:
+        raise FoundBefore(row)
+    return h, False
+
+
+def ensure_home():
+    h, there = where_home()
+    if there:
+        gone = posts.content_gone(h)
+        if gone:
+            raise Trouble(gone)
+        return posts.need_home(), False
+    try:
+        return posts.setup(home_path=str(h), another=True), True
+    except (SystemExit, OSError) as e:
+        words = getattr(e, "words", None) or (str(e.code) if isinstance(e, SystemExit) else posts.could_not(e))
+        raise Trouble(words[6:] if words.startswith("STOP: ") else words) from None
+
+
+def _inside(child, parent):
+    try:
+        c = Path(child).resolve()
+        par = Path(parent).resolve()
+        if not par.exists():
+            return False
+        while not c.exists():
+            if c.parent == c:
+                return False
+            c = c.parent
+        for a in [c] + list(c.parents):
+            try:
+                if os.path.samefile(a, par):
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        return False
+    return False
+
+
+def refusal(h, src, there=True):
+    src = Path(src)
+    try:
+        if not src.is_dir():
+            return "no_folder"
+    except OSError:
+        return "no_folder"
+    if _inside(src, h / posts.CONTENT_NAME) or _inside(src, h / ".studio"):
+        return "inside"
+    if _inside(h, src):
+        return "holds" if there else "would_hold"
+    return None
+
+
+def finished_photos(src, shut=None):
+    return [rel for rel in posts.walk(src, shut) if posts.kind(rel) == "photo"]
+
+
+def _fold(name):
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _listing(folder):
+    try:
+        return set(os.listdir(folder))
+    except OSError:
+        return set()
+
+
+def _listed(listing, name):
+    want = _fold(name)
+    for n in sorted(listing):
+        if _fold(n) == want:
+            return n
+    return None
+
+
+def _free_name(name, listing):
+    taken = {_fold(n) for n in listing}
+    stem, ext = os.path.splitext(name)
+    cand, i = name, 2
+    while _fold(cand) in taken:
+        if i > NAMES_MOST:
+            raise Trouble(WORDS["too_many_names"].format(name=name))
+        cand, i = f"{stem} ({i}){ext}", i + 1
+    return cand
+
+
+def _size(n):
+    return f"{n / (1 << 30):.1f} GB" if n >= 1 << 30 else f"{max(1, round(n / (1 << 20)))} MB"
+
+
+def _room(where, need):
+    free = this_computer.free_bytes(where)
+    if free is not None and need + ROOM_SPARE > free:
+        raise Trouble(WORDS["room"].format(need=_size(need), free=_size(free)))
+
+
+def names_for(rels, before, on_disk=()):
+    out = {r: n for r, n in before.items() if r in set(rels)}
+    taken = {_fold(n) for n in out.values()} | {_fold(n) for n in on_disk}
+    count = {}
+    for r in rels:
+        if r not in out:
+            count[_fold(Path(r).name)] = count.get(_fold(Path(r).name), 0) + 1
+    for r in rels:
+        if r in out:
+            continue
+        name = Path(r).name
+        if (count.get(_fold(name), 0) > 1 or _fold(name) in taken) and "/" in r:
+            name = r.rsplit("/", 1)[0].replace("/", "_") + "_" + name
+        stem, ext = os.path.splitext(name)
+        cand, i = name, 2
+        while _fold(cand) in taken:
+            if i > NAMES_MOST:
+                raise Trouble(WORDS["too_many_names"].format(name=Path(r).name))
+            cand, i = f"{stem} ({i}){ext}", i + 1
+        out[r] = cand
+        taken.add(_fold(cand))
+    return out
+
+
+def shoot_date(src, rels):
+    import exif_read
+    taken = []
+    for r in rels[:DATE_READS]:
+        try:
+            t = (exif_read.read(src / r) or {}).get("taken")
+        except Exception:
+            t = None
+        if t:
+            taken.append(t)
+    if taken:
+        return min(taken)
+    times = []
+    for r in rels[:DATE_READS]:
+        try:
+            times.append((src / r).stat().st_mtime)
+        except OSError:
+            pass
+    return datetime.fromtimestamp(min(times) if times else datetime.now().timestamp()).isoformat(timespec="seconds")
+
+
+def log_path(h):
+    return h / ".studio" / LOG_NAME
+
+
+def read_log(h):
+    try:
+        d, how = record_file.read(log_path(h), missing=None)
+    except record_file.Unreadable:
+        raise Trouble(WORDS["log_unread"]) from None
+    d = d if isinstance(d, dict) else {}
+    runs = d.get("runs") if isinstance(d.get("runs"), list) else []
+    return {"runs": [r for r in runs if isinstance(r, dict) and isinstance(r.get("kit"), str) and isinstance(r.get("moves"), list)]}
+
+
+def write_log(h, log):
+    p = log_path(h)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    record_file.write_whole(p, log, prev=True, indent=1, ensure_ascii=False)
+    try:
+        posts.hide(h / ".studio")
+    except Exception:
+        pass
+
+
+def earlier_run(h, src, log):
+    content = h / posts.CONTENT_NAME
+    names = _listing(content)
+    where = str(Path(src).resolve())
+    for run in reversed(log["runs"]):
+        if not this_computer.same_place(run.get("from", ""), where):
+            continue
+        spelled = _listed(names, run["kit"])
+        if spelled is not None and (content / spelled).is_dir():
+            run["kit"] = spelled
+            return run
+    return None
+
+
+def since_then(src, rels, run):
+    was = {m["src"]: m for m in run.get("moves", []) if isinstance(m, dict) and isinstance(m.get("src"), str)}
+    differ, new = [], []
+    for r in rels:
+        m = was.get(r)
+        if m is None:
+            new.append(r)
+        elif m.get("done") and isinstance(m.get("sha256"), str) and m["sha256"]:
+            try:
+                if posts.file_sha(src / r) != m["sha256"]:
+                    differ.append(r)
+            except OSError:
+                pass
+        elif type(m.get("size")) is int:
+            try:
+                if _stamp(src / r) != (m["size"], m.get("mtime")):
+                    differ.append(r)
+            except OSError:
+                pass
+    return differ, new
+
+
+def _stamp(p):
+    st = os.stat(p)
+    return st.st_size, int(st.st_mtime)
+
+
+def still_whole(m, copy, original, logged):
+    if not (isinstance(m.get("sha256"), str) and m["sha256"]):
+        return True
+    try:
+        if posts.file_sha(copy) == m["sha256"]:
+            return True
+        when = os.stat(copy).st_mtime
+        return int(when) != _stamp(original)[1] and logged is not None and when > logged + 3
+    except OSError:
+        return False
+
+
+_HOLDS_LOCK = False
+
+
+def job_write(**facts):
+    if _HOLDS_LOCK:
+        facts["lock"] = True
+    try:
+        _write_whole(JOB, dict(facts, pid=os.getpid(), when=datetime.now().isoformat(timespec="seconds")))
+    except OSError:
+        pass
+
+
+def job_write_pid(pid):
+    d = _json(JOB)
+    if d.get("state") == "working" and not d.get("of"):
+        try:
+            _write_whole(JOB, dict(d, pid=pid))
+        except OSError:
+            pass
+
+
+def _alive(pid):
+    if not this_computer.WINDOWS and type(pid) is int and pid > 0:
+        try:
+            got, _ = os.waitpid(pid, os.WNOHANG)
+            if got == pid:
+                return False
+        except ChildProcessError:
+            pass
+        except OSError:
+            pass
+    return this_computer.still_running(pid)
+
+
+def _running(d):
+    if _alive(d.get("pid")) is False:
+        return False
+    if d.get("lock") is not True:
+        return True
+    try:
+        with open(LOCK, "ab") as f:
+            if this_computer.try_lock(f, shared=True):
+                this_computer.unlock(f)
+                return False
+    except OSError:
+        pass
+    return True
+
+
+def job():
+    d = _json(JOB)
+    dead = d.get("state") == "working" and not _running(d)
+    if dead:
+        now = _json(JOB)
+        if now and now != d:
+            d, dead = now, now.get("state") == "working" and not _running(now)
+    state = d.get("state") if d.get("state") in ("working", "done", "stopped", "taken") else "none"
+    out = {"state": state, "words": str(d.get("words") or ""), "done": d.get("done") or 0, "of": d.get("of") or 0}
+    if state == "taken":
+        out["name"] = str(d.get("name") or "")
+    if state == "working" and dead:
+        out.update(state="stopped", words=WORDS["stopped"])
+    if state == "done" and isinstance(d.get("kit"), str):
+        out["kit"] = d["kit"]
+        out["go"] = go(d["kit"])
+    return out
+
+
+def waiting_folder():
+    d = _json(JOB)
+    f = d.get("from")
+    return f if d.get("state") == "taken" and isinstance(f, str) and f else None
+
+
+def make(folder, progress=None, name=None, add=False):
+    import kit as kit_mod
+    progress = progress or (lambda **k: None)
+    h, there = where_home()
+    src = Path(folder).expanduser()
+    no = refusal(h, src, there)
+    if no:
+        raise Trouble(WORDS[no])
+    src = src.resolve()
+    shut = []
+    rels = finished_photos(src, shut)
+    away = sum(1 for r in posts.only_in_icloud(src) if posts.kind(r) == "photo")
+    if not rels and away:
+        raise Trouble(WORDS["icloud_none"])
+    if not rels and shut:
+        raise Trouble(WORDS["shut_none"])
+    if not rels:
+        raise Trouble(WORDS["none"])
+    if shut:
+        say(WORDS["shut_some"].format(n=len(shut), s=_s(len(shut)), it="it" if len(shut) == 1 else "them"))
+    if away:
+        say(WORDS["icloud_some"].format(n=away, s=_s(away), are="is" if away == 1 else "are", they="it's" if away == 1 else "they're"))
+    done_before, afresh, again = set(), False, []
+    if there:
+        old = earlier_run(h, src, read_log(h))
+        if old:
+            again, new = since_then(src, rels, old)
+            if (again or new) and not add:
+                if name is None:
+                    raise FolderChanged(old["kit"], len(again), len(new))
+                old, again, afresh = None, [], True
+        kit_now = _listing(h / posts.CONTENT_NAME / old["kit"] / "Photos") if old else set()
+        done_before = {m["src"] for m in (old or {}).get("moves", []) if isinstance(m, dict) and m.get("done")
+                       and isinstance(m.get("dst"), str) and _listed(kit_now, m["dst"]) is not None} - set(again)
+    need = 0
+    for r in rels:
+        if r not in done_before:
+            try:
+                need += (src / r).stat().st_size
+            except OSError:
+                pass
+    _room(h if there else h.parent, need)
+    full = studio_file.own_disk_full()
+    if full:
+        raise Trouble(full)
+    h, made_home = ensure_home()
+    if made_home:
+        say(f"Made \"{posts.HOME_NAME}\" at {h} for their posts.")
+    content = h / posts.CONTENT_NAME
+    content.mkdir(parents=True, exist_ok=True)
+    log = read_log(h)
+    run = None if afresh else earlier_run(h, src, log)
+    cut_off = run is not None and run.get("status") == "copying"
+    try:
+        logged = log_path(h).stat().st_mtime if cut_off else None
+    except OSError:
+        logged = None
+    if run is None:
+        when = shoot_date(src, rels)
+        own = posts.clean_name(posts.date_name([{"folders": [src.name]}]))
+        if name is not None:
+            given = typed_name(name)
+            if not given:
+                raise NeedsName(WORDS["name_empty"], WORDS["name_empty"], own)
+            name = given
+        else:
+            name = own
+        folder_name = posts.folder_name(name, when)
+        if not folder_name or folder_name.startswith("."):
+            folder_name = posts.folder_name("Shoot", when)
+        if _fold(folder_name) in {_fold(n) for n in _listing(content)}:
+            raise NeedsName(WORDS["clash"].format(name=folder_name), WORDS["taken"].format(name=name), name)
+        kit = content / folder_name
+        if this_computer.WINDOWS and kit_mod._kit_too_long(kit):
+            raise Trouble("That shoot's folder would sit too deep in folders for this PC. Tell the Assistant.")
+        run = {"from": str(src), "picked": src.name, "kit": folder_name, "name": name, "date": when[:10],
+               "started": datetime.now().isoformat(timespec="seconds"), "status": "copying", "moves": []}
+        log["runs"].append(run)
+        say(f"A new shoot: \"{folder_name}\" from {src.name} ({len(rels)} finished photo{_s(len(rels))}).")
+    else:
+        run["status"] = "copying"
+        run["again"] = datetime.now().isoformat(timespec="seconds")
+        say(f"This folder made \"{run['kit']}\" before: going back to it (photos already there are left as they are)."
+            + (" The name it has is kept." if name is not None else ""))
+        if again:
+            say(f"{len(again)} photo{_s(len(again))} saved again since then: the new one{_s(len(again))} "
+                f"come{'s' if len(again) == 1 else ''} in beside the earlier one{_s(len(again))}, which stay{'s' if len(again) == 1 else ''}.")
+    kit = content / run["kit"]
+    before = {m["src"]: m["dst"] for m in run["moves"] if isinstance(m, dict) and isinstance(m.get("src"), str) and isinstance(m.get("dst"), str)}
+    names = names_for(rels, before, _listing(kit / "Photos"))
+    undone = {m["src"] for m in run["moves"] if isinstance(m, dict) and not m.get("done")}
+    again = [r for r in again if r not in undone]
+    by_src = {m["src"]: m for m in run["moves"] if isinstance(m, dict) and isinstance(m.get("src"), str)}
+    if again:
+        listing = set(_listing(kit / "Photos")) | set(before.values()) | set(names.values())
+        for r in again:
+            m = {"src": r, "dst": _free_name(names[r], listing)}
+            listing.add(m["dst"])
+            run["moves"].append(m)
+            by_src[r] = m
+    for r in rels:
+        if r not in by_src:
+            m = {"src": r, "dst": names[r]}
+            run["moves"].append(m)
+            by_src[r] = m
+    moves = [by_src[r] for r in rels]
+    for m in moves:
+        if not m.get("done"):
+            try:
+                m["size"], m["mtime"] = _stamp(src / m["src"])
+            except OSError:
+                pass
+    write_log(h, log)
+    photos = kit / "Photos"
+    photos.mkdir(parents=True, exist_ok=True)
+    aside = kit / ".kit" / "copies-set-aside"
+    bad, mended = [], []
+    progress(state="working", words=WORDS["working"].format(n=0, of=len(moves)), done=0, of=len(moves))
+    for i, m in enumerate(moves, 1):
+        listing = _listing(photos)
+        spelled = _listed(listing, m["dst"])
+        if cut_off and m.get("done") and spelled is not None and not still_whole(m, photos / spelled, src / m["src"], logged):
+            if posts.set_bad_copy_aside(photos / spelled, aside):
+                spelled = None
+                mended.append(m)
+            m["done"] = False
+        if m.get("done") and spelled is not None:
+            pass
+        else:
+            try:
+                got = posts.copy_checked(src / m["src"], photos / (spelled or m["dst"]), aside=aside)
+                if got is None and spelled is not None and not m.get("done"):
+                    m["dst"] = _free_name(m["dst"], _listing(photos))
+                    write_log(h, log)
+                    got = posts.copy_checked(src / m["src"], photos / m["dst"], aside=aside)
+            except OSError as ex:
+                this_computer.flush_drive(kit)
+                write_log(h, log)
+                n = sum(1 for x in moves if x.get("done"))
+                raise Trouble(WORDS["held"].format(why=posts.could_not(ex), n=n, of=len(moves)))
+            m["done"] = got is not None
+            if got:
+                m["sha256"] = got
+                m.pop("size", None)
+                m.pop("mtime", None)
+            else:
+                bad.append(m["src"])
+        if i % SAVE_EVERY == 0:
+            write_log(h, log)
+        progress(state="working", words=WORDS["working"].format(n=i, of=len(moves)), done=i, of=len(moves))
+    mended = [m["dst"] for m in mended if m.get("done")]
+    if mended:
+        n = len(mended)
+        say(WORDS["mended"].format(n=n, s=_s(n), were="was" if n == 1 else "were", are="is" if n == 1 else "are",
+                                   they="it was" if n == 1 else "they were",
+                                   names=", ".join(mended[:6]) + (f" and {n - 6} more" if n > 6 else "")))
+    if bad:
+        run["status"] = "problems"
+        run["problems"] = bad[:50]
+        write_log(h, log)
+        n = len(bad)
+        raise Trouble(WORDS["mismatch"].format(n=n, s=_s(n), they="it's" if n == 1 else "they're"))
+    progress(state="working", words=WORDS["numbering"], done=len(moves), of=len(moves))
+    this_computer.flush_drive(kit)
+    in_kit = sorted(p.name for p in photos.iterdir() if p.is_file() and not p.name.startswith(".")
+                    and not p.name.endswith(".studio-partial") and p.suffix.lower() in posts.PHOTO)
+    if (kit / ".kit" / "kit.json").is_file():
+        def note(rec):
+            rec["photos"] = in_kit
+        kit_mod.update_rec(kit, note)
+    else:
+        kit_mod.save_rec(kit, {"name": run["name"], "date": run["date"], "folder": run["kit"], "source": "picked",
+                               "picked_from": run["picked"], "photos": in_kit, "made": datetime.now().isoformat(timespec="seconds")})
+    try:
+        ok = kit_mod.sheet(kit, quick=True) == 0
+    except (Exception, SystemExit):
+        ok = False
+    run["status"] = "done" if ok else "unnumbered"
+    run["finished"] = datetime.now().isoformat(timespec="seconds")
+    write_log(h, log)
+    if not ok:
+        raise Trouble(WORDS["unnumbered"])
+    return kit
+
+
+def run_job(folder, name=None, add=False):
+    import kit as kit_mod
+    global _HOLDS_LOCK
+    HOME.mkdir(parents=True, exist_ok=True)
+    with kit_mod._held(LOCK, 2.0) as got:
+        if got is False:
+            say("Another new shoot is being copied in right now.")
+            return 3
+        _HOLDS_LOCK = got == "held"
+        try:
+            return _run_job(folder, name, add)
+        finally:
+            _HOLDS_LOCK = False
+
+
+def _run_job(folder, name, add):
+    job_write(state="working", words=WORDS["starting"], done=0, of=0)
+    try:
+        kit = make(folder, progress=lambda **k: job_write(**k), name=name, add=add)
+    except FolderChanged as t:
+        job_write(state="stopped", words=t.page, done=0, of=0)
+        say("STOP: " + str(t))
+        return 1
+    except NeedsName as t:
+        job_write(state="taken", words=t.page, name=t.suggest, done=0, of=0, **{"from": str(Path(folder).expanduser())})
+        say("NAME TAKEN: " + str(t))
+        return 4
+    except Trouble as t:
+        job_write(state="stopped", words=str(t), done=0, of=0)
+        say("STOP: " + str(t))
+        return 1
+    except (Exception, SystemExit) as e:
+        job_write(state="stopped", words=WORDS["stopped"], done=0, of=0)
+        say(f"STOP: {e.__class__.__name__}: {str(e)[:200]}")
+        return 1
+    job_write(state="done", words=WORDS["done"], kit=kit.name)
+    say(f"Done: {kit.name}")
+    return 0
+
+
+def main():
+    this_computer.utf8_output()
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    mk = sub.add_parser("make", help="make a post kit from one folder of finished photos (copied, never moved)")
+    mk.add_argument("folder")
+    mk.add_argument("--for", dest="make", choices=MAKES, default="reel", help="the page to name at the end")
+    mk.add_argument("--name", help="a name of their own for the shoot, when the folder's name is taken (used only for a folder that has not made a shoot yet)")
+    mk.add_argument("--add", action="store_true", help="the folder made a shoot before and has changed since: these are new edits of that same shoot, so bring them into it")
+    mk.add_argument("--job", action="store_true", help="the page server's run: follow it in new-shoot-job.json")
+    sub.add_parser("status", help="what the page follows, as JSON")
+    a = ap.parse_args()
+    if a.cmd == "status":
+        say(json.dumps(job(), ensure_ascii=False))
+        return 0
+    if a.job:
+        return run_job(a.folder, a.name, a.add)
+    import kit as kit_mod
+    HOME.mkdir(parents=True, exist_ok=True)
+    with kit_mod._held(LOCK, 2.0) as got:
+        if got is False:
+            say("STOP: " + WORDS["busy"])
+            return 3
+        try:
+            kit = make(a.folder, progress=lambda **k: None, name=a.name, add=a.add)
+        except Trouble as t:
+            say("STOP: " + getattr(t, "chat", str(t)))
+            return 1
+    say(f"Post kit: {kit.name}. Its {a.make} page: {go(kit.name)[a.make]}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

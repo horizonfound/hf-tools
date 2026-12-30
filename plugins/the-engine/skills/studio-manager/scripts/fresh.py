@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""The Assistant, by Horizon Found."""
+import os
+import socket
+import stat
+import subprocess
+import sys
+import threading
+import time
+from http.server import ThreadingHTTPServer
+import socketserver
+from pathlib import Path
+import this_computer
+this_computer.utf8_output()
+from where import place_key
+
+HERE = Path(__file__).resolve().parent
+STUDIO_HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
+POINTER = STUDIO_HOME / "code-home.txt"
+LOGS = STUDIO_HOME / "logs"
+
+_RESTART_PORT = os.environ.pop("ASSISTANT_RESTART_PORT", None)
+
+
+def announce():
+    try:
+        try:
+            if place_key(POINTER.read_text(encoding="utf-8").strip()) == place_key(HERE):
+                return
+        except OSError:
+            pass
+        POINTER.parent.mkdir(parents=True, exist_ok=True)
+        tmp = POINTER.with_name(POINTER.name + ".part")
+        tmp.write_text(str(HERE) + "\n", encoding="utf-8")
+        this_computer.replace(tmp, POINTER)
+    except OSError:
+        pass
+
+
+def moved():
+    try:
+        there = Path(POINTER.read_text(encoding="utf-8").strip())
+    except OSError:
+        return None
+    if not str(there) or place_key(there) == place_key(HERE) or not there.is_dir():
+        return None
+    return there if (there / Path(sys.argv[0]).name).is_file() else None
+
+
+def _newest(folder):
+    newest = 0
+    for f in folder.glob("*.py"):
+        try:
+            newest = max(newest, f.stat().st_mtime_ns)
+        except OSError:
+            pass
+    return newest
+
+
+def code_stamp():
+    return _newest(HERE)
+
+
+def _reel_folder(scripts=None):
+    return (scripts or HERE).parent.parent / "assistant-make-a-reel" / "scripts"
+
+
+def _reel_loaded():
+    folder = _reel_folder()
+    try:
+        names = [f.stem for f in folder.glob("*.py")]
+        want = os.path.normcase(os.path.realpath(str(folder)))
+    except OSError:
+        return False
+    for name in names:
+        f = getattr(sys.modules.get(name), "__file__", None)
+        if f and os.path.normcase(os.path.dirname(os.path.realpath(f))) == want:
+            return True
+    return False
+
+
+STARTED_WITH = code_stamp()
+REEL_STARTED_WITH = _newest(_reel_folder())
+_last = {"t": 0.0, "stale": False}
+_restarting = threading.Event()
+
+
+def stale():
+    now = time.time()
+    if now - _last["t"] < 2:
+        return _last["stale"]
+    stamp = code_stamp()
+    _last["t"] = now
+    _last["stale"] = bool(moved()) or (stamp != STARTED_WITH and now - stamp / 1e9 > 1.0)
+    if not _last["stale"] and _reel_loaded():
+        reel = _newest(_reel_folder())
+        _last["stale"] = reel != REEL_STARTED_WITH and now - reel / 1e9 > 1.0
+    return _last["stale"]
+
+
+def page_path(path):
+    return path in ("", "/", "/home", "/phone-setup", "/update", "/backups", "/make-posts", "/calendar", "/idea-open",
+                    "/about-you", "/shoot-ideas", "/single-ideas") or path.endswith(".html")
+
+
+def code_ok(folder=None):
+    folders = [folder or HERE]
+    if _reel_loaded():
+        folders.append(_reel_folder(folder))
+    for d in folders:
+        for f in sorted(d.glob("*.py")):
+            try:
+                compile(f.read_text(encoding="utf-8"), str(f), "exec")
+            except (SyntaxError, ValueError, OSError) as e:
+                return f"{f.name}: {e}" if d is folders[0] else f"the reel's {f.name}, in {d}: {e}"
+    return None
+
+
+class _QuickServer(ThreadingHTTPServer):
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
+
+class _PCServer(_QuickServer):
+    allow_reuse_address = False
+
+    def server_bind(self):
+        port = str(self.server_address[1])
+        give_up = time.monotonic() + (10.0 if _RESTART_PORT and _RESTART_PORT == port else 0.0)
+        while True:
+            try:
+                return super().server_bind()
+            except OSError:
+                if time.monotonic() >= give_up:
+                    raise
+            time.sleep(0.25)
+            try:
+                self.socket.close()
+            except OSError:
+                pass
+            self.socket = socket.socket(self.address_family, self.socket_type)
+
+
+Server = _PCServer if this_computer.WINDOWS else _QuickServer
+
+
+def server_log(name):
+    LOGS.mkdir(parents=True, exist_ok=True)
+    return LOGS / (this_computer.safe_name(name, 90, "server") + ".log")
+
+
+def start_server(cmd, name):
+    log = server_log(name)
+    try:
+        before = log.stat().st_size
+    except OSError:
+        before = 0
+    with open(log, "a", encoding="utf-8") as fh:
+        this_computer.popen_detached(cmd, stdout=fh, stderr=subprocess.STDOUT)
+    return log, before
+
+
+def log_since(log, before):
+    try:
+        with open(log, "rb") as f:
+            f.seek(before)
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+WAIT_PAGE = ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+             "<meta http-equiv='refresh' content='2'><title>One moment</title>"
+             "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#FAFAF6;color:#1F2430;"
+             "font:500 17px/1.5 -apple-system,'Helvetica Neue','Segoe UI',system-ui,Arial,sans-serif}p{max-width:26rem;text-align:center;padding:0 1.5rem}"
+             "small{display:block;margin-top:.5rem;color:#646B78;font-weight:400;font-size:14px}</style></head>"
+             "<body><p>One moment.<small>The Assistant just got an update. This page comes back by itself in a couple of seconds.</small></p>"
+             "<script>setTimeout(function(){location.reload()},1800)</script></body></html>").encode()
+
+
+def _send_wait(handler):
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/html; charset=utf-8")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Content-Length", str(len(WAIT_PAGE)))
+    handler.end_headers()
+    handler.wfile.write(WAIT_PAGE)
+    try:
+        handler.wfile.flush()
+    except OSError:
+        pass
+
+
+def _spawn_instead():
+    return this_computer.WINDOWS or os.environ.get("ASSISTANT_TRY_PC_RESTART") == "1"
+
+
+def _log_handle():
+    try:
+        if stat.S_ISREG(os.fstat(sys.stdout.fileno()).st_mode):
+            return sys.stdout
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _spawn_over(server, argv, port):
+    t = threading.Thread(target=server.shutdown, daemon=True)
+    t.start()
+    t.join(5)
+    try:
+        server.server_close()
+    except OSError:
+        pass
+    out = _log_handle()
+    env = dict(os.environ, ASSISTANT_RESTART_PORT=str(port))
+    try:
+        this_computer.popen_detached([sys.executable] + argv, env=env,
+                                     stdout=out if out is not None else subprocess.DEVNULL,
+                                     stderr=subprocess.STDOUT if out is not None else subprocess.DEVNULL)
+    except (OSError, ValueError) as e:
+        sys.stderr.write(f"fresh: could not start the new server ({e}); this page stays down until it is started again\n")
+        try:
+            sys.stderr.flush()
+        except OSError:
+            pass
+        os._exit(1)
+    os._exit(0)
+
+
+HOLD_LONGEST = 600.0
+_holds = {}
+_holds_lock = threading.Lock()
+
+
+class hold:
+
+    def __init__(self, reason=""):
+        self.reason = str(reason)
+        self.since = time.monotonic()
+        with _holds_lock:
+            _holds[id(self)] = self
+
+    def release(self):
+        with _holds_lock:
+            _holds.pop(id(self), None)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+        return False
+
+
+def holding():
+    now = time.monotonic()
+    with _holds_lock:
+        for key in [k for k, h in _holds.items() if now - h.since > HOLD_LONGEST]:
+            _holds.pop(key, None)
+        return [h.reason for h in _holds.values()]
+
+
+def restart(handler):
+    if _restarting.is_set():
+        _send_wait(handler)
+        return True
+    if holding():
+        return False
+    there = moved()
+    bad = code_ok(there)
+    if bad:
+        sys.stderr.write(f"fresh: newer code on disk does not compile ({bad}); staying on what is loaded\n")
+        _last["t"] = time.time() + 30
+        _last["stale"] = False
+        return False
+    spawn = _spawn_instead()
+    if spawn:
+        script = (there / Path(sys.argv[0]).name) if there else Path(os.path.abspath(sys.argv[0]))
+        if not (sys.executable and Path(sys.executable).is_file() and script.is_file()):
+            sys.stderr.write(f"fresh: cannot find {sys.executable} or {script}; staying on what is loaded\n")
+            _last["t"] = time.time() + 30
+            _last["stale"] = False
+            return False
+    _restarting.set()
+    port = handler.server.server_address[1]
+    _send_wait(handler)
+
+    def go():
+        time.sleep(0.4)
+        argv, skip = [], False
+        for a in sys.argv:
+            if skip:
+                skip = False
+                continue
+            if a == "--port":
+                skip = True
+                continue
+            if a.startswith("--port="):
+                continue
+            argv.append(a)
+        argv += ["--port", str(port)]
+        if there:
+            argv[0] = str(there / Path(argv[0]).name)
+            sys.stderr.write(f"fresh: the Assistant now lives in {there}\n")
+        sys.stderr.write("fresh: the Assistant was updated; starting over with the new code\n")
+        try:
+            sys.stderr.flush()
+            sys.stdout.flush()
+        except OSError:
+            pass
+        this_computer.stop_scripts()
+        if spawn:
+            if not there:
+                argv[0] = os.path.abspath(argv[0])
+            _spawn_over(handler.server, argv, port)
+            return
+        os.execv(sys.executable, [sys.executable] + argv)
+
+    threading.Thread(target=go, daemon=False if spawn else None).start()
+    return True
+
+
+if __name__ == "__main__":
+    print("code on disk last written:", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(code_stamp() / 1e9)))
+    print("compiles:", code_ok() or "yes")

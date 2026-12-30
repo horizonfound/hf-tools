@@ -1,0 +1,5 @@
+# On a Windows PC: ideas for a shoot, Your posting calendar and the drafts. Read with `parts/on-a-pc.md`, whose words, commands and `<scripts>` apply here.
+
+## Ideas and Your posting calendar
+
+Ideas for a shoot, this week's trends, Your posting calendar (`/calendar`) and the carousel and stories drafts work on a PC the same way (`parts/ideas.md`); the contact sheets are drawn with Pillow ("Pictures: one more free add-on"). A behind the scenes or B-roll idea's draft needs a footage look, which on a PC needs the free video helper: if `addons.py check` says it is missing, offer it ("Pictures: one more free add-on"); on "Not now", say that draft can't be made here yet, and that they can make their own clips on the reel page's timeline and the reel from there. Talking and voiceover reels need their own free add-on on a PC before the video becomes a script (`parts/on-a-pc/talking-reel.md`); the idea and its draft need nothing. **Always give a carousel or stories draft its design as a file** (`--design <file>`, the JSON in your scratchpad), never as a list pasted on the line: PowerShell strips the double quotes inside it and the design can't be read.
