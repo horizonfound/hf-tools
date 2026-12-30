@@ -143,8 +143,8 @@ STEPS = (
     ("Click Plugins in the left column", "It's in the Claude app, in the same column as your conversations. Don't see it? Click the plus sign under the message box, point to Plugins, then click Manage plugins."),
     ("Find The Assistant", "Type assistant in the search box at the top, then click The Assistant. Under its name it says From hf-tools."),
     ("Click the three dots, then Check for updates", "The dots are near the top right, beside the word Added. Leave Remove alone: it takes the Assistant off."),
-    ("Click Update", "The Update button is right beside the dots. It lights up when there's a newer version. If it stays grey, Claude sees nothing newer right now."),
-    ("Start a new conversation", "Click New, then say hi. A conversation you already have open keeps the older version. To check, ask: which version of the Assistant do I have?"),
+    ("Wait about ten seconds, then click Update", "It looks like nothing is happening. Then the Update button beside the dots lights up. Click it. If it says No changes since the last release, Claude sees nothing newer right now."),
+    ("Start a new conversation", "When it says Plugin updated, click New and say hi. A conversation you already have open keeps the older version. To check, ask: which version of the Assistant do I have?"),
 )
 BROWSER = ("Can't find it? Use your web browser instead",
            "On Claude's Plugins page, click Add, then Manage marketplaces. Click the three dots beside hf-tools, then Check for updates. "
@@ -190,6 +190,8 @@ h1{font:600 clamp(26px,5vw,36px)/1.1 var(--sans);letter-spacing:-.02em;margin:1.
 .from{left:32%;top:18.8%;color:#8f8b84}
 .got{left:64%;top:16.2%;color:#7fd08c}
 .dots{left:76%;top:14%;width:5%;height:7.4%;border-radius:.6em;display:grid;place-items:center;letter-spacing:.1em}
+.toast{right:2.5%;top:3%;padding:.6em 1em;border-radius:.7em;background:#2b2a28;border:1px solid #3d3b38;opacity:0;transition:opacity .25s}
+.toast i{font-style:normal;color:#7fd08c}
 .upd{left:83%;top:14%;width:12%;height:7.4%;border-radius:.6em;display:grid;place-items:center;font-weight:600;background:#2a2927;color:#77736c;transition:background .25s,color .25s}
 .cur{position:absolute;left:50%;top:92%;width:2.2em;height:2.2em;margin:-.2em 0 0 -.3em;z-index:5;transition:left .8s cubic-bezier(.5,.1,.2,1),top .8s cubic-bezier(.5,.1,.2,1);pointer-events:none}
 .cur svg{width:100%;height:100%;filter:drop-shadow(0 2px 3px rgba(0,0,0,.5))}
@@ -197,13 +199,14 @@ h1{font:600 clamp(26px,5vw,36px)/1.1 var(--sans);letter-spacing:-.02em;margin:1.
 .cur.click::after{animation:ping .5s ease-out}
 @keyframes ping{to{box-shadow:0 0 0 1.6em rgba(255,255,255,0)}}
 .stage[data-v="a"] .va,.stage[data-v="b"] .vb,.stage[data-v="c"] .vc{opacity:1}
-.stage[data-v="b"] .plug,.stage[data-v="c"] .plug,.stage[data-s="1"] .plug,.stage[data-s="13"] .fresh{background:#3d3b38;color:#fff}
+.stage[data-v="b"] .plug,.stage[data-v="c"] .plug,.stage[data-s="1"] .plug,.stage[data-s="14"] .fresh{background:#3d3b38;color:#fff}
 .stage[data-s="4"] .search,.stage[data-s="5"] .search{border-color:#4f8fdc}
 .stage[data-s="4"] .hint,.stage[data-s="5"] .hint{display:none}
 .stage[data-s="4"] .typed,.stage[data-s="5"] .typed{display:inline}
 .stage[data-s="4"] .drop,.stage[data-s="5"] .drop,.stage[data-s="8"] .menu,.stage[data-s="9"] .menu{opacity:1;transform:none}
 .stage[data-s="5"] .drop .go,.stage[data-s="9"] .menu .go,.stage[data-s="7"] .dots,.stage[data-s="8"] .dots,.stage[data-s="9"] .dots{background:#3d3b38}
-.stage[data-s="10"] .upd,.stage[data-s="11"] .upd{background:#f3f0ea;color:#1c1b1a}
+.stage[data-s="11"] .upd,.stage[data-s="12"] .upd{background:#4b4844;color:#fff}
+.stage[data-s="11"] .avail,.stage[data-s="12"] .avail,.stage[data-s="13"] .updated,.stage[data-s="14"] .updated{opacity:1}
 .cap{margin:.9rem 0 1.4rem;min-height:3.2em;font:600 17px/1.35 var(--sans)}
 .cap span{display:inline-grid;place-items:center;width:1.7em;height:1.7em;border-radius:50%;background:var(--coral,#D4643F);color:#fff;font-size:.85em;margin-right:.5em}
 ol.steps{list-style:none;margin:0 0 1.4rem;padding:0;display:grid;gap:.6rem}
@@ -227,16 +230,16 @@ SCRIPT = """
 (function(){
 var st=document.getElementById('stage'),cur=document.getElementById('cur'),cap=document.getElementById('cap'),
     li=document.querySelectorAll('ol.steps li'),caps=%s,still=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
-var at={0:[60,80],1:[8,38],3:[40,22],5:[36,33],7:[78.5,18],9:[72,29.5],11:[89,18],13:[7,8]};
-var plan=[[0,0,0],[1,0,700],[2,0,1800],[3,1,2700],[4,1,3800],[5,1,5000],[6,1,6100],[7,2,7000],[8,2,8100],[9,2,9000],[10,3,10200],[11,3,11200],[12,3,12600],[13,4,13900],[14,4,15000]],timers=[];
-function show(s,c){st.setAttribute('data-s',s);st.setAttribute('data-v',s<2||s==14?'a':s<6?'b':'c');
+var at={0:[60,80],1:[8,38],3:[40,22],5:[36,33],7:[78.5,18],9:[72,29.5],12:[89,18],14:[7,8]};
+var plan=[[0,0,0],[1,0,700],[2,0,1800],[3,1,2700],[4,1,3800],[5,1,5000],[6,1,6100],[7,2,7000],[8,2,8100],[9,2,9000],[10,3,10200],[11,3,12400],[12,3,13400],[13,3,14500],[14,4,16000],[15,4,17100]],timers=[];
+function show(s,c){st.setAttribute('data-s',s);st.setAttribute('data-v',s<2||s==15?'a':s<6?'b':'c');
   if(at[s]){cur.style.left=at[s][0]+'%%';cur.style.top=at[s][1]+'%%';}
-  if(s>1&&s%%2==0){cur.classList.remove('click');void cur.offsetWidth;cur.classList.add('click');}
+  if([2,4,6,8,10,13,15].indexOf(s)>=0){cur.classList.remove('click');void cur.offsetWidth;cur.classList.add('click');}
   cap.innerHTML='<span>'+(c+1)+'</span>'+caps[c];
   for(var i=0;i<li.length;i++)li[i].classList.toggle('on',i==c);}
 function run(){timers.forEach(clearTimeout);timers=[];
   plan.forEach(function(p){timers.push(setTimeout(function(){show(p[0],p[1]);},p[2]));});
-  timers.push(setTimeout(run,17500));}
+  timers.push(setTimeout(run,19500));}
 if(still){show(9,2);}else{run();}
 })();
 """
@@ -287,7 +290,7 @@ def page_html(home="/home", now=None):
         "<div class='o'><b class='bar' style='width:46%'></b></div><div class='o'><b class='bar' style='width:34%'></b></div></div></div>"
         "<div class='v vc' data-at><div class='back' data-at>&larr; Plugins</div><div class='ic' data-at></div><div class='nm' data-at>The Assistant</div>"
         "<div class='from' data-at>From hf-tools</div><div class='got' data-at>&#10003; Added</div><div class='dots' data-at>&middot;&middot;&middot;</div>"
-        "<div class='upd' data-at>Update</div>" + bars +
+        "<div class='upd' data-at>Update</div><div class='toast avail' data-at>Update available.</div><div class='toast updated' data-at><i>&#10003;</i>&nbsp; Plugin updated.</div>" + bars +
         "<div class='menu' data-at><div class='hot go'>&#8635;&nbsp; Check for updates</div><div>Duplicate</div><div>Remove</div></div></div>"
         "<div class='cur' id='cur' aria-hidden='true'><svg viewBox='0 0 24 24'><path d='M4 2l15 11h-8l-3 8z' fill='#fff' stroke='#1c1b1a' stroke-width='1.4' stroke-linejoin='round'/></svg></div>"
         "</div>")
