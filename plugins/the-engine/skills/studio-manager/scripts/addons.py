@@ -32,11 +32,12 @@ NAMES = {"pillow": "Pillow", "sherpa-onnx-bin": "sherpa-onnx", "model": "Parakee
 MODEL = {
     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
            "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming.tar.bz2",
-    "sha256": "99f63605b3a85a54c250c0869670a687b7d6598a47bf2421515e1f839a76e150",
-    "bytes": 501350460,
+    "sha256": "b27b56caa981ab573c6768ba1fb54a00775b34634ac69d8950059f0b3f790eeb",
+    "bytes": 501143838,
     "folder": "parakeet-unified-en",
-    "files": ("encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"),
+    "files": ("encoder.int8.onnx", "encoder.int8.weights", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"),
 }
+ALL_IN_ONE = 100_000_000
 PYPI = "https://pypi.org/simple"
 PIP_LIMIT = 600
 MODEL_LIMIT = 2400
@@ -287,7 +288,8 @@ def speech_exe():
 def model_dir():
     d = talking_home() / MODEL["folder"]
     try:
-        return d if all((d / f).stat().st_size > 0 for f in MODEL["files"]) else None
+        older = (d / MODEL["files"][0]).stat().st_size > ALL_IN_ONE
+        return d if all((d / f).stat().st_size > 0 for f in MODEL["files"] if not (older and f.endswith(".weights"))) else None
     except OSError:
         return None
 
