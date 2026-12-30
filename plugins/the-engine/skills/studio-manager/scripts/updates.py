@@ -140,13 +140,15 @@ def later(now=None):
 
 
 STEPS = (
-    ("Open Plugins, then click Add", "In Claude, open Plugins. Near the top right there is a button called Add. Click it."),
-    ("Choose Manage marketplaces", "A short list drops down. Click the last line, Manage marketplaces."),
-    ("Click the three dots beside hf-tools", "A small window opens with one line in it, hf-tools. Click the three dots at its right end."),
-    ("Click Check for updates", "It says Syncing for a few seconds, then Synced. Your Claude account has the new version now."),
-    ("Give it 20 minutes, then start a new conversation", "The Claude app looks for new versions every 20 minutes, so it can take that long to reach your computer. "
-     "In a hurry? If no backup is running, quit the Claude app and open it again: it looks as it opens. A conversation you already have open keeps the older version."),
+    ("Click Plugins in the left column", "It's in the Claude app, in the same column as your conversations. Don't see it? Click the plus sign under the message box, point to Plugins, then click Manage plugins."),
+    ("Find The Assistant", "Type assistant in the search box at the top, then click The Assistant. Under its name it says From hf-tools."),
+    ("Click the three dots, then Check for updates", "The dots are near the top right, beside the word Added. Leave Remove alone: it takes the Assistant off."),
+    ("Click Update", "The Update button is right beside the dots. It lights up when there's a newer version. If it stays grey, Claude sees nothing newer right now."),
+    ("Start a new conversation", "Click New, then say hi. A conversation you already have open keeps the older version."),
 )
+BROWSER = ("Can't find it? Use your web browser instead",
+           "On Claude's Plugins page, click Add, then Manage marketplaces. Click the three dots beside hf-tools, then Check for updates. "
+           "When it says Synced, give it up to 20 minutes to reach your computer, then start a new conversation.")
 
 CSS = """
 body{margin:0;background:var(--cream,#FAFAF6);color:var(--ink,#1F2430);font:400 16px/1.5 var(--sans,system-ui)}
@@ -160,44 +162,48 @@ h1{font:600 clamp(26px,5vw,36px)/1.1 var(--sans);letter-spacing:-.02em;margin:1.
 .stage{position:relative;aspect-ratio:16/10;background:#1c1b1a;border-radius:18px;overflow:hidden;color:#e9e6e1;font:500 clamp(8px,1.75vw,13px)/1.2 var(--sans);box-shadow:0 10px 30px rgba(31,36,48,.18)}
 .stage *{box-sizing:border-box}
 .stage [data-at]{position:absolute}
-.ttl{left:5%;top:6%;font-size:1.9em;font-weight:600}
-.search{left:5%;top:17%;width:52%;height:7%;border-radius:.6em;background:#2a2927}
-.tabs{left:59%;top:17%;width:22%;height:7%;border-radius:.6em;background:#2a2927}
-.add{left:84%;top:17%;width:11%;height:7%;border-radius:.6em;background:#f3f0ea;color:#1c1b1a;display:grid;place-items:center;font-weight:600}
-.row{left:5%;width:90%;height:9%;border-bottom:1px solid #33312e;display:flex;align-items:center;gap:1em}
+.side{left:0;top:0;width:19%;height:100%;background:#262524}
+.nav{left:1.2%;width:16.6%;height:6%;border-radius:.6em;display:flex;align-items:center;padding-left:1em;color:#cfcbc4}
+.nav.ghost::before{content:"";width:58%;height:.7em;border-radius:.4em;background:#3a3835}
+.v{opacity:0;transition:opacity .25s}
+.v,.v>*{pointer-events:none}
+.v{left:0;top:0;width:100%;height:100%}
+.box{left:32%;top:40%;width:54%;height:19%;border-radius:1em;background:#2b2a28;border:1px solid #3d3b38;padding:1em 1.2em;color:#8f8b84}
+.box b{position:absolute;left:1em;bottom:.7em;font-size:1.3em;font-weight:500;color:#e9e6e1}
+.ttl{left:24%;top:7%;font-size:1.9em;font-weight:600}
+.search{left:24%;top:18%;width:48%;height:8%;border-radius:.6em;background:#2a2927;border:1px solid #3d3b38;display:flex;align-items:center;padding-left:1em;color:#8f8b84}
+.search .typed{display:none;color:#e9e6e1}
+.add{left:86%;top:18%;width:9%;height:8%;border-radius:.6em;background:#2a2927;display:grid;place-items:center;color:#a9a59e}
+.row{left:24%;width:71%;height:9%;border-bottom:1px solid #33312e;display:flex;align-items:center;gap:1em}
 .row i{width:2.4em;height:2.4em;border-radius:.5em;background:#3a3835;flex:none}
-.row b{height:.8em;border-radius:.4em;background:#3a3835;display:block}
-.drop,.menu{background:#2b2a28;border:1px solid #3d3b38;border-radius:.9em;padding:.5em;opacity:0;transform:translateY(-4px);transition:opacity .25s,transform .25s;pointer-events:none}
-.drop{left:66%;top:26%;width:30%}
-.menu{left:50%;top:50%;width:32%;z-index:3}
+.row b,.bar{height:.8em;border-radius:.4em;background:#3a3835;display:block}
+.drop,.menu{background:#2b2a28;border:1px solid #3d3b38;border-radius:.9em;padding:.5em;opacity:0;transform:translateY(-4px);transition:opacity .25s,transform .25s}
+.drop{left:24%;top:27.5%;width:48%}
+.menu{left:61%;top:25%;min-width:25%;width:max-content}
 .drop div,.menu div{padding:.62em .8em;border-radius:.5em;white-space:nowrap}
-.menu .danger{color:#e98b7c}
+.drop small{display:block;color:#8f8b84;font-size:.88em;margin-top:.25em}
+.drop .o{display:flex;align-items:center;height:2.6em}
 .hot{background:transparent;transition:background .2s}
-.shade{left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,.55);opacity:0;transition:opacity .3s}
-.dlg{left:13%;top:16%;width:74%;height:56%;background:#2b2a28;border-radius:1em;padding:1.4em 1.6em;opacity:0;transform:scale(.97);transition:opacity .3s,transform .3s;z-index:2}
-.dlg h3{margin:0 0 .5em;font:600 1.35em/1.2 var(--sans)}
-.dlg p{margin:0 0 1em;color:#a9a59e}
-.mk{position:relative;border:1px solid #4a4743;border-radius:.8em;padding:1em 1.1em;display:grid;gap:.5em}
-.mk .nm{display:flex;align-items:center;gap:.8em;font-size:1.15em}
-.chip{background:#3a3835;border-radius:.5em;padding:.25em .6em;font-size:.82em;color:#c9c5be}
-.chip.b{display:none}.chip.c{display:none;color:#9be0a8}
-.mk small{color:#8f8b84;font-size:.9em}
-.dots{position:absolute;right:.8em;top:.7em;width:2.6em;height:2.2em;border-radius:.6em;display:grid;place-items:center;font-size:1.2em;letter-spacing:.1em}
-.done{position:absolute;right:1.6em;bottom:1.3em;background:#f3f0ea;color:#1c1b1a;border-radius:.6em;padding:.5em 1em;font-weight:600}
+.back{left:24%;top:6%;color:#cfcbc4}
+.ic{left:24%;top:13%;width:6%;height:9.6%;border-radius:.7em;border:1px solid #4a4743;background:#262524}
+.nm{left:32%;top:12.6%;font-size:1.7em;font-weight:600}
+.from{left:32%;top:18.8%;color:#8f8b84}
+.got{left:64%;top:16.2%;color:#7fd08c}
+.dots{left:76%;top:14%;width:5%;height:7.4%;border-radius:.6em;display:grid;place-items:center;letter-spacing:.1em}
+.upd{left:83%;top:14%;width:12%;height:7.4%;border-radius:.6em;display:grid;place-items:center;font-weight:600;background:#2a2927;color:#77736c;transition:background .25s,color .25s}
 .cur{position:absolute;left:50%;top:92%;width:2.2em;height:2.2em;margin:-.2em 0 0 -.3em;z-index:5;transition:left .8s cubic-bezier(.5,.1,.2,1),top .8s cubic-bezier(.5,.1,.2,1);pointer-events:none}
 .cur svg{width:100%;height:100%;filter:drop-shadow(0 2px 3px rgba(0,0,0,.5))}
 .cur::after{content:"";position:absolute;left:.3em;top:.2em;width:.2em;height:.2em;border-radius:50%;box-shadow:0 0 0 0 rgba(255,255,255,.7)}
 .cur.click::after{animation:ping .5s ease-out}
 @keyframes ping{to{box-shadow:0 0 0 1.6em rgba(255,255,255,0)}}
-.stage[data-s="2"] .drop,.stage[data-s="3"] .drop{opacity:1;transform:none}
-.stage[data-s="3"] .drop .go{background:#3d3b38}
-.stage.dl .shade{opacity:1}.stage.dl .dlg{opacity:1;transform:none}
-.stage[data-s="5"] .dots,.stage[data-s="6"] .dots,.stage[data-s="7"] .dots{background:#3d3b38}
-.stage[data-s="6"] .menu,.stage[data-s="7"] .menu{opacity:1;transform:none}
-.stage[data-s="7"] .menu .go{background:#3d3b38}
-.stage[data-s="8"] .chip.a,.stage[data-s="9"] .chip.a{display:none}
-.stage[data-s="8"] .chip.b{display:inline-block}
-.stage[data-s="9"] .chip.c{display:inline-block}
+.stage[data-v="a"] .va,.stage[data-v="b"] .vb,.stage[data-v="c"] .vc{opacity:1}
+.stage[data-v="b"] .plug,.stage[data-v="c"] .plug,.stage[data-s="1"] .plug,.stage[data-s="13"] .fresh{background:#3d3b38;color:#fff}
+.stage[data-s="4"] .search,.stage[data-s="5"] .search{border-color:#4f8fdc}
+.stage[data-s="4"] .hint,.stage[data-s="5"] .hint{display:none}
+.stage[data-s="4"] .typed,.stage[data-s="5"] .typed{display:inline}
+.stage[data-s="4"] .drop,.stage[data-s="5"] .drop,.stage[data-s="8"] .menu,.stage[data-s="9"] .menu{opacity:1;transform:none}
+.stage[data-s="5"] .drop .go,.stage[data-s="9"] .menu .go,.stage[data-s="7"] .dots,.stage[data-s="8"] .dots,.stage[data-s="9"] .dots{background:#3d3b38}
+.stage[data-s="10"] .upd,.stage[data-s="11"] .upd{background:#f3f0ea;color:#1c1b1a}
 .cap{margin:.9rem 0 1.4rem;min-height:3.2em;font:600 17px/1.35 var(--sans)}
 .cap span{display:inline-grid;place-items:center;width:1.7em;height:1.7em;border-radius:50%;background:var(--coral,#D4643F);color:#fff;font-size:.85em;margin-right:.5em}
 ol.steps{list-style:none;margin:0 0 1.4rem;padding:0;display:grid;gap:.6rem}
@@ -206,8 +212,10 @@ ol.steps li.on{border-color:var(--coral,#D4643F)}
 ol.steps .n{grid-row:span 2;width:28px;height:28px;border-radius:50%;background:var(--ink,#1F2430);color:#fff;display:grid;place-items:center;font:600 15px/1 var(--sans)}
 ol.steps b{font:600 16px/1.3 var(--sans)}
 ol.steps p{margin:0;color:#4a4f5c}
+.first{margin:0 0 1rem}
 .where{background:#fff;border-radius:14px;padding:.9rem 1rem;display:flex;flex-wrap:wrap;gap:.7rem 1rem;align-items:center}
 .where p{margin:0;flex:1 1 16rem}
+.where h2{flex-basis:100%;margin:0;font:600 16px/1.3 var(--sans)}
 .btn{display:inline-block;font:600 15px/1 var(--sans);color:#fff;background:var(--coral,#D4643F);text-decoration:none;padding:12px 18px;border-radius:999px}
 .btn{border:0;cursor:pointer}
 .where .note{flex-basis:100%;color:#4a4f5c;font:14px/1.4 var(--sans)}
@@ -219,17 +227,17 @@ SCRIPT = """
 (function(){
 var st=document.getElementById('stage'),cur=document.getElementById('cur'),cap=document.getElementById('cap'),
     li=document.querySelectorAll('ol.steps li'),caps=%s,still=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;
-var at={0:[50,92],1:[89.5,20.5],3:[80,%s],5:[80.2,39.5],7:[62,54.6],9:[62,54.6]};
-var plan=[[0,0,0],[1,0,700],[2,0,1900],[3,1,2700],[4,1,3900],[5,2,4800],[6,2,6000],[7,3,6800],[8,3,8000],[9,4,9600]],timers=[];
-function show(s,c){st.setAttribute('data-s',s);st.classList.toggle('dl',s>=4);
+var at={0:[60,80],1:[8,38],3:[40,22],5:[36,33],7:[78.5,18],9:[72,29.5],11:[89,18],13:[7,8]};
+var plan=[[0,0,0],[1,0,700],[2,0,1800],[3,1,2700],[4,1,3800],[5,1,5000],[6,1,6100],[7,2,7000],[8,2,8100],[9,2,9000],[10,3,10200],[11,3,11200],[12,3,12600],[13,4,13900],[14,4,15000]],timers=[];
+function show(s,c){st.setAttribute('data-s',s);st.setAttribute('data-v',s<2||s==14?'a':s<6?'b':'c');
   if(at[s]){cur.style.left=at[s][0]+'%%';cur.style.top=at[s][1]+'%%';}
-  if(s==2||s==4||s==6||s==8){cur.classList.remove('click');void cur.offsetWidth;cur.classList.add('click');}
+  if(s>1&&s%%2==0){cur.classList.remove('click');void cur.offsetWidth;cur.classList.add('click');}
   cap.innerHTML='<span>'+(c+1)+'</span>'+caps[c];
   for(var i=0;i<li.length;i++)li[i].classList.toggle('on',i==c);}
 function run(){timers.forEach(clearTimeout);timers=[];
   plan.forEach(function(p){timers.push(setTimeout(function(){show(p[0],p[1]);},p[2]));});
-  timers.push(setTimeout(run,13500));}
-if(still){show(7,3);}else{run();}
+  timers.push(setTimeout(run,17500));}
+if(still){show(9,2);}else{run();}
 })();
 """
 
@@ -254,37 +262,41 @@ def page_html(home="/home", now=None):
     ready = known if (mine and known and known["number"] > mine["number"]) else None
     if ready:
         lede = (f"Version {ready['number']} of {e(brand.name())} is ready" + (f" ({e(ready['date'])})" if ready["date"] else "")
-                + f". You have version {mine['number']}. Getting it is one button, then up to 20 minutes for it to reach your computer.")
+                + f". You have version {mine['number']}. Getting it takes a few clicks, right here in the Claude app.")
     else:
-        lede = "When a newer version is ready, getting it is one button, then up to 20 minutes for it to reach your computer. Here is where the button is."
+        lede = "When a newer version is ready, getting it takes a few clicks, right here in the Claude app. Here is where they are."
     out = ["<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>",
            f"<title>Get the newest version · {e(brand.name())}</title><style>{look.head_css()}{CSS}</style></head><body><div class='wrap'>",
            f"<a class='homelink' href='{e(home)}'><span aria-hidden='true'>&larr;</span> Back to home</a>",
            "<h1>Get the newest version</h1>", f"<p class='lede'>{lede}</p>"]
     if ready and ready["new"]:
         out.append("<section class='new'><h2>What's new</h2><ul>" + "".join(f"<li>{e(x)}</li>" for x in ready["new"]) + "</ul></section>")
-    drop = ("Upload plugin", "Add custom connector", "Create a plugin", "Create with Claude", "Add marketplace", "Manage marketplaces")
-    rows = "".join(f"<div class='row' data-at style='top:{30 + i * 11}%'><i></i><b style='width:{w}%'></b></div>" for i, w in enumerate((18, 26, 14, 22, 30)))
+    out.append("<p class='first'><b>Read the five steps first:</b> clicking Plugins takes you away from this page. To come back, click your conversation in the left column. "
+               "If a backup is running, let it finish before you update.</p>")
+    side = "".join(f"<div class='nav {c}' data-at style='top:{t}%'>{w}</div>" for t, c, w in (
+        (5, "fresh", "+ &nbsp;New"), (12, "ghost", ""), (19, "ghost", ""), (26, "ghost", ""), (35, "plug", "Plugins"), (42, "ghost", ""), (54, "ghost", ""), (61, "ghost", ""), (68, "ghost", "")))
+    rows = "".join(f"<div class='row' data-at style='top:{33 + i * 12}%'><i></i><b style='width:{w}%'></b></div>" for i, w in enumerate((22, 30, 17, 26, 20)))
+    bars = "".join(f"<div class='bar' data-at style='left:24%;top:{t}%;width:{w}%'></div>" for t, w in ((34, 36), (38, 33), (42, 35), (46, 21), (58, 30), (65, 34), (72, 27)))
     out.append(
-        "<div class='stage' id='stage' data-s='0' role='img' aria-label='A moving picture of the five steps listed below'>"
-        "<div class='ttl' data-at>Plugins</div><div class='search' data-at></div><div class='tabs' data-at></div>"
+        "<div class='stage' id='stage' data-s='0' data-v='a' role='img' aria-label='A moving picture of the five steps listed below'>"
+        "<div class='side' data-at></div>" + side +
+        "<div class='v va' data-at><div class='box' data-at>Describe a task or ask a question<b>+</b></div></div>"
+        "<div class='v vb' data-at><div class='ttl' data-at>Plugins</div><div class='search' data-at><span class='hint'>Search</span><span class='typed'>assistant</span></div>"
         "<div class='add' data-at>Add &#9662;</div>" + rows +
-        "<div class='drop' data-at>" + "".join(f"<div class='hot{' go' if x == drop[-1] else ''}'>{e(x)}</div>" for x in drop) + "</div>"
-        "<div class='shade' data-at></div>"
-        "<div class='dlg' data-at><h3>Manage marketplaces</h3><p>Marketplaces you&rsquo;ve added.</p>"
-        "<div class='mk'><div class='nm'>hf-tools <span class='chip a'>Synced</span><span class='chip b'>Syncing&hellip;</span>"
-        "<span class='chip c'>&#10003; Synced</span></div><small>github.com/horizonfound/hf-tools</small><div class='dots'>&middot;&middot;&middot;</div></div>"
-        "<div class='done'>Done</div></div>"
-        "<div class='menu' data-at><div class='hot go'>&#8635;&nbsp; Check for updates</div><div>&#10003;&nbsp; Sync automatically</div>"
-        "<div class='danger'>Remove</div></div>"
+        "<div class='drop' data-at><div class='hot go'>The Assistant<small>Hooks, commands &amp; skills</small></div>"
+        "<div class='o'><b class='bar' style='width:46%'></b></div><div class='o'><b class='bar' style='width:34%'></b></div></div></div>"
+        "<div class='v vc' data-at><div class='back' data-at>&larr; Plugins</div><div class='ic' data-at></div><div class='nm' data-at>The Assistant</div>"
+        "<div class='from' data-at>From hf-tools</div><div class='got' data-at>&#10003; Added</div><div class='dots' data-at>&middot;&middot;&middot;</div>"
+        "<div class='upd' data-at>Update</div>" + bars +
+        "<div class='menu' data-at><div class='hot go'>&#8635;&nbsp; Check for updates</div><div>Duplicate</div><div>Remove</div></div></div>"
         "<div class='cur' id='cur' aria-hidden='true'><svg viewBox='0 0 24 24'><path d='M4 2l15 11h-8l-3 8z' fill='#fff' stroke='#1c1b1a' stroke-width='1.4' stroke-linejoin='round'/></svg></div>"
         "</div>")
     out.append(f"<p class='cap' id='cap' aria-hidden='true'><span>1</span>{e(STEPS[0][0])}</p>")
     out.append("<ol class='steps'>" + "".join(f"<li><span class='n'>{i}</span><b>{e(t)}</b><p>{e(w)}</p></li>" for i, (t, w) in enumerate(STEPS, 1)) + "</ol>")
-    out.append("<div class='where'><p>Plugins is in the left column of Claude in a web browser. That is where this button works best.</p>"
+    out.append(f"<div class='where'><h2>{e(BROWSER[0])}</h2><p>{e(BROWSER[1])}</p>"
                f"<button class='btn' id='openplug' type='button' data-href='{PLUGINS_PAGE}'>Open Plugins in my browser</button>"
                "<small class='note' id='plugnote' aria-live='polite'></small></div>")
-    out.append("<script>" + SCRIPT % (json.dumps([t for t, _ in STEPS]), "66.3") + OPEN_SCRIPT + "</script></div></body></html>")
+    out.append("<script>" + SCRIPT % json.dumps([t for t, _ in STEPS]) + OPEN_SCRIPT + "</script></div></body></html>")
     return "\n".join(out)
 
 
