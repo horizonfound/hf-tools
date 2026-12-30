@@ -38,7 +38,7 @@ SAVE_AFTER_MS = 500
 FOLLOW_MS = 4000
 SHORT_SONG_FROM_TOP = 40
 SOUND_BESIDE_OUTSIDE = False
-PLAN_WORDS = "nicole"
+PLAN_WORDS = "short"
 MAKE_LIMIT = 600
 JOB_GRACE = 30
 SONG_EVERY_MS = 3000
@@ -4179,7 +4179,7 @@ def _her_lines(out, dry, plan, known):
         keep = [w for w in keep if not w.startswith(("Dry run", "Made"))]
     else:
         keep = [w for w in keep if w.startswith(SHOWN_MADE)]
-    if PLAN_WORDS == "nicole" and plan:
+    if PLAN_WORDS == "short" and plan:
         keep = [her_plan_line(plan) if w.startswith("Plan:") else w for w in keep]
     return [x for x in (_no_path(w, known) for w in keep) if x]
 
