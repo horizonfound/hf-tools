@@ -144,7 +144,7 @@ STEPS = (
     ("Find The Assistant", "Type assistant in the search box at the top, then click The Assistant. Under its name it says From hf-tools."),
     ("Click the three dots, then Check for updates", "The dots are near the top right, beside the word Added. Leave Remove alone: it takes the Assistant off."),
     ("Click Update", "The Update button is right beside the dots. It lights up when there's a newer version. If it stays grey, Claude sees nothing newer right now."),
-    ("Start a new conversation", "Click New, then say hi. A conversation you already have open keeps the older version."),
+    ("Start a new conversation", "Click New, then say hi. A conversation you already have open keeps the older version. To check, ask: which version of the Assistant do I have?"),
 )
 BROWSER = ("Can't find it? Use your web browser instead",
            "On Claude's Plugins page, click Add, then Manage marketplaces. Click the three dots beside hf-tools, then Check for updates. "
