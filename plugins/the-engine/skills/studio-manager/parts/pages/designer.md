@@ -34,7 +34,7 @@ A look-up for `parts/designer.md`. Read it only when they ask what something on 
 - Each of their own templates has a **Rename** link beside its name in that window (Return or a click anywhere else saves the new name, Escape leaves it).
 - While they drag a photo with "Snap into line" ticked, blue lines and a small blue label show when it is centered on a slide, on the seam between two slides it sits across, or half way up ("Centered", "Centered side to side", "Centered up and down", "Centered on the seam"); holding Option on a Mac (Alt on a PC) while dragging turns that off.
 
-**The kit page's Carousel card.** It shows the newest saved set's first six slides and counts them: "7 slides saved in the Carousel folder · 1 saved design". Before any save, it shows one small picture of the design they last worked on, "A preview of <name>: your slides aren't saved yet" (stories: "A preview of your stories: they aren't saved yet").
+**On the kit page** every design has its own cover, with "Slides saved" or "Slides not saved yet. Save them before you post." under it (stories: "Saved" or "Not saved yet. Save them before you post.").
 
 **Fonts.** The font list comes from Google Fonts when the computer is online; five families work with no internet. A font that can't be loaded is shown in a plain serif and the page says so in one line, and Save slides asks before saving words that way.
 

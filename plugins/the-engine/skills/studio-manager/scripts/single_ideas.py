@@ -400,6 +400,8 @@ def save_batch(batch):
         b = {"id": f"b{btop + 1}", "at": now(), "asked": batch["asked"], "ideas": ideas_}
         d["batches"].append(b)
         save(kit, d)
+    import ideas
+    ideas.trends_done(None)
     return b, None
 
 
@@ -1095,7 +1097,7 @@ V40_JS = r"""
   const isFilm = k => k === 'talking';
   function card(x){
     const words = [...new Set((x.words || []).map(w => w.text))];
-    const tags = `<span class="tag${x.kind === 'talking' || x.kind === 'broll' ? ' film' : ''}">${esc(x.kindname)}</span>${x.feel ? `<span class="tag feel">${esc(x.feel)}</span>` : ''}${x.trend ? `<span class="tag tr">${esc(fmt(W.trend, {t: x.trend}))}</span>` : ''}`;
+    const tags = `<span class="tag${x.kind === 'talking' || x.kind === 'broll' ? ' film' : ''} k-${/carousel/i.test(x.kindname) ? 'carousel' : /stor(y|ies)/i.test(x.kindname) ? 'stories' : 'reel'}">${esc(x.kindname)}</span>${x.feel ? `<span class="tag feel">${esc(x.feel)}</span>` : ''}${x.trend ? `<span class="tag tr">${esc(fmt(W.trend, {t: x.trend}))}</span>` : ''}`;
     const cover = (x.items.find(i => i.u) || {}).u || (x.slides && x.slides[0] && x.slides[0][0]) || '';
     let pic;
     if ((x.kind === 'carousel' || x.kind === 'stories') && x.dcard && x.dcard.urls && x.dcard.urls.length) {
@@ -1362,8 +1364,8 @@ def page_html():
     when = this_computer.strftime(date.today(), "%A, %B %-d")
     body = (f"<div class='top'><span><b>{e(name.upper())}</b> {e(brand.MAKER)}</span><span>{e(when)}</span></div>"
             f"<div class='crumb'><a href='/home'>{e(W['home'].replace('← ', ''))}</a> · <a href='/single-posts'>Single posts</a></div>"
-            f"<div class='ihead'><h1>{e(W['title_a'])} <span>{e(W['title_b'])}.</span></h1>"
-            f"<button class='inew' type='button' id='askOpen'>{e(W['v42_new'])}</button></div><p class='lede'>{e(W['v42_lede'])}</p>"
+            f"<div class='ihead'><h1>{e(W['title_a'])} <span>{e(W['title_b'])}.</span></h1></div><p class='lede'>{e(W['v42_lede'])}</p>"
+            f"<button class='inew' type='button' id='askOpen'>{e(W['v42_new'])}</button>"
             + first_time.block(W["v42_ft_lead"], W["v42_ft_steps"], W["v42_ft_note"], ident="ftIdeas", page="ideas") +
             f"<div class='askpop' id='askPop' hidden><div class='askbox' role='dialog' aria-modal='true' aria-labelledby='askH'>"
             f"<button class='askx' type='button' id='askX' aria-label='{e(W['v42_close'], quote=True)}'>×</button>"

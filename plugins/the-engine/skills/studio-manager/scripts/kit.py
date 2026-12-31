@@ -1223,7 +1223,8 @@ def stories_shown(kit, rec=None):
         fetched = str(((rec.get("canva") or {}).get("fetched") or {}).get("Stories") or "")
         if all(n in have for n in mine) and not (fetched and fetched > str(cs.get("shown") or cs.get("saved") or "")):
             return {"kind": "laid-out", "files": [folder / have[n] for n in mine], "base": str(cs.get("base") or ""),
-                    "others": len([n for n in listed if _nf(n) not in set(mine)]), "laid_out": 0}
+                    "others": len([n for n in listed if _nf(n) not in set(mine)]), "laid_out": 0,
+                    "design": cs["design"] if isinstance(cs.get("design"), str) else None}
     plain = [n for n in listed if _nf(n) not in in_sets]
     return {"kind": "listing", "files": [folder / n for n in plain], "base": "", "others": 0, "laid_out": len(listed) - len(plain)}
 
@@ -2329,11 +2330,14 @@ function redraw(){
     document.body.dataset.rhythm = d.body.dataset.rhythm || '';
     d.querySelectorAll('[data-box]').forEach(function(n){
       const old = document.querySelector('[data-box="' + n.dataset.box + '"]');
-      if (old && old.outerHTML !== n.outerHTML) old.replaceWith(document.importNode(n, true));
+      if (!old || old.outerHTML === n.outerHTML) return;
+      const now = document.importNode(n, true);
+      now.querySelectorAll('img.wait').forEach(function(i){ i.classList.remove('wait'); });
+      old.replaceWith(now);
     });
   });
 }
-function box(piece){ return document.querySelector('[data-box="queue-' + piece + '"]'); }
+function box(piece){ return document.querySelector('[data-box="covers-' + piece + '"]'); }
 function say(piece, t){ const b = box(piece), w = b && b.querySelector('.went'); if (w) w.textContent = t; }
 let busy = false;
 const askEl = document.getElementById('nocap');
@@ -2390,7 +2394,7 @@ function add(piece, reel){
 }
 function putIt(b){
   if (busy || b.disabled) return;
-  const piece = b.dataset.put === 'carousel' ? 'carousel' : 'reel';
+  const piece = b.dataset.put === 'carousel' || b.dataset.put === 'stories' ? b.dataset.put : 'reel';
   if (!live) { say(piece, W.saved_copy); return; }
   if (typeof window.putOnCalendar !== 'function') { say(piece, W.cant_add); return; }
   busy = true;
@@ -2398,7 +2402,7 @@ function putIt(b){
     busy = false;
     if (res && (res.day || res.already)) redraw().catch(function(){ location.reload(); });
   }};
-  if (b.dataset.reel) o.reel = b.dataset.reel; else o.what = 'carousel';
+  if (b.dataset.design) { o.design = b.dataset.design; o.what = piece === 'stories' ? 'stories' : 'design'; } else if (b.dataset.talk) o.talk = b.dataset.talk; else if (b.dataset.reel) o.reel = b.dataset.reel; else o.what = 'carousel';
   window.putOnCalendar(o).then(function(shown){ if (!shown) busy = false; }, function(){ busy = false; });
 }
 function askRhythm(piece, reel){
@@ -2842,10 +2846,12 @@ def card_facts(kit, rec=None):
             mine = [by_n[x["n"]] for x in r["order"] if x["n"] in by_n]
             pics, _ = arrange.page_photos(kit, rec, mine[:STRIP_REEL]) if mine else ([], 0)
             several.append({"id": r["id"], "name": r["name"], "made": r["made"], "project": r["project"],
-                            "video": r.get("video"), "count": len(mine), "photos": pics})
+                            "video": r.get("video"), "count": len(mine), "photos": pics, "kind": r.get("kind")})
     newest = reel_page.newest_made(kit, rec) or {}
     return {
         "reels": several,
+        "reel_kind": got[0].get("kind") if len(got) == 1 else None,
+        "reel_name": got[0].get("name") if len(got) == 1 else None,
         "reel_order": [x["n"] for x in order],
         "reel_photos": photos,
         "reel": newest.get("name"),
@@ -3105,6 +3111,33 @@ def build_page(kit):
              + card("stories", design_door(kit.name, stories=True), KIT_WORDS["stories"], "9:16", sto_cta, sto_sub,
                     sto_strip, _status(html.escape(sto_status), bool(stories))))
 
+    pieces_class = ""
+    if vp is None and not bare and not is_single(rec) and rec.get("singles") is not True:
+        try:
+            import kit_covers
+            said = kit_covers.talks(kit)
+            clips = kit_covers.clips_of(kit)
+            own = kit_covers.first_photos(kit, rec) if kit_covers.fresh(f, cal, said, clips) else {}
+            if own:
+                new = kit_covers.first_html(kit, own, {"reel": reel_door(kit.name), "carousel": design_door(kit.name), "stories": design_door(kit.name, stories=True)},
+                                            {"reel": REEL_CREATE, "carousel": KIT_WORDS["carousel_make"], "stories": KIT_WORDS["stories_make"]})
+                pieces_class = "first"
+            else:
+                capcut = (f"<div class='status'><button class='go' id='capcut' type='button'>{html.escape(KIT_WORDS['open_capcut'])}</button></div>"
+                          if (any(r["project"] and r["project"] != r.get("video") for r in several) if several else f["reel"] and f.get("reel_project")) else "")
+                car_set, sto_set = carousel_shown(kit, rec), stories_shown(kit, rec)
+                cars = kit_covers.designs(kit, cal, "carousel", car_strip if slides else "", car_set.get("design") if slides else None, car_set["files"])
+                stos = kit_covers.designs(kit, cal, "stories", sto_strip if stories else "", sto_set.get("design") if stories else None, sto_set["files"])
+                new_design = lambda rows, st="": f"/design.html?kit={kq}{st}" + ("&new=1" if rows else "")
+                new = (kit_covers.box_html("reel", KIT_WORDS["reel"], "9:16", reel_sub, kit_covers.reels_html(kit, f, cal, said, KIT_WORDS, OUR_KIT_WORDS, clips), capcut, reel_door(kit.name) + ("&new=1" if any(x[1] for x in clips.values()) or several or f["reel_order"] or f["reel"] or said else ""))
+                       + kit_covers.box_html("carousel", KIT_WORDS["carousel"], "4:5", car_sub, kit_covers.designs_html(kit, "carousel", cars, KIT_WORDS), "", new_design(cars))
+                       + kit_covers.box_html("stories", KIT_WORDS["stories"], "9:16", sto_sub, kit_covers.designs_html(kit, "stories", stos, KIT_WORDS), "", new_design(stos, "&kind=stories")))
+                pieces_class = "covers"
+            cards = new
+        except (Exception, SystemExit) as ex:
+            say(f"kit page: the covers couldn't be drawn, so the older boxes show ({ex.__class__.__name__}: {str(ex)[:120]})")
+            pieces_class = ""
+
     bits = []
     singles = _jpgs(kit / "Singles")
     if singles:
@@ -3207,16 +3240,16 @@ def build_page(kit):
         if srcs:
             head_fan = "<div class='kcol' aria-hidden='true'>" + "".join(f"<img src='{html.escape(u, quote=True)}' alt=''>" for u in srcs) + "</div>"
             style += HEAD_CSS
-    page = (_head(name + " · Post kit", style + pw_css + ideas_css + REEL_OPEN_CSS)
+    page = (_head(name + " · Post kit", style + pw_css + ideas_css + REEL_OPEN_CSS + (kit_covers.CSS if pieces_class else ""))
             + f"<body data-kit='{html.escape(kit.name)}' data-name='{html.escape(name)}' data-rhythm='{'1' if steps['rhythm'] else ''}'"
             + (" data-vault='1'" if vp is not None else "") + "><div class='wrap'>" + _bar(when_words, kit.name, trail) + points_strip
             + f"<header class='head'><span class='eyebrow'>{html.escape(KIT_WORDS['eyebrow'])}</span><h1>{html.escape(name)}<em>.</em></h1>{rename_html}"
             f"<p class='lede'>{html.escape(lede)}</p>{folders}{head_fan}</header>{pw_html}"
-            f"<div id='pieces'>{cards}</div>{ideas_html}{also}</div>"
+            f"{ideas_html}<div id='pieces' class='{pieces_class}'>{cards}</div>{also}</div>"
             + ASK_BOX +
             f"<script type='application/json' id='kit-words'>{json.dumps(page_words, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
             f"<script type='application/json' id='kit-fan'>{json.dumps(fan, ensure_ascii=True).replace('<', chr(92) + 'u003c')}</script>"
-            f"<script>{SCRIPT}</script>{tail}{pw_tail}{rename_tail}{add_tail}{ideas_tail}<script>{REEL_OPEN_SCRIPT}</script>"
+            f"<script>{SCRIPT}</script>{tail}{pw_tail}{rename_tail}{add_tail}{ideas_tail}<script>{kit_covers.OPEN_SCRIPT if pieces_class else REEL_OPEN_SCRIPT}</script>"
             f"{_putday()}</body></html>")
     return page, need_previews
 

@@ -151,10 +151,11 @@ function frame(playing){
   if (!T.ready()) return;
   var t = vid.currentTime || 0, ps = T.P(), i = T.pieceAt(t), pc = i >= 0 ? ps[i] : null, R = T.reelAt(t);
   var ws = T.REC.words || [], wi = -1, j;
-  for (j = 0; j < ws.length; j++) if (t >= ws[j].start && t <= ws[j].end + 0.05) { wi = j; break; }
+  for (j = 0; j < ws.length; j++) { if (t < ws[j].start) break; if (t <= ws[j].end + 0.05) wi = j; }
   var k = pc ? pc.sentence : sentenceAt(t);
   mark('#script .words span.speaking', wi >= 0 ? T.wordEl(wi) : null, 'speaking');
-  mark('#script .sent.now', k >= 0 ? document.querySelector('#script .sent[data-k="' + k + '"]') : null, 'now');
+  var onWord = wi >= 0 ? T.wordEl(wi) : pc ? T.wordEl(pc.words[0]) : null;
+  mark('#script .sent.now', onWord ? onWord.closest('.sent') : null, 'now');
 
   var cur = shotNow(), x = cur && cur.x, p = x ? mediaOf(x, cur.k) : null;
   sc.classList.remove('pip'); sc.classList.remove('circ');

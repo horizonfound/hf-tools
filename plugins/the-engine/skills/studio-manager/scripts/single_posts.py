@@ -1431,12 +1431,12 @@ function card(p){
   el.setAttribute('role', 'link'); el.setAttribute('aria-label', fill(W.open_aria, {name: p.name}));
   const play = (p.video || !p.cover) ? '<span class="play" aria-hidden="true">▶</span>' : '';
   const pic = p.cover ? `<div class="pic" style="background-image:url('${esc(p.cover.replace(/'/g, '%27'))}')">${play}</div>` : `<div class="pic novid">${play}</div>`;
-  const meta = [niceDay(p.date), p.files == null ? '' : (p.files === 1 ? W.file : fill(W.files, {n: p.files}))].filter(Boolean).join(' · ');
+  const meta = niceDay(p.date) || '';
   const cal = p.cal ? `<button type="button" role="menuitem" class="cal" data-a="cal">${esc(W.put_cal)}</button>` : '';
   el.innerHTML = `${pic}
     <button class="more" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(W.more)}">⋯</button>
     <div class="menu" role="menu" hidden>${cal}<button type="button" role="menuitem" data-a="rename">${esc(W.rename)}</button><button type="button" role="menuitem" data-a="arch">${esc(p.archived ? W.unarchive : W.archive)}</button></div>
-    <div class="tx"><p class="kind">${esc(p.what)}</p><div class="nm"><b>${esc(p.name)}</b><button class="pen" type="button" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: p.name}))}">✎</button></div>
+    <div class="tx"><p class="kind k-${/carousel/i.test(p.what) ? 'carousel' : /stor(y|ies)/i.test(p.what) ? 'stories' : 'reel'}">${esc(p.what)}</p><div class="nm"><b>${esc(p.name)}</b><button class="pen" type="button" title="${esc(W.rename)}" aria-label="${esc(fill(W.rename_aria, {name: p.name}))}">✎</button></div>
     <div class="meta">${esc(meta)}</div>${p.note ? `<div class="from">${esc(p.note)}</div>` : ''}<p class="note" role="status"></p></div>`;
   const menu = el.querySelector('.menu'), more = el.querySelector('.more');
   const open = async () => { const d = await post('/single-open', {id: p.id});
@@ -1581,11 +1581,25 @@ def talk_cover_bytes(kit_name, vid):
         return None
 
 
+def reel_cover_bytes(kit_name, vid):
+    import arrange
+    try:
+        kit = arrange.kit_by_name(kit_name)
+        if kit is None or not isinstance(vid, str) or not 1 <= len(vid) <= 40:
+            return None
+        import kit_covers
+        src = kit_covers.reel_cover_source(kit, vid)
+        return _video_cover_bytes(kit, {"id": "reel-" + vid}, src) if src else None
+    except (Exception, SystemExit):
+        return None
+
+
 def handle_get(handler, path, q):
     import new_kit_box
     if path == "/talk-cover":
         k, v = q.get("kit", [""]), q.get("talk", [""])
-        data = talk_cover_bytes(k[0] if k else "", v[0] if v else "")
+        w = q.get("reel", [""])
+        data = (reel_cover_bytes(k[0] if k else "", w[0]) if w and w[0] else talk_cover_bytes(k[0] if k else "", v[0] if v else ""))
         if data is None:
             return _send(handler, {"ok": False}, 404)
         return new_kit_box._send_bytes(handler, data, "image/jpeg", cache="private, max-age=600")
@@ -1622,6 +1636,12 @@ def handle_post(handler, path, query):
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
             ok, got = open_post(body["id"])
             return _send(handler, {"ok": True, "url": got} if ok else {"ok": False, "words": got})
+        if path == "/single-archive" and set(body) == {"id", "on", "kit", "what"}:
+            import kit_covers
+            home_kit = arrange.kit_by_name(body["kit"]) if isinstance(body["kit"], str) else None
+            if home_kit is None or not isinstance(body["on"], bool) or not kit_covers.set_away(home_kit, body["what"], body["id"], body["on"]):
+                return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
+            return _send(handler, {"ok": True})
         if path == "/single-archive":
             if set(body) != {"id", "on"} or not isinstance(body["on"], bool):
                 return _send(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)

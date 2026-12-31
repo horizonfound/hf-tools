@@ -14,6 +14,7 @@ sys.path.insert(0, str(HERE))
 import arrange
 import brand
 import look
+import first_time
 import reel_page
 import kit_ready
 import kit_points
@@ -122,11 +123,7 @@ WORDS = {
     "cut_place_line": "Cut my talking reel and place the photos for {short}",
     "didnt_work": "That didn't work",
     "s2_h2": "Watch it and make it yours",
-    "s2_say": "Click any word to go to it; the spacebar plays and pauses. {b}Highlight words{eb} to add photos or "
-              "a video there, cut them, bring them back, or add a punch in or a slow zoom. Each photo sits above the "
-              "words it goes with: click it for where it goes, drag its ends to stretch or shrink it, or drag it to move "
-              "it. On the preview, drag a photo, yourself in the corner or the caption to move it; the round handle "
-              "makes it bigger or smaller.",
+    "s2_say": "{b}Highlight any words{eb} to change that part of your video.",
     "punch": "Punch in",
     "slow_zoom": "Slow zoom",
     "sped_up": "Sped up",
@@ -140,7 +137,7 @@ WORDS = {
     "guides": "Phone guides",
     "guides_title": "Shows what Instagram covers on a reel",
     "cut_mode": "Play the cut version",
-    "move": "Move",
+    "move": "Zoom",
     "move_none": "None",
     "move_part": "on part of it",
     "sel_photo": "+ Add photos",
@@ -184,9 +181,13 @@ WORDS = {
     "photo_in": "1 new photo in, at the end.",
     "vp_head": "Add a video",
     "vp_for": "A video for “{words}”",
-    "vp_say": "Your videos come from this shoot's Footage folder. Pick one, find where it should start, and press "
-              "{b}Use from here{eb}. It plays without its sound, under what you're saying.",
-    "vp_use": "Use from here",
+    "vp_say": "Move your mouse across a video to flip through it. Click where you want it to start.",
+    "sel_clips": "+ Add clips", "tip_clips": "Show a clip you already made while you say these words. You'll hear your voice, not the clip.",
+    "cl_head": "Add a clip", "cl_for": "A clip for “{words}”", "cl_say": "The clips you've made from this shoot. Click one to watch it, and press Add to put it in.", "cl_add": "+ Add", "cl_video": "Pick from a video instead",
+    "cu_0": "Click where you want it to start.", "cu_1": "Now click where it should end. Or press Play, and press End here when it gets there.", "cu_2": "Drag the sides to change it, or slide it over. Then add it.",
+    "cu_c0": "Click to start here", "cu_c1": "Click to end here", "cu_play": "Play", "cu_stop": "Stop", "cu_end": "End here", "cu_over": "Start over", "cu_match": "Match my words", "cu_match_t": "Makes it exactly as long as the words you picked",
+    "cu_secs": "{s} seconds", "cu_words": "These words take {s} seconds: “{words}”", "cu_plays": "It plays while you say “{words}”", "cu_more": "That's all the room there is before the next photo or video, so the end won't show.", "cu_added": "✓ Added to your reel. It's in your clips too.", "cu_added1": "✓ Added to your reel.", "cu_k": "In your clips",
+    "vp_use": "Add to my reel",
     "vp_at": "Starts at {t}",
     "vp_wait": "{length} · getting it ready",
     "vp_none": "No videos in this shoot's Footage folder yet. Press {b}Open my Footage folder{eb}, drag your videos in, "
@@ -219,10 +220,9 @@ WORDS = {
     "zoom_out": "Zoom out",
     "zoom_tl": "Zoom the timeline",
     "zoom_in": "Zoom in",
-    "tl_hint": "Drag to scrub · drag a clip's end to fine-tune the cut, a split second at a time, and everything after it "
-               "moves along · a photo's ends only move the photo · spacebar plays",
-    "tl_hint_words": "Drag a clip's end to fine-tune the cut (sound and picture together) · a photo's ends only "
-                     "change which words it covers · Split cuts between two words",
+    "tl_hint": "Drag the orange line to move through your video · click a clip to change its speed or zoom · drag a "
+               "clip's end to make it longer or shorter · to zoom in on just a few words, highlight them in your script",
+    "tl_hint_words": "Drag a clip's end to make it longer or shorter · Split cuts it in two, between words",
     "tl_photo_title": "Drag either end to change which words this covers",
     "tl_photo_x": "Delete this photo",
     "tl_clip_title": "{words} · drag an end to fine-tune the cut (sound and picture together)",
@@ -239,12 +239,27 @@ WORDS = {
     "tl_as_was": "as it was",
     "edge_more": "{s} s more of your video, sound and picture",
     "edge_trimmed": "Trimmed {s} s, sound and picture",
-    "cut_clip": "Cut. Undo brings it back, or find it crossed out in your script.",
-    "legend_fixed": "Fixed word",
+    "cut_clip": "Cut. Undo brings it back, or open the orange note in your script.",
+    "legend_fixed": "Edited text",
     "legend_fix_hint": "Wrong word? Double-click it and type the right one.",
-    "sel_fix": "Fix the words",
-    "fix_ok": "Fix",
-    "fix_back": "Undo fix",
+    "sel_fix": "Edit text",
+    "sel_g_show": "Show", "sel_g_words": "Words", "sel_g_zoom": "Zoom",
+    "tip_none": "Point to a button to see what it does.",
+    "tip_photo": "Show photos while you say these words. Your voice keeps playing.",
+    "tip_video": "Show a video while you say these words. You'll hear your voice, not the video.",
+    "tip_cut": "Take these words out of your video. You can always bring them back.",
+    "tip_back": "Put the crossed out words back in your video.",
+    "tip_fix": "Fix a caption that's wrong. It changes the words on screen, not what you say.",
+    "tip_punch": "Jump in closer to you, all at once. Good for a line you want to stand out.",
+    "tip_zoom": "Move in closer to you slowly, while you say these words.",
+    "tip_nozoom": "Take the zoom off these words.",
+    "go_line": "Go to this line",
+    "cut_a_line": "1 line cut", "cut_lines": "{n} lines cut", "cut_word": "1 word cut", "cut_words": "{n} words cut",
+    "cut_show": "Click to see what was cut. Highlight any of it to bring it back.", "cut_hide": "Click to tuck this away",
+    "legend_head": "What the marks mean:",
+    "preview_hint": "Drag a photo, yourself or the captions to move them.",
+    "fix_ok": "Save",
+    "fix_back": "Undo edit",
     "fix_back_title": "Go back to what was heard",
     "fix_in_label": "The right words",
     "fix_cancel": "Cancel",
@@ -337,7 +352,7 @@ OUR_WORDS = {
                        ""),
     "delete_clips": ("🗑 Delete {n} clips", ""),
     "delete_title_many": ("Delete the clips you picked (or press Delete)", ""),
-    "cut_clips": ("Cut {n} clips. Undo brings them back, or find them crossed out in your script.", ""),
+    "cut_clips": ("Cut {n} clips. Undo brings them back, or open the orange note in your script.", ""),
     "zoom_joined": ("One slow zoom across {n} clips", ""),
     "zoom_some_joined": ("Slow zoom added. Clips side by side share one long zoom; the others each have their own.",
                          ""),
@@ -357,7 +372,10 @@ OUR_WORDS = {
 }
 OUR_WORDS["first_cut_say"] = (
     "The Assistant has already cut your script: the warm-up, filler, words said twice and restarts. What it cut is "
-    "crossed out in your script below. Highlight any of it and press Bring back.",
+    "tucked into the orange notes in your script below. Click one to see it, then highlight any words and press Bring back.",
+    "")
+OUR_WORDS["on_cut"] = (
+    "Those words are cut, so nothing would show there. Press Bring back first.",
     "")
 OUR_WORDS["finer_cut_say"] = (
     "Want a closer cut? Copy this into the chat and the Assistant goes through it like an editor:",
@@ -410,8 +428,7 @@ POINTS_WORDS = {
     "vc_none_say": "The one where you're talking to the camera. It's used where it is, nothing is copied.",
     "no_videos": "No talking video yet. Press Choose video.",
     "add_photos_title": "Opens a box where you choose more photos for this shoot",
-    "vp_say": "Your videos come from this post kit. Pick one, find where it should start, and press {b}Use from here{eb}. "
-              "It plays without its sound, under what you're saying.",
+    "vp_say": "Move your mouse across a video to flip through it. Click where you want it to start.",
     "vp_none": "No videos in this post kit yet. Press {b}Add videos{eb} and choose them. They're used where they are, nothing is copied.",
     "vp_open": "Add videos",
     "vp_refresh": "Look again",
@@ -799,6 +816,21 @@ def _get_page(handler, q):
             arrange.start_previews(kit)
     except (Exception, SystemExit) as e:
         arrange.log(f"talking page: the small copies couldn't be started ({e.__class__.__name__})")
+    try:
+        reel_page.share_once(kit)
+    except (Exception, SystemExit) as e:
+        arrange.log(f"talking page: the shoot's clips couldn't be put in one list ({e.__class__.__name__})")
+    if _one(q, "new") == "1" and not reel_page.is_vault_kit(kit) and not reel_page._standing(kit.name) and reel_page._may_write(handler):
+        try:
+            if TR.load(kit).get("video"):
+                TR.version_op(kit, {"op": "new"})
+        except (Exception, SystemExit) as e:
+            arrange.log(f"talking page: a new talking reel couldn't be started ({e.__class__.__name__})")
+        handler.send_response(303)
+        handler.send_header("Location", "/talking.html?kit=" + quote(kit.name))
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+        return
     use = _one(q, "use")
     if use and reel_page.is_vault_kit(kit) and not reel_page._may_write(handler):
         return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
@@ -1082,10 +1114,15 @@ def _step2(w):
     return (
         "<section class='step' id='editStep' hidden><h2><span class='num'>2</span>" + e(w["s2_h2"]) + "</h2>"
         "<p class='say'>" + rich(w["s2_say"]) + "</p>"
-        "<div class='legend'><span class='z-punch'>" + e(w["punch"]) + "</span><span class='z-zoom'>" + e(w["slow_zoom"]) + "</span>"
+        + first_time.block("This is where you watch your video and change anything you want.", [
+            ["Watch it.", "Press play, or click any word to go to that spot."],
+            ["Highlight the words you want to change.", "A menu pops up. You can add photos or a video there, cut the words, fix a caption or zoom in. To see what was cut, click an orange note."],
+            ["Click a photo to change it.", "Swap it, take it off, or pick where it goes on the screen. Drag its ends to keep it up longer or shorter."],
+            ["Make it in CapCut.", "When you like it, press the button at the bottom. It opens as a CapCut project you can keep editing."]],
+            "", ident="ftTalk", page="talking") +
+        "<div class='legend'><span class='lhead'>" + e(w["legend_head"]) + "</span><span class='z-punch'>" + e(w["punch"]) + "</span><span class='z-zoom'>" + e(w["slow_zoom"]) + "</span>"
         "<span class='fast'>" + e(w["sped_up"]) + "</span>"
-        "<span style='text-decoration:line-through;color:#a7a2a0;text-decoration-color:#d4643f'>" + e(w["cut"]) + "</span>"
-        "<span class='fixed'>" + e(w["legend_fixed"]) + "</span><span class='lfix'>" + e(w["legend_fix_hint"]) + "</span></div>"
+        "<span class='fixed'>" + e(w["legend_fixed"]) + "</span></div>"
         "<div class='edit'><div class='phone'>"
         "<div class='screen' id='screen' title='" + q(w["screen_title"]) + "'>"
         "<video id='vid' playsinline preload='auto'></video>"
@@ -1098,7 +1135,7 @@ def _step2(w):
         "<div class='volbar'><button id='volBtn' type='button'>" + _SPEAKER + "</button>"
         "<input type='range' id='volRange' min='0' max='100' step='5' value='100' autocomplete='off' title='" + q(w["vol_label"]) + "' aria-label='" + q(w["vol_label"]) + "'></div></div></div>"
         "<div class='controls'><label title='" + q(w["guides_title"]) + "'><input type='checkbox' id='guidesOn' autocomplete='off'> " + e(w["guides"]) + "</label>"
-        "<label><input type='checkbox' id='cutMode' checked autocomplete='off'> " + e(w["cut_mode"]) + "</label></div>"
+        "<label><input type='checkbox' id='cutMode' checked autocomplete='off'> " + e(w["cut_mode"]) + "</label></div><p class='phint'>" + e(w["preview_hint"]) + "</p>"
         "</div><div class='script' id='script'></div></div></section>")
 
 
@@ -1117,12 +1154,7 @@ def _floating(w):
     q = lambda s: e(s, quote=True)
     head = "<div style='display:flex;justify-content:space-between;align-items:center;gap:1rem'>"
     return (
-        "<div class='sel' id='selBar'><button id='selPhoto' type='button'>" + e(w["sel_photo"]) + "</button>"
-        "<button id='selVideo' type='button'>" + e(w["sel_video"]) + "</button><i></i>"
-        "<button id='selCut' type='button'>" + e(w["cut"]) + "</button><button id='selBack' type='button'>" + e(w["sel_back"]) + "</button><i></i>"
-        "<button id='selPunch' type='button'>" + e(w["punch"]) + "</button><button id='selZoom' type='button'>" + e(w["slow_zoom"]) + "</button>"
-        "<button id='selNoZoom' type='button'>" + e(w["sel_nozoom"]) + "</button><i></i>"
-        "<button id='selFix' type='button'>" + e(w["sel_fix"]) + "</button></div>"
+        "<div class='sel' id='selBar'><div class='sgs'>" + "<div class='sg'><small>" + e(w["sel_g_show"]) + "</small><div>" + "<button id='selPhoto' type='button' data-tip='" + q(w["tip_photo"]) + "'>" + e(w["sel_photo"]) + "</button>" + "<button id='selVideo' type='button' data-tip='" + q(w["tip_video"]) + "'>" + e(w["sel_video"]) + "</button>" + "<button id='selClips' type='button' hidden data-tip='" + q(w["tip_clips"]) + "'>" + e(w["sel_clips"]) + "</button>" + "</div></div>" + "<div class='sg'><small>" + e(w["sel_g_words"]) + "</small><div>" + "<button id='selCut' type='button' data-tip='" + q(w["tip_cut"]) + "'>" + e(w["cut"]) + "</button>" + "<button id='selBack' type='button' data-tip='" + q(w["tip_back"]) + "'>" + e(w["sel_back"]) + "</button>" + "<button id='selFix' type='button' data-tip='" + q(w["tip_fix"]) + "'>" + e(w["sel_fix"]) + "</button>" + "</div></div>" + "<div class='sg'><small>" + e(w["sel_g_zoom"]) + "</small><div>" + "<button id='selPunch' type='button' data-tip='" + q(w["tip_punch"]) + "'>" + e(w["punch"]) + "</button>" + "<button id='selZoom' type='button' data-tip='" + q(w["tip_zoom"]) + "'>" + e(w["slow_zoom"]) + "</button>" + "<button id='selNoZoom' type='button' data-tip='" + q(w["tip_nozoom"]) + "'>" + e(w["sel_nozoom"]) + "</button>" + "</div></div>" + "</div><p id='selTip'>" + e(w["tip_none"]) + "</p></div>"
         "<div class='fixbox' id='fixBox' hidden><input id='fixIn' type='text' maxlength='80' aria-label='" + q(w["fix_in_label"]) + "'>"
         "<button id='fixOk' type='button'>" + e(w["fix_ok"]) + "</button>"
         "<button class='fx' id='fixBack' type='button' hidden title='" + q(w["fix_back_title"]) + "'>" + e(w["fix_back"]) + "</button>"
@@ -1137,11 +1169,8 @@ def _floating(w):
         "<button class='btn main' id='pickUse' type='button' disabled>" + e(w["pick_use"]) + "</button></div></div></div>"
         "<div class='modal' id='vpick'><div class='sheet'>" + head +
         "<b id='vpHead'>" + e(w["vp_head"]) + "</b><button class='btn small' id='vpClose' type='button'>" + e(w["close"]) + "</button></div>"
-        "<p class='say sm' style='margin-top:.3rem'>" + rich(w["vp_say"]) + "</p><div class='vlist' id='vpList'></div>"
+        "<p class='say sm' style='margin-top:.3rem' id='vpSay'>" + rich(w["vp_say"]) + "</p><div class='cutter' id='vpCut' hidden></div><div class='vlist' id='vpList'></div>"
         "<div class='plib' id='vpLib' hidden><b class='plib-h'>" + e(w["lib_vh"]) + "</b><p class='say sm'>" + e(w["lib_vsay"]) + "</p><div class='plib-tools'><input type='search' id='vpQ' placeholder='" + q(w["lib_search"]) + "' aria-label='" + q(w["lib_search"]) + "'></div><div class='vlist' id='vpLibList'></div></div>"
-        "<div class='vplayer' id='vpPlayer' hidden><video id='vpVid' controls playsinline muted></video>"
-        "<div class='pickfoot'><span class='hintsm' id='vpAt'></span>"
-        "<button class='btn main' id='vpUse' type='button'>" + e(w["vp_use"]) + "</button></div></div>"
         "<div class='s1-row' style='margin-top:.7rem'><button class='btn small' id='vpOpen' type='button'>" + e(w["vp_open"]) + "</button>"
         "<button class='btn small' id='vpRefresh' type='button'>" + e(w["vp_refresh"]) + "</button></div></div></div>"
         "<div class='pmenu' id='pmenu'></div><div class='toast' id='toast' role='status'></div>")
@@ -1217,7 +1246,7 @@ def page_html(kit_name, idea=None):
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<title>" + e(doc_title) + "</title>"
-        "<style>" + look.head_css() + talking_css.css() + idea_css + "</style></head>"
+        "<style>" + look.head_css() + first_time.CSS + talking_css.css() + idea_css + "</style></head>"
         "<body data-kit='" + e(kit_name, quote=True) + "'" + (" data-single='1'" if single else "") + (" data-points='1'" if points else "") + ">"
         "<div class='wrap'>"
         "<div class='bar'><a class='homelink' id='back' style='display:none' href='/content/" + kq + "/Post%20kit.html'><span aria-hidden='true'>&larr;</span> "
@@ -1234,7 +1263,7 @@ def page_html(kit_name, idea=None):
         + _floating(w) + _dock(w) +
         "<script type='application/json' id='talkData'>" + _json_for_script(data) + "</script>"
         + ("<script src='/box.js'></script>" if single or points else "") +
-        "<script>" + reel_page.REELS_JS + "</script>"
+        first_time.script_tag() + "<script>" + reel_page.REELS_JS + "</script>"
         "<script>" + "\n".join(JS_PARTS) + "\n" + START_JS + (POINTS_JS if points else "") + "</script>"
         + _putday() + "</body></html>")
 

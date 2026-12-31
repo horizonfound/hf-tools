@@ -231,9 +231,13 @@ REPORT_PAGES = ("report.html", "report-card.html", "shoot-report.html")
 _QUEUE_SEEN, _QUEUE_LOCK, QUEUE_AGAIN = {}, threading.Lock(), 60.0
 
 
+def old_page(text, base=""):
+    if "name='report-look'" not in text or (not brand.EDITING_QUEUE and QUEUE_ROW.search(text) is not None):
+        return True
+    return bool(base) and "class='nv-links'" in text and f"href='{html.escape(base, quote=True)}/home'" not in text
+
+
 def queue_gone(studio):
-    if brand.EDITING_QUEUE:
-        return
     studio = Path(studio)
 
     def times():
@@ -246,19 +250,27 @@ def queue_gone(studio):
                 out.append(None)
         return out
 
+    def any_old(which, base):
+        return any(t and old_page((studio / name).read_text(encoding="utf-8"), base) for name, t in zip(REPORT_PAGES, which))
+
     with _QUEUE_LOCK:
         try:
-            now, seen = times(), _QUEUE_SEEN.get(str(studio))
+            import report_page
+            base = report_page.assistant_at()
+            now, seen = times() + [base], _QUEUE_SEEN.get(str(studio))
             if seen and seen[0] == now and (seen[1] is None or time.monotonic() - seen[1] < QUEUE_AGAIN):
                 return
             failed = None
-            if any(t and QUEUE_ROW.search((studio / name).read_text(encoding="utf-8")) for name, t in zip(REPORT_PAGES, now)):
+            if any_old(now, base):
                 try:
                     rebuild_report(studio, only_pages=True)
                 except (RuntimeError, OSError) as ex:
-                    sys.stderr.write(f"report not built again without the queue: {ex}\n")
+                    sys.stderr.write(f"report not drawn again: {ex}\n")
                     failed = time.monotonic()
-            _QUEUE_SEEN[str(studio)] = (times(), failed)
+                now = times() + [base]
+                if failed is None and any_old(now, base):
+                    failed = time.monotonic()
+            _QUEUE_SEEN[str(studio)] = (now, failed)
         except (OSError, ValueError) as ex:
             sys.stderr.write(f"report not looked at for the queue: {ex.__class__.__name__}: {ex}\n")
 

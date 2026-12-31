@@ -109,7 +109,8 @@ function zoomValue(z, t, span){
 }
 function speedOf(i){ var s = T.REC.speeds || []; for (var k = 0; k < s.length; k++) if (i >= s[k].a && i <= s[k].b) return s[k].v; return 1; }
 function wordsOf(a, b, max){
-  var t = (T.REC.words || []).slice(a, b + 1).map(function(w){ return w.w; }).join(' ').replace(/ '/g, "'");
+  var cs = cutSet(), all = (T.REC.words || []).slice(a, b + 1), on = all.filter(function(w, i){ return !cs.has(a + i); });
+  var t = (on.length ? on : all).map(function(w){ return w.w; }).join(' ').replace(/ '/g, "'");
   max = max || 60;
   return t.length > max ? t.slice(0, max) + '…' : t;
 }

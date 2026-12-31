@@ -125,7 +125,7 @@ When they ask what doesn't work on a PC (or "is there anything I'm missing?"), s
 
 > A few things don't work on a PC yet:
 > - Posting-day reminders don't reach your calendar by themselves. I make a calendar file for it, and you add it to your calendar yourself, and again after any change. Check that it has an alert.
-> - Saving a B-roll reel as a finished video. Saving a finished video isn't on a PC yet: it needs a part only a Mac has today. Make this one in CapCut works here, and your words go with it.
+> - Saving a B-roll reel as a finished video. Saving a finished video isn't on a PC yet: it needs a part only a Mac has today. Making it in CapCut works here, and your words go with it.
 > - Photo tags for search. On a PC, search finds your photos by shoot name and by what I wrote about them when I looked at that shoot. A Mac also looks at each photo by itself and tags what is in it; a PC can't yet.
 >
 > And you're one of the first to use me on a PC, so the rest is new here too, CapCut for Windows most of all. If anything looks off, tell me.

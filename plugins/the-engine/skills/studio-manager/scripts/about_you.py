@@ -205,7 +205,7 @@ HOME_CSS = """
 #ayCard:hover .sqbtn{background:#16161A}
 #ayPop{position:fixed;inset:0;background:rgba(22,22,26,.5);display:grid;place-items:center;padding:16px;z-index:200}
 #ayPop[hidden]{display:none}
-#ayPop .ayb{background:#EDEAE4;max-width:620px;width:100%;padding:clamp(22px,4vw,34px);box-shadow:0 30px 80px rgba(0,0,0,.35);max-height:calc(100vh - 32px);overflow:auto;color:#16161A;font:15px/1.55 "Helvetica Neue",Helvetica,Arial,sans-serif}
+#ayPop .ayb{background:#FAFAF6;max-width:620px;width:100%;padding:clamp(22px,4vw,34px);box-shadow:0 30px 80px rgba(0,0,0,.35);max-height:calc(100vh - 32px);overflow:auto;color:#16161A;font:15px/1.55 "Helvetica Neue",Helvetica,Arial,sans-serif}
 #ayPop .ayt{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#D9603A;font-weight:700;margin:0 0 14px}
 #ayPop h2{font:700 clamp(26px,3.6vw,36px)/1.12 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.01em;margin:0 0 12px}
 #ayPop h2 em{font-style:normal;color:#D9603A}
@@ -264,7 +264,7 @@ def home_popup(d=None):
 
 
 PAGE_CSS = """
-:root{--bg:#EDEAE4;--card:#F5F3EF;--white:#fff;--ink:#16161A;--ink2:#55545A;--coral:#D9603A;--line:#D8D3CA;--sans:"Helvetica Neue",Helvetica,Arial,sans-serif}
+:root{--bg:#FAFAF6;--card:#F3EEE4;--white:#fff;--ink:#16161A;--ink2:#55545A;--coral:#D9603A;--line:#D8D3CA;--sans:"Helvetica Neue",Helvetica,Arial,sans-serif}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans);-webkit-font-smoothing:antialiased}
 .wrap{max-width:760px;margin:0 auto;padding:22px clamp(16px,4vw,40px) 80px}

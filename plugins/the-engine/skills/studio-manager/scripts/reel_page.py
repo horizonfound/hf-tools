@@ -23,6 +23,8 @@ import record_file
 import arrange
 import kit as kit_mod
 import reels
+import first_time
+import reel_simple
 import brand
 import look
 import kit_ready
@@ -95,13 +97,13 @@ PREVIEW_WAIT = 3600
 MOMENT_WAIT = 2
 COMING_RECENT = 120
 MOMENT_STEP = 0.5
-MOMENT_MIN, MOMENT_MAX = 1.0, 15.0
-ADD_MIN, ADD_MAX = 1.0, 15.0
+MOMENT_MIN, MOMENT_MAX = 1.0, 3600.0
+ADD_MIN, ADD_MAX = 1.0, 3600.0
 ZOOM_OVER = 60.0
 ZOOM_WINDOW = 40.0
 TAP_PX = 4
 TRIM_PANEL = False
-MAX_CLIPS = 12
+MAX_CLIPS = 30
 PREVIEW_LIMIT = 30
 PREVIEW_WORK = "reel-preview"
 PREVIEW_AFTER_MS = 700
@@ -121,7 +123,7 @@ OS_STYLES = ("white", "black", "whitebox", "blackbox")
 OS_X = (0.12, 0.88)
 OS_Y = (0.05, 0.95)
 OS_SIZE = (0.5, 2.6)
-STYLE_MAX = {"first": 1, "reveal": 12, "backforth": 12, "bookends": 2, "broll": 12}
+STYLE_MAX = {"first": 1, "reveal": MAX_CLIPS, "backforth": MAX_CLIPS, "bookends": 2, "broll": MAX_CLIPS}
 FEELS = ("heartwarming", "nostalgic", "fun", "dreamy")
 UNDO_NOTE_MS = 10000
 KEY = re.compile(r"[0-9a-f]{12}")
@@ -140,7 +142,7 @@ GET_PATHS = ("/reel.html", "/reel-state", "/reel-font", "/reel-job", "/reel-song
              "/reel-strip", "/reel-moment-still", "/reel-song", "/reel-song-wave", "/reel-frame", "/reel-vault-clips", "/reel-vault-photos", "/reel-vault-still")
 POST_PATHS = ("/reel-save", "/reel-open", "/reel-make", "/reel-capcut", "/reel-moment", "/reel-version", "/reel-song-remove",
               "/reel-preview", "/reel-video", "/reel-song-bring", "/reel-song-trim", "/reel-song-list", "/reel-frame",
-              "/reel-showing")
+              "/reel-showing", "/reel-editing")
 
 WORDS = {
     "page_title": "Make my reel",
@@ -392,6 +394,7 @@ WORDS = {
     "plan_clips": "{n} clips",
     "plan_and": " and ",
     "plan_body": ", {secs} seconds, every cut on the beat",
+    "plan_body_own": ", {secs} seconds, every cut on the beat except the lengths you set,",
     "plan_tempo": " at about {bpm} beats a minute",
     "plan_top": ", starting the song at the top",
     "plan_in": ", starting the song {s} seconds in",
@@ -607,7 +610,9 @@ WATCH_WORDS = {
     "tx_move": "Drag the text to move it, and drag its corner to make it bigger or smaller. It changes all the text in this reel.",
     "tx_back": "Put it back", "tx_add": "+ Add text", "tx_del": "Delete text", "tx_undo": "↶ Undo", "tx_redo": "↷ Redo",
     "tx_lane": "TEXT", "tx_new": "your text", "tx_field": "Text",
-    "tx_hint": "Drag to scrub · drag a text box to move it, it lands on the photos under it · drag its ends to stretch it · text that overlaps drops to a row below · double-click or the space bar plays and pauses",
+    "fr_say": "Drag the photo to move it", "fr_in": "Zoom in", "fr_out": "Zoom out", "fr_fits": "All of this photo shows. Zoom in to move it.",
+    "tx_edge": "Drag to make it longer or shorter", "tx_onbeat": "on the beat",
+    "tx_hint": "Drag to scrub · drag the edge of a photo to make it longer or shorter · drag a text box to move it, it lands on the photos under it · drag its ends to stretch it · text that overlaps drops to a row below · double-click or the space bar plays and pauses",
     "tx_clip": "Clip", "tx_photo": "Photo",
 }
 
@@ -684,7 +689,7 @@ EDITOR_WORDS = {
     "ed_started_html": "Your clip starts here. Press play (or drag along the timeline), and press <b>End here</b> where you want it to stop.",
     "ed_sofar_html": "Your clip: <b>{secs} s</b> so far. Press <b>End here</b> where you want it to stop.",
     "ed_set_html": "Your clip: {a} to {b}, <b>{secs} s</b>. Drag its orange ends on the timeline to fine-tune it, then press <b>Add clip</b>.",
-    "ed_fifteen": "That's 15 seconds, the longest a clip can be. Drag its ends to change it, or press Add clip.",
+    "ed_fifteen": "That's the longest a clip can be. Drag its ends to change it, or press Add clip.",
     "ed_added": "✓ Added",
     "ed_added_html": "Added to your clips. <b>To make another</b>, drag the orange trim to a new moment (or drag its ends), then press <b>Add clip</b>. Or find a moment and press <b>Start here</b>.",
     "ed_end_after": "The end has to be at least a second after the start.",
@@ -787,7 +792,7 @@ OUR_WORDS = {
     "trim_pc": "On a PC, open it in the Photos app and choose Trim.",
     "trim_stuck": "This video can't be played here. You can still trim it with the timeline.",
     "trim_no_stills_pc": "The timeline has no pictures along it on this PC yet. The handles, the arrows and the times work the same.",
-    "trim_length": "A clip is 1 to 15 seconds long.",
+    "trim_length": "A clip is at least 1 second long.",
     "editor_no_stills_pc": "The timeline has no pictures along it on this PC yet. The trim, its ends and the times work the same.",
     "coming_small": "still copying in",
     "song_remove_soon": "Remove this song isn't finished yet, so nothing was moved. For now, drag the song out of the shoot's Music folder in Finder yourself.",
@@ -1071,6 +1076,16 @@ def _order_text(lst):
     return ",".join(f"{x['n']}{x.get('h') or ''}" for x in lst or [])
 
 
+def _pick_into_layout(layout, nums):
+    todo, out = ["p:%d" % n for n in nums], []
+    for x in layout:
+        if not (isinstance(x, str) and x.startswith("p:")):
+            out.append(x)
+        elif todo:
+            out.append(todo.pop(0))
+    return out + todo
+
+
 def to_assistant_pick(saved, order, earlier=None):
     order = [{"n": x["n"], "h": x.get("h") or ""} for x in order or [] if isinstance(x, dict) and type(x.get("n")) is int]
     if not order:
@@ -1083,6 +1098,8 @@ def to_assistant_pick(saved, order, earlier=None):
     saved["mine"] = False
     if not theirs:
         saved["picks"] = copy.deepcopy(order)
+    if isinstance(saved.get("layout"), list) and saved["layout"]:
+        saved["layout"] = _pick_into_layout(saved["layout"], [x["n"] for x in order])
     if saved != before:
         saved["updated"] = time.time()
         return True
@@ -1331,9 +1348,72 @@ def found_moments(rec):
     return out
 
 
+def _same_clip(a, b):
+    if a["id"] == b["id"]:
+        return True
+    if a["video"] != b["video"]:
+        return False
+    s, e = max(float(a["start"]), float(b["start"])), min(float(a["end"]), float(b["end"]))
+    return e - s >= (0.8 if "you" in (a.get("by"), b.get("by")) else 0.45) * max(float(a["end"]) - float(a["start"]), float(b["end"]) - float(b["start"]))
+
+
+def _hold_clips(d, have):
+    sv = d.get("saved") if isinstance(d.get("saved"), dict) else None
+    if sv is None or sv.get("footage") is not True:
+        return
+    style, sel = style_of(sv), sv.get("sel") if isinstance(sv.get("sel"), dict) else {}
+    if not isinstance(sel.get(style), list):
+        d["saved"] = dict(sv, sel=dict(sel, **{style: default_sel(style, have)}))
+
+
+def share_clips(rec, only=None, but=None):
+    all_ = []
+    for m in only if only is not None else [m for _vid, d in reels.each(rec, REEL_LIVE, REEL_FIRST) for m in moments_of(d)]:
+        if not any(_same_clip(m, x) for x in all_):
+            all_.append(m)
+    for vid, d in reels.each(rec, REEL_LIVE, REEL_FIRST):
+        if vid == but or not isinstance(d, dict):
+            continue
+        have = moments_of(d)
+        new = [copy.deepcopy(m) for m in all_ if not any(_same_clip(m, x) for x in have)]
+        if new:
+            _hold_clips(d, have)
+            d["moments"] = (d.get("moments") if isinstance(d.get("moments"), list) else []) + new
+    rec["clips_shared"] = 1
+
+
+def shares(kit):
+    return not is_vault_kit(kit) and not _standing(kit.name)
+
+
+def share_once(kit):
+    rec = load(kit)
+    if rec.get("clips_shared") or not shares(kit) or not any(moments_of(d) for _v, d in reels.each(rec, REEL_LIVE, REEL_FIRST)):
+        return
+    with arrange.locked(lock_path(kit)):
+        rec, rows, stamp = sync(kit)
+        if stamp and not rec.get("clips_shared") and readable(kit):
+            share_clips(rec)
+            save(kit, rec)
+
+
+def _uses(d, mid, by_default=True):
+    sv = d.get("saved") if isinstance(d.get("saved"), dict) else {}
+    sel = sv.get("sel") if isinstance(sv.get("sel"), dict) else {}
+    if any(isinstance(ids, list) and mid in ids for ids in sel.values()) or "c:" + mid in (sv.get("layout") if isinstance(sv.get("layout"), list) else []):
+        return True
+    return by_default and sv.get("footage") is True and mid in chosen_clips(sv, moments_of(d))
+
+
 def reel_fresh(rec):
     ms = []
-    for m in copy.deepcopy(found_moments(rec)):
+    if rec.get("clips_shared"):
+        all_ = []
+        for _vid, d in reels.each(rec, REEL_LIVE, REEL_FIRST):
+            all_ += [m for m in moments_of(d) if not any(_same_clip(m, x) for x in all_)]
+    else:
+        all_ = found_moments(rec)
+    for m in copy.deepcopy(all_):
         m["keep"] = True
         m.pop("set", None)
         ms.append(m)
@@ -1393,7 +1473,22 @@ def version_from_page(body):
             save(kit, rec)
         out = {"ok": True, "rev": int(rec.get("rev") or 0), "kind": reel_kind(rec.get("saved"))}
         out.update(reels.info(rec, REEL_FIRST))
+        out["versions"] = _showing(kit, out["versions"], out["current"])
     return 200, out
+
+
+def _showing(kit, versions, current):
+    try:
+        import kit_covers
+        gone = kit_covers.away(kit)["reel"]
+    except (Exception, SystemExit):
+        gone = set()
+    return [v for v in versions if v["id"] not in gone or v["id"] == current]
+
+
+def listed_reels(kit):
+    rec = load(kit)
+    return reels.listed(rec, REEL_FIRST), reels.current(rec, REEL_FIRST)
 
 
 OPEN_BROUGHT = True
@@ -1482,9 +1577,10 @@ def state(kit, reel=None):
         "job": job_for_page(kit),
         "moments": moments_for_page(kit, rec, on_sheet),
         "claude_bts": _bts_of(rec, on_sheet),
-        "versions": [dict(v, kind=kinds.get(v["id"])) for v in reels.listed(rec, REEL_FIRST)],
+        "versions": [dict(v, kind=kinds.get(v["id"])) for v in _showing(kit, reels.listed(rec, REEL_FIRST), reels.current(rec, REEL_FIRST))],
         "current": reels.current(rec, REEL_FIRST), "on_page": open_reel,
         "kind": reel_kind(saved),
+        "editing": reel_simple.editing(kit, reel or open_reel),
         "made": {k: bool(v) for k, v in made_projects(whole, rec_kit).items()},
         "queue": queue_for_page(kit, whole),
         **({"put_back": said} if said else {}),
@@ -3344,7 +3440,7 @@ def change_moments(body):
         if "reel" in body and not (isinstance(body["reel"], str) and reels.ID.fullmatch(body["reel"])):
             return _bad()
         return add_from(kit, [(body.get("from_kit"), body.get("from_id"))], page_reel=body.get("reel"), page=True)
-    allowed = {"add": {"video", "start", "seconds"}, "update": {"id", "start", "end"}, "remove": {"id"},
+    allowed = {"add": {"video", "start", "seconds", "last"}, "update": {"id", "start", "end"}, "remove": {"id"}, "name": {"id", "label"},
                "restore": {"id", "at"}}.get(do)
     if allowed is None or set(body) - {"kit", "do", "reel"} - allowed:
         return _bad()
@@ -3380,8 +3476,15 @@ def change_moments(body):
                 mid = "u%d-%s" % (mine_n % 10000, os.urandom(3).hex())
             m = {"id": mid, "video": v["name"], "start": round(start, 2), "end": round(end, 2),
                  "label": WORDS["your_pick_at"].replace("{t}", mmss(start)), "photo": None, "keep": True, "by": "you"}
-            ms.insert(sum(1 for x in ms if x.get("by") == "you"), m)
+            ms.insert(len(ms) if body.get("last") is True else sum(1 for x in ms if x.get("by") == "you"), m)
             still = (mid, v, (start + end) / 2)
+        elif do == "name":
+            m, label = next((x for x in ms if x["id"] == body["id"]), None), body.get("label")
+            if m is None:
+                return _bad(WORDS["moment_gone"])
+            if not isinstance(label, str) or not label.strip() or "\x00" in label:
+                return _bad()
+            m.update(label=" ".join(label.split())[:80], named=True)
         elif do == "remove":
             at = next((i for i, x in enumerate(ms) if x["id"] == body["id"]), None)
             if at is None:
@@ -3429,6 +3532,22 @@ def change_moments(body):
             if m.get("by") == "you" and m.get("named") is not True and (not str(m.get("label") or "").strip() or str(m.get("label")).startswith(PICK_AT)):
                 m["label"] = WORDS["your_pick_at"].replace("{t}", mmss(start))
         rec["moments"] = ms
+        if shares(kit):
+            cur, mid = reels.current(rec, REEL_FIRST), m["id"] if do == "add" else body["id"]
+            one = next((x for x in ms if x["id"] == mid), None)
+            if not rec.get("clips_shared") and do != "remove":
+                share_clips(rec)
+            elif do in ("add", "restore") and one:
+                share_clips(rec, [one], cur)
+            for vid, d in reels.each(rec, REEL_LIVE, REEL_FIRST):
+                if vid == cur or not isinstance(d.get("moments"), list):
+                    continue
+                if do == "name":
+                    for x in d["moments"]:
+                        if isinstance(x, dict) and x.get("id") == mid:
+                            x.update(label=one["label"], named=True)
+                elif do == "remove" and not _uses(d, mid):
+                    d["moments"] = [x for x in d["moments"] if not (isinstance(x, dict) and x.get("id") == mid)]
         rec["moments_at"] = time.time()
         _stamp_names(rec, rows, stamp)
         save(kit, rec)
@@ -3651,8 +3770,12 @@ def footage_for_page(kit, read_only=False):
     coming = []
     vids = list_videos(kit, coming, members=not read_only)
     if read_only:
+        try:
+            clips = moments_for_page(kit, load(kit), set(), vids) if shares(kit) else []
+        except (RecordUnreadable, OSError):
+            clips = []
         return {"ok": True, "folder": footage_dir(kit).is_dir() and footage_ok(kit), "videos": videos_for_page(kit, vids, coming),
-                "moments": [], "claude_bts": []}
+                "moments": clips, "claude_bts": []}
     with arrange.locked(lock_path(kit)):
         rec, rows, stamp = sync(kit)
     on_sheet = {x["n"] for x in rows}
@@ -3683,6 +3806,9 @@ def chosen_clips(saved, ms):
     style = style_of(saved)
     sel = saved.get("sel") if isinstance(saved.get("sel"), dict) else {}
     ids = sel.get(style) if isinstance(sel.get(style), list) else default_sel(style, ms)
+    if saved.get("inorder") is True:
+        have = {m["id"] for m in ms}
+        return [i for n, i in enumerate(ids) if i in have and i not in ids[:n]]
     return [m["id"] for m in ms if m["id"] in ids]
 
 
@@ -3690,14 +3816,56 @@ class NoFootage(Exception):
     pass
 
 
-def footage_order(kit, rec, style, clips, order, on_sheet, vids=None, kept=False):
+def layout_of(v, clips, nums):
+    if not isinstance(v, list) or not v:
+        return None
+    want = set(["c:" + str(c) for c in clips] + ["p:%d" % n for n in nums])
+    left = [x for x in v if isinstance(x, str) and x in want]
+    if set(left) != want or any(left.count(x) > (2 if x[0] == "c" else 1) for x in want):
+        return None
+    return left
+
+
+def _layout(v):
+    if v is None:
+        return None
+    if not isinstance(v, list) or len(v) > MAX_PICKS + 2 * MAX_CLIPS or any(v.count(x) > (2 if str(x)[:2] == "c:" else 1) for x in v):
+        raise Refused("layout")
+    for x in v:
+        if not isinstance(x, str) or not (re.fullmatch(r"p:[0-9]{1,5}", x) or (x.startswith("c:") and MOMENT_ID.fullmatch(x[2:]))):
+            raise Refused("layout")
+    return list(v)
+
+
+OWN_MOST, OWN_LEAST = 3600.0, 0.2
+
+
+def _lens(v):
+    if v is None:
+        return None
+    if not isinstance(v, dict) or len(v) > MAX_PICKS + MAX_CLIPS + 40:
+        raise Refused("lens")
+    out = {}
+    for k, x in v.items():
+        clip = isinstance(k, str) and k.startswith("c:") and MOMENT_ID.fullmatch(k[2:])
+        if not (clip or (isinstance(k, str) and re.fullmatch(r"p:[0-9]{1,5}", k))) or not isinstance(x, dict) or not x or set(x) - ({"d", "s"} if clip else {"d"}):
+            raise Refused("lens")
+        for name, lo, hi in (("d", OWN_LEAST, OWN_MOST), ("s", 0.0, 36000.0)):
+            n = x.get(name)
+            if name in x and (type(n) not in (int, float) or n != n or not lo - 1e-6 <= n <= hi):
+                raise Refused("lens")
+        out[k] = {n: round(float(x[n]), 3) for n in x}
+    return out
+
+
+def footage_order(kit, rec, style, clips, order, on_sheet, vids=None, kept=False, layout=None):
     small_ok = kept
     ms = moments_of(rec)
     if not ms:
         raise NoFootage(WORDS["no_moments"].replace("{_}", ""))
     if isinstance(clips, list):
-        want = set(clips)
-        kept = [m for m in ms if m["id"] in want]
+        by_id = {m["id"]: m for m in ms}
+        kept = [by_id[i] for n, i in enumerate(clips) if i in by_id and i not in clips[:n]]
     else:
         kept = [m for m in ms if m.get("keep", True) is not False] or ms
         if style in ("backforth", "reveal"):
@@ -3727,7 +3895,15 @@ def footage_order(kit, rec, style, clips, order, on_sheet, vids=None, kept=False
             raise NoFootage(WORDS["photo_not_here"].replace("{n}", str(n)))
         tokens.append("%d%s" % (n, mark))
 
-    if style == "first":
+    own = layout_of(layout, [m["id"] for m in kept], [n for n, _h in order])
+    if own:
+        by, mark = {m["id"]: m for m in kept}, dict(order)
+        for x in own:
+            if x.startswith("c:"):
+                clip(by[x[2:]])
+            else:
+                photo(int(x[2:]), mark[int(x[2:])])
+    elif style == "first":
         clip(kept[0])
         for n, h in order:
             photo(n, h)
@@ -3768,7 +3944,7 @@ def _sel(v):
         raise Refused("sel")
     out = {}
     for k, ids in v.items():
-        if (k not in STYLES and k != BROLL_STYLE) or not isinstance(ids, list) or len(ids) > 12:
+        if (k not in STYLES and k != BROLL_STYLE) or not isinstance(ids, list) or len(ids) > MAX_CLIPS:
             raise Refused("sel")
         if any(not isinstance(x, str) or not MOMENT_ID.fullmatch(x) for x in ids):
             raise Refused("sel")
@@ -3847,6 +4023,9 @@ SAVE_FIELDS = {
     "vault_ask": lambda v, kit, ons: _text(v, VAULT_ASK_MAX),
     "photo_ask": lambda v, kit, ons: _text(v, PHOTO_ASK_MAX),
     "kind": lambda v, kit, ons: v if v in KINDS else _no("kind"),
+    "layout": lambda v, kit, ons: _layout(v),
+    "lens": lambda v, kit, ons: _lens(v),
+    "inorder": lambda v, kit, ons: v if isinstance(v, bool) else _no("inorder"),
     "direct": lambda v, kit, ons: _text(v, DIRECT_MAX),
     "timing_ask": lambda v, kit, ons: _text(v, FEEDBACK_MAX),
     "likes_ask": lambda v, kit, ons: _text(v, FEEDBACK_MAX),
@@ -4071,6 +4250,7 @@ def _ask_from_page(body, kit, allowed):
     try:
         picks = _picks(body.get("picks"), on_sheet)
         variation, start = _mix(body.get("variation")), _song_start(body.get("song_start"))
+        layout, lens = _layout(body.get("layout")), _lens(body.get("lens"))
     except Refused:
         return _bad()
     if not picks and not broll:
@@ -4097,6 +4277,10 @@ def _ask_from_page(body, kit, allowed):
     which = {"reel": reels.current(page_rec, REEL_FIRST)} if reels.several(page_rec) else {}
     ask = {"picks": _picks_text(picks), "song": song, "vibe": vibe, "stamp": body.get("stamp"),
            "footage": style if footage else None, "clips": list(clips) if footage and clips is not None else None, **which}
+    if layout and footage and not broll:
+        ask["layout"] = layout
+    if lens:
+        ask["lens"] = lens
     if variation is not None:
         ask["variation"] = variation
     if start is not None:
@@ -4114,7 +4298,7 @@ def start_make(body):
     if kit is None:
         return _bad(CANT_FIND, 404)
     got = _ask_from_page(body, kit, {"kit", "stamp", "picks", "song", "vibe", "test", "footage", "style", "clips", "reel",
-                                     "variation", "song_start"})
+                                     "variation", "song_start", "layout", "lens"})
     if not isinstance(got[0], dict):
         return got
     ask, page_rec = got
@@ -4151,7 +4335,7 @@ def her_plan_line(p):
     clips, photos = int(p.get("clips") or 0), int(p.get("photos") or 0)
     what = (fill(w["plan_clip" if clips == 1 else "plan_clips"], n=clips) + w["plan_and"] if clips else "")
     what += fill(w["one_photo" if photos == 1 else "photos"], n=photos)
-    line = w["plan_start"] + what + fill(w["plan_body"], secs=f"{float(p.get('length') or 0):.1f}")
+    line = w["plan_start"] + what + fill(w["plan_body_own" if p.get("own") else "plan_body"], secs=f"{float(p.get('length') or 0):.1f}")
     if p.get("song"):
         f = float(p.get("song_from") or 0)
         line += fill(w["plan_tempo"], bpm=round(float(p.get("tempo") or 0)))
@@ -4348,7 +4532,7 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
         order = [(int(x.rstrip("+-")), x[-1] if x[-1] in "+-" else "") for x in picks.split(",") if x]
         try:
             tokens, clip_list = footage_order(kit, page_rec, style, ask.get("clips"), order, {x["n"] for x in rows},
-                                              kept=preview and work.name == PREVIEW_WORK)
+                                              kept=preview and work.name == PREVIEW_WORK, layout=ask.get("layout"))
         except NoFootage as e:
             return {"state": "problem", "problem": str(e)}
         arrange.write_whole(work / "clips.json", {"clips": clip_list})
@@ -4364,6 +4548,13 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
            "--variation", str(variation), "--name", ask.get("name") or project_name(kit), "--status", str(status)]
     if preview:
         cmd += ["--work", str(work)]
+    if isinstance(ask.get("lens"), dict) and ask["lens"]:
+        lens = {k: x for k, x in ask["lens"].items() if k.startswith("p:")}
+        for i, c in enumerate(clip_list or [], 1):
+            if "c:" + str(c.get("moment")) in ask["lens"]:
+                lens["c:%d" % i] = ask["lens"]["c:" + str(c.get("moment"))]
+        arrange.write_whole(work / "lens.json", lens)
+        cmd += ["--lens", str(work / "lens.json")]
     if beats:
         arrange.write_whole(work / "beats.json", beats)
         cmd += ["--beats", str(work / "beats.json")]
@@ -4434,7 +4625,7 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
     words = _her_lines(r_out, dry, st.get("plan"), known)
     if preview:
         return {"state": "done", "words": words, "pieces": _preview_pieces(st.get("pieces"), clip_list),
-                "length": (st.get("plan") or {}).get("length"), "variation": variation,
+                "length": (st.get("plan") or {}).get("length"), "variation": variation, "beats": (st.get("plan") or {}).get("beats") or [],
                 "song": ({"id": ask.get("song") or "", "from": st["song"].get("from"), "length": st["song"].get("length")}
                          if isinstance(st.get("song"), dict) else None),
                 "clip_list": clip_list, "song_file": song, "song_name": song_name}
@@ -4591,7 +4782,7 @@ def reels_ok(kit):
 
 
 def video_stem(kit, rec):
-    short = short_name(kit.name)
+    short = short_name(look.kit_shown(kit.name))
     if reels.several(rec):
         stem = VIDEO_WORDS["file_reel"].replace("{short}", short).replace("{reel}", reels.name_of(rec, reels.current(rec, REEL_FIRST), REEL_FIRST))
     else:
@@ -4646,7 +4837,7 @@ def save_video_from_page(body):
     if "vibe" not in body:
         body["vibe"] = saved0.get("vibe") if saved0.get("vibe") in VIBES else default_vibe()
     got = _ask_from_page(dict(body, footage=True, style=BROLL_STYLE), kit,
-                         {"kit", "stamp", "picks", "song", "vibe", "footage", "style", "clips", "reel", "variation", "song_start"})
+                         {"kit", "stamp", "picks", "song", "vibe", "footage", "style", "clips", "reel", "variation", "song_start", "lens"})
     if not isinstance(got[0], dict):
         return got
     ask, page_rec = got
@@ -4890,7 +5081,7 @@ def preview_from_page(body):
     if kit is None:
         return _bad(CANT_FIND, 404)
     got = _ask_from_page(body, kit, {"kit", "stamp", "picks", "song", "vibe", "footage", "style", "clips", "reel",
-                                     "variation", "song_start"})
+                                     "variation", "song_start", "layout", "lens"})
     if not isinstance(got[0], dict):
         return got
     ask, _page_rec = got
@@ -4907,7 +5098,7 @@ def preview_from_page(body):
     if res.get("state") != "done":
         return 200, {"ok": False, "problem": res.get("problem") or WATCH_WORDS["pv_cant"], "short_song": bool(res.get("short_song"))}
     return 200, {"ok": True, "pieces": res["pieces"], "length": res["length"], "song": res["song"], "words": res["words"],
-                 "variation": res["variation"]}
+                 "variation": res["variation"], "beats": res.get("beats") or []}
 
 
 _JOB_WRITE = threading.Lock()
@@ -5115,6 +5306,10 @@ def _get_page(handler, q):
             open_brought(kit)
         except (Exception, SystemExit) as e:
             arrange.log(f"reel page: the brought reel couldn't be opened ({e.__class__.__name__}: {str(e)[:120]})")
+    try:
+        share_once(kit)
+    except (Exception, SystemExit) as e:
+        arrange.log(f"reel page: the shoot's clips couldn't be put in one list ({e.__class__.__name__}: {str(e)[:120]})")
     st = state(kit)
     if st is None:
         return arrange._send_page(handler, arrange_page.plain_page(kit_ready.words(kit, start=False)))
@@ -5143,7 +5338,10 @@ def _get_page(handler, q):
                     return arrange._send_page(handler, arrange_page.plain_page(str((out or {}).get("words") or CANT_FIND)))
             return _see_other(handler, kind_address(kit.name, kinds_w[want] or (asked if asked in KINDS else "photos")))
     if asked not in KINDS:
-        return arrange._send_page(handler, _for_points(kit, chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare, use=use)))
+        page = chooser_html(kit.name, st["short"], st["kit_page"], in_vault, single=bare, use=use)
+        if _one(q, "new") == "1" and not in_vault and not standing:
+            page = re.sub(r"(<a class='kind' id='\w+' href='[^']+)'", r"\1&amp;new=1'", page)
+        return arrange._send_page(handler, _for_points(kit, page))
     open_kind = st.get("kind")
     if asked not in USE_KINDS:
         use = ""
@@ -5153,6 +5351,11 @@ def _get_page(handler, q):
         why = use_clip_words(kit, use)
         if why:
             return arrange._send_page(handler, arrange_page.plain_page(why))
+    if _one(q, "new") == "1" and not in_vault and _may_write(handler):
+        code, out = version_from_page({"op": "new", "kind": asked, "kit": kit.name})
+        if code != 200:
+            arrange.log(f"reel page: a new reel couldn't be started ({str((out or {}).get('words'))[:120]})")
+        return _see_other(handler, kind_address(kit.name, asked))
     if use or (open_kind and open_kind != asked):
         if not _may_write(handler):
             return arrange._send_page(handler, arrange_page.plain_page(CANT_FIND))
@@ -5620,12 +5823,13 @@ def handle_post(handler, path, query):
         body = _json_body(handler, path)
         if body is None:
             return
-        if path in ("/reel-version", "/reel-song-remove", "/reel-song-bring", "/reel-song-trim", "/reel-song-list", "/reel-frame", "/reel-showing") and _cross_site(handler):
+        if path in ("/reel-version", "/reel-song-remove", "/reel-song-bring", "/reel-song-trim", "/reel-song-list", "/reel-frame", "/reel-showing", "/reel-editing") and _cross_site(handler):
             return arrange._send_json(handler, {"ok": False, "words": NOT_UNDERSTOOD}, 403)
         route = {"/reel-save": save_from_page, "/reel-make": start_make, "/reel-open": open_music,
                  "/reel-capcut": open_capcut_for_page, "/reel-moment": change_moments,
                  "/reel-version": version_route, "/reel-song-remove": remove_song, "/reel-song-bring": bring_song, "/reel-song-trim": trim_song, "/reel-song-list": song_list_route, "/reel-frame": frame_route,
                  "/reel-preview": preview_from_page, "/reel-video": save_video_from_page,
+                 "/reel-editing": reel_simple.from_page,
                  "/reel-showing": note_showing}.get(path)
         if route is None:
             return arrange._send_json(handler, {"ok": False, "words": NOT_YET}, 404)
@@ -6766,6 +6970,10 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
             "previewAfter": PREVIEW_AFTER_MS, "pvUndo": PV_UNDO, "partMin": PART_MIN, "partShare": PART_SHARE, "partEnd": PART_END,
             "osX": list(OS_X), "osY": list(OS_Y), "osSize": list(OS_SIZE), "vibes": list(VIBES),
             "photosAway": bool(away)}
+    simple = reel_simple.on(kind, vault or single, pc_footage())
+    if simple:
+        w.update(reel_simple.WORDS)
+        data["words"] = dict(w, **{k: v for k, v in OUR_WORDS.items() if k not in reel_simple.WORDS})
     steps = "".join(fn(w, i, kind) for i, fn in enumerate((fn for _, fn in SECTIONS if fn), 1))
     if not away and not vault:
         steps = _once(steps, "<span class='tools-say' id='addPhotosSay'>" + e(w["add_photos_say"]) + "</span>",
@@ -6799,8 +7007,11 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
             if steps.count(say1) == 1:
                 steps = steps.replace(say1, idea_hint + say1, 1)
     back_href, back_words = _back(kit_name, kit_page, w)
+    if simple:
+        steps = reel_simple.wrap(steps, w, kind)
+        idea_css += first_time.CSS
     css = look.head_css() + idea_css + STYLE + REELS_CSS + PICK_CSS + SELECT_CSS + (TRIM_CSS if TRIM_PANEL else "") + OUR_CSS + V27_CSS + EDITOR_CSS + WATCH_CSS + TEXT_CSS \
-        + (VAULT_CSS + VAULT_PHOTOS_CSS + _away()[0] if vault else "")
+        + (VAULT_CSS + VAULT_PHOTOS_CSS + _away()[0] if vault else "") + (reel_simple.CSS if simple else "")
     head = _head(w, title, e(w["lede_vault"] if vault else w["lede_" + kind]), back_href, back_words, kit_name, css, w["all_reels"], kind)
     if TRIM_PANEL:
         head = head.replace("<div class='wrap'>", trim_panel(w) + "<div class='wrap'>", 1)
@@ -6815,11 +7026,12 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
         "<button class='btn main' id='makeBtn' type='button'>" + e(w["make"]) + "</button></div></div>"
         "<div class='lb' id='lb'><img id='lbimg' alt=''><span class='lbsay' id='lbsay' aria-live='polite'></span></div>"
         "<script type='application/json' id='reelData'>" + _json_for_script(data) + "</script>"
+        + (("<script>" + reel_simple.LAYOUT_JS + "</script>" + first_time.script_tag()) if simple else "") +
         "<script src='/box.js'></script>"
         "<script>" + DRAG_JS + "</script><script>" + MODEL_JS + "</script><script>" + REELS_JS + "</script><script>" + CORE_JS + "</script>"
         "<script>" + (vault_order_js() if vault else ORDER_JS) + "</script><script>" + PHOTOS_JS + "</script><script>" + SONG_JS + "</script><script>" + VIBE_JS + "</script>"
         "<script>" + foot_js + "</script>" + ("<script>" + VAULT_JS + "</script><script>" + _away()[1] + "</script><script>" + VAULT_PHOTOS_JS + "</script>" if vault else "") + ("<script>" + TRIM_JS + "</script>" if TRIM_PANEL else "")
-        + "<script>" + DIRECT_JS + "</script><script>" + MAKE_JS + "</script><script>" + WATCH_JS + "</script><script>" + TEXT_JS + "</script><script>" + FEEDBACK_JS + "</script><script>" + QUEUE_JS + "</script><script>" + START_JS + "</script>"
+        + "<script>" + DIRECT_JS + "</script><script>" + MAKE_JS + "</script><script>" + WATCH_JS + "</script><script>" + TEXT_JS + "</script>" + ("<script>" + reel_simple.PAGE_JS + "</script>" if simple else "") + "<script>" + FEEDBACK_JS + "</script><script>" + QUEUE_JS + "</script><script>" + START_JS + "</script>"
         + _putday()
         + "</body></html>")
 
@@ -7654,6 +7866,7 @@ ORDER_JS = r"""
       }
       var u = R.photoUrl(p, size);
       if (img.getAttribute('src') !== u) img.setAttribute('src', u);
+      if (FRAMES[p.n]) framed(img, FRAMES[p.n]);
       if (wait) wait.remove();
     } else if (!wait) {
       wait = document.createElement('span'); wait.className = 'wait';
@@ -7695,7 +7908,7 @@ ORDER_JS = r"""
       R.post('/reel-frame', body).then(function(res){
         var j = res.j || {};
         if (!j.ok) { $('frSay').textContent = j.words || W.didnt_work; return; }
-        close(); if (R.pvAgain) R.pvAgain();
+        if (j.frame) R.framed(body.n, j.frame); close(); if (R.pvAgain) R.pvAgain();
       }).catch(function(){ $('frSay').textContent = W.no_server_short; });
     }
     $('frDone').onclick = function(){ send({kit: R.kit, n: FR.n, x: FR.x, y: FR.y, zoom: FR.zoom}); };
@@ -7712,6 +7925,10 @@ ORDER_JS = r"""
       $('frSay').textContent = j.frame.by === 'auto' ? W.frame_on_faces : j.frame.by === 'you' ? W.frame_yours : '';
     }).catch(function(){});
   }
+  var FRAMES = {};
+  function framed(img, f){ var pos = f ? (f.x * 100).toFixed(2) + '% ' + (f.y * 100).toFixed(2) + '%' : ''; img.style.objectPosition = img.style.transformOrigin = pos; img.style.transform = f && f.zoom > 1 ? 'scale(' + f.zoom + ')' : ''; }
+  R.framed = function(n, f){ if (f) FRAMES[n] = {x: f.x == null ? 0.5 : +f.x, y: f.y == null ? 0.5 : +f.y, zoom: +f.zoom || 1};
+    document.querySelectorAll('.tile[data-n="' + n + '"] .ph img, .pick[data-n="' + n + '"] img').forEach(function(im){ framed(im, FRAMES[n]); }); };
   function renderReel(){
     reelEl.innerHTML = '';
     reel.forEach(function(r, i){
@@ -7798,6 +8015,7 @@ ORDER_JS = r"""
     R.renumber(); followClaude();
   }
   R.setFootage = setFootage;
+  R.putOrder = function(list){ reel = M.copy(list); setMode(true); refresh(); };
   R.setClaudeBts = function(list){
     var b = known(list);
     if (JSON.stringify(b) === JSON.stringify(claudeBts)) return;
@@ -8277,7 +8495,7 @@ FOOTAGE_JS = r"""
 (function(){
   'use strict';
   var R = window.Reel, W = R.words, $ = R.$, esc = R.esc, fill = R.fill, D = R.data;
-  var footage = null, style = 'first', sel = {}, ask = '', feel = '', moments = [], vids = [], short = '', vsig = null;
+  var inorder = false, footage = null, style = 'first', sel = {}, ask = '', feel = '', moments = [], vids = [], short = '', vsig = null;
   var STYLE_PICK = {first: {max: D.styleMax.first, say: W.pick_first}, reveal: {max: D.styleMax.reveal, say: W.pick_reveal},
     backforth: {max: D.styleMax.backforth, say: W.pick_backforth}, bookends: {max: D.styleMax.bookends, say: W.pick_bookends},
     broll: {max: D.styleMax.broll, say: W.pick_broll}};
@@ -8309,6 +8527,11 @@ FOOTAGE_JS = r"""
   };
 
   function pasteLine(){
+    if (W.sim_broll_line && R.kind === 'broll') {
+      var rn = R.reels ? R.reels.name() : '';
+      $('pasteWords').textContent = fill(W.sim_broll_line, {short: short}) + (rn ? fill(W.direct_reel, {name: rn}) : '') + (ask || feel ? W.sim_broll_note : ''); R.directLine = pasteLine;
+      return;
+    }
     var nm = (R.data.single && R.reels) ? R.reels.name() : '';
     $('pasteWords').textContent = fill(W.paste_for, {short: short}) + (nm ? fill(W.direct_reel, {name: nm}) : '') + (ask || feel ? W.paste_notes : '');
   }
@@ -8427,6 +8650,7 @@ FOOTAGE_JS = r"""
   }
   function chosen(){
     var ids = Array.isArray(sel[style]) ? sel[style] : defaultSel(style);
+    if (inorder) return ids.filter(function(x, i){ return ids.indexOf(x) === i && moments.some(function(m){ return m.id === x; }); });
     return moments.filter(function(m){ return ids.indexOf(m.id) >= 0; }).map(function(m){ return m.id; });
   }
   R.chosen = chosen;
@@ -8695,7 +8919,9 @@ FOOTAGE_JS = r"""
       var fresh = newest(sent);
       if (fresh) { mine(); moments = merge(r.moments); }
       var added = fresh ? moments.filter(function(m){ return !before[m.id]; })[0] : null;
-      if (added && style !== 'reveal') {
+      if (added && W.sim_set) {
+        if (chosen().length < D.styleMax.broll) { sel[style] = chosen().filter(function(x){ return x !== added.id; }).concat(added.id); inorder = true; }
+      } else if (added && style !== 'reveal') {
         var ids = chosen(), max = (STYLE_PICK[style] || STYLE_PICK.first).max;
         sel[style] = max === 1 ? [added.id] : [added.id].concat(ids.filter(function(x){ return x !== added.id; })).slice(0, max);
       }
@@ -8707,7 +8933,21 @@ FOOTAGE_JS = r"""
   R.clips = {video: function(key){ return vids.filter(function(x){ return x.key === key; })[0] || null; },
     videoUrl: videoUrl, stripUrl: stripUrl, mmss: mmss, stop: function(){ vidEl.pause(); },
     change: function(m, change){ changeMoment(m, change); },
-    fresh: function(fn){ waiting.push(fn); loadFootage(); }};
+    fresh: function(fn){ waiting.push(fn); loadFootage(); },
+    most: D.styleMax.broll, least: 1, longest: MAXC,
+    name: function(id, label){ var sent = performance.now(); return R.post('/reel-moment', {kit: R.kit, do: 'name', id: id, label: label}).then(function(res){ var r = res.j || {}; if (r.ok) takeMoments(r.moments, sent); return !!r.ok; }).catch(function(){ return false; }); },
+    remove: function(id){ var sent = performance.now(), at = moments.map(function(x){ return x.id; }).indexOf(id); return R.post('/reel-moment', {kit: R.kit, do: 'remove', id: id}).then(function(res){ var r = res.j || {}; if (!r.ok) return null; takeMoments(r.moments, sent);
+      return function(){ var s2 = performance.now(); return R.post('/reel-moment', {kit: R.kit, do: 'restore', id: id, at: Math.max(0, at)}).then(function(q){ if (q.j && q.j.ok) takeMoments(q.j.moments, s2); }).catch(function(){}); }; }).catch(function(){ return null; }); },
+    add: function(key, start, secs){
+      var before = {}, sent = performance.now(); moments.forEach(function(m){ before[m.id] = true; });
+      return R.post('/reel-moment', {kit: R.kit, do: 'add', video: key, start: Math.round(start * 100) / 100, seconds: Math.round(secs * 100) / 100}).then(function(res){
+        var r = res.j || {}; if (!r.ok) return {words: r.words || W.didnt_work};
+        if (newest(sent)) { mine(); moments = merge(r.moments); }
+        var a = moments.filter(function(m){ return !before[m.id]; })[0];
+        if (!a) a = moments.filter(function(m){ return m.key === key && Math.abs(m.start - start) < 0.06 && Math.abs(m.end - m.start - secs) < 0.06; })[0];
+        renderMoments(); summary(); return a ? {id: a.id} : {words: W.didnt_work};
+      }).catch(function(){ return {words: W.no_server_short}; });
+    }};
   R.editor = function(){ return {key: ED.v ? ED.v.key : null, w0: ED.w0, w1: ED.w1, inT: ED.inT, outT: ED.outT, added: ED.added, edit: ED.edit, zoom: ED.zoom, drag: ED.drag ? ED.drag.mode : null, t: edT()}; };
 
   var waiting = [];
@@ -8718,7 +8958,7 @@ FOOTAGE_JS = r"""
       if (!f || !f.ok) { waiting = []; return; }
       vids = f.videos || [];
       var s = JSON.stringify(vids.map(function(v){ return [v.key, v.name, v.preview, (v.strip || []).length, v.words]; }));
-      if (s !== vsig) { vsig = s; renderVideos(); }
+      if (s !== vsig) { vsig = s; renderVideos(); told.forEach(function(fn){ fn(); }); }
       R.setClaudeBts(f.claude_bts || []);
       fromServer(f.moments, asked);
       var w = waiting; waiting = []; w.forEach(function(fn){ fn(); });
@@ -8732,6 +8972,14 @@ FOOTAGE_JS = r"""
     renderMoments();
   }
   document.querySelectorAll('#styles .opt').forEach(function(b){ b.onclick = function(){ style = b.dataset.style; renderStyles(); R.save(); summary(); }; });
+  var told = [];
+  R.clipsNow = {chosen: function(){ return chosen().slice(); }, all: function(){ return moments.slice(); }, videos: function(){ return vids.slice(); },
+    max: function(){ return (STYLE_PICK[style] || STYLE_PICK.first).max; }, go: edGoId, on: function(fn){ told.push(fn); },
+    put: function(st, ids){ inorder = true; for (var k in sel) if (k !== st && !Array.isArray(sel[k])) delete sel[k]; style = st; sel[st] = ids.slice(); renderStyles(); R.save(); summary(); },
+    style: function(st){ var was = chosen(); if (!Array.isArray(sel[st]) && was.length) sel[st] = was.slice(0, (STYLE_PICK[st] || STYLE_PICK.first).max); R.setStyle(st); },
+    snap: function(){ return JSON.stringify({sel: sel, style: style, inorder: inorder}); },
+    restore: function(t){ var o = JSON.parse(t); sel = o.sel; style = o.style; inorder = o.inorder; renderStyles(); R.save(); summary(); }};
+  function edGoId(id){ var m = moments.filter(function(x){ return x.id === id; })[0]; if (m) edGo(m); }
   R.style = function(){ return style; };
   R.setStyle = function(st){ if (D.styles.indexOf(st) < 0) return; style = st; renderStyles(); R.save(); summary(); };
 
@@ -8747,13 +8995,14 @@ FOOTAGE_JS = r"""
   R.makeExtra = function(){ return {footage: footage === true, style: style, clips: chosen()}; };
 
   R.part({
-    fields: function(){ return {footage: footage, style: style, sel: sel, ask: ask, feel: feel}; },
+    fields: function(){ var f = {footage: footage, style: style, sel: sel, ask: ask, feel: feel}; if (inorder) f.inorder = true; return f; },
     adopt: function(st, first){
       short = st.short;
       var sv = st.saved || {};
       footage = R.kind === 'photos' ? false : true;
       style = R.kind === 'broll' ? 'broll' : D.styles.indexOf(sv.style) >= 0 ? sv.style : 'first';
       sel = (sv.sel && typeof sv.sel === 'object' && !Array.isArray(sv.sel)) ? sv.sel : {};
+      inorder = sv.inorder === true;
       ask = typeof sv.ask === 'string' ? sv.ask : ''; feel = typeof sv.feel === 'string' ? sv.feel : '';
       if (first || document.activeElement !== $('askIn')) $('askIn').value = ask;
       if (first || document.activeElement !== $('feelOwn')) feelOwnOpen = false;
@@ -9005,7 +9254,7 @@ WATCH_JS = r"""
       var j = res.j || {};
       if (!j.ok) { pvStop(); PV.plan = null; empty(j.problem || j.words || W.pv_cant); $('pvWords').textContent = ''; return; }
       var wasPlaying = PV.playing; pvStop();
-      PV.plan = j; PV.seen = true; $('pvEmpty').hidden = true;
+      PV.plan = j; PV.seen = true; $('pvEmpty').hidden = true; R.framesOf(j);
       var at = R.txPlan ? (R.txPlan(j) || 0) : 0;
       words(j);
       j.pieces.forEach(function(p){ if (p.kind === 'photo' && byN[p.n]) { var im = new Image(); im.src = photoSrc(p.n); } });
@@ -9044,7 +9293,8 @@ WATCH_JS = r"""
     if (p.kind === 'clip' && p.key) {
       setClip(p.key);
       v.muted = !!R.song(); v.classList.toggle('fit', p.fill === false);
-      try { v.currentTime = p.src || 0; } catch (e) {}
+      try { v.currentTime = (p.src || 0) + (PV.off || 0); } catch (e) {}
+      PV.off = 0;
       if (PV.playing) v.play().catch(function(){});
       v.hidden = false; img.hidden = true; pvImg2().hidden = true;
     } else {
@@ -9062,7 +9312,7 @@ WATCH_JS = r"""
   function pvTick(){
     if (!PV.playing || !PV.plan) return;
     var t = PV.clock(), L = PV.plan.length || 0;
-    if (t >= L) { pvStop(); pvShow(0, true); $('pvProg').style.width = '0'; return; }
+    if (t >= L) { pvStop(); if (R.txHome) R.txHome(); pvShow(0, true); $('pvProg').style.width = '0'; return; }
     pvShow(pvPiece(t));
     if (R.txTime) R.txTime(t);
     $('pvProg').style.width = Math.min(100, t / L * 100) + '%';
@@ -9073,8 +9323,10 @@ WATCH_JS = r"""
     var a = $('pvAudio'), pl = PV.plan, song = R.song();
     PV.playing = true; PV.cur = -1; $('pvPlay').classList.add('playing'); $('pvPlay').innerHTML = '&#10074;&#10074;';
     $('pvKnob').hidden = true;
+    var at = R.playAt ? R.playAt() : 0; if (!(at > 0 && at < (pl.length || 0) - 0.15)) at = 0;
+    PV.off = at ? Math.max(0, at - pl.pieces[pvPiece(at)].start) : 0;
     var go = function(){
-      a.currentTime = pl.song.from; a.volume = 1;
+      a.currentTime = pl.song.from + at; a.volume = 1;
       a.play().catch(function(){});
       PV.clock = function(){ return a.currentTime - pl.song.from; };
       PV.raf = requestAnimationFrame(pvTick);
@@ -9087,7 +9339,7 @@ WATCH_JS = r"""
         a.addEventListener('loadedmetadata', once, {once: true}); setTimeout(once, 4000);
       } else go();
     } else {
-      var t0 = performance.now(); PV.clock = function(){ return (performance.now() - t0) / 1000; };
+      var t0 = performance.now() - at * 1000; PV.clock = function(){ return (performance.now() - t0) / 1000; };
       PV.raf = requestAnimationFrame(pvTick);
     }
   }
@@ -9100,8 +9352,13 @@ WATCH_JS = r"""
     if (R.txStop) R.txStop();
   }
   $('pvPlay').onclick = function(){ if (PV.playing) pvStop(); else pvPlay(); };
+  var seekTo = null;
+  function pvFrame(key, t){ var v = $('pvVid'); setClip(key); v.pause(); v.hidden = false; $('pvImg').hidden = true; pvImg2().hidden = true; if (v.seeking) { seekTo = t; return; } seekTo = null; try { v.currentTime = t; } catch (e) {} }
+  $('pvVid').addEventListener('seeked', function(){ if (seekTo != null) { var t = seekTo; seekTo = null; try { $('pvVid').currentTime = t; } catch (e) {} } });
   R.pv = {playing: function(){ return PV.playing; }, play: pvPlay, stop: pvStop, plan: function(){ return PV.plan; },
-          show: function(i){ if (PV.plan) pvShow(i, true); }, photoSrc: photoSrc};
+          show: function(i){ if (PV.plan) pvShow(i, true); }, photoSrc: photoSrc, frame: pvFrame,
+          showAt: function(t){ if (!PV.plan) return; var i = pvPiece(t); PV.off = Math.max(0, t - PV.plan.pieces[i].start); pvShow(i, true); PV.off = 0; }, put: function(j){ PV.plan = j; }};
+  R.framesOf = function(j){ if (R.framed) (j && j.pieces || []).forEach(function(p){ if (p.kind === 'photo' && p.frame) R.framed(p.n, p.frame); }); };
   var PVH = {back: [], fwd: []};
   function now(){ return {variation: PV.variation, songStart: PV.songStart, startOf: PV.startOf, vibe: R.vibe(), style: R.style ? R.style() : null, song: R.song()}; }
   function record(){ PVH.back.push(now()); if (PVH.back.length > D.pvUndo) PVH.back.shift(); PVH.fwd = []; histUi(); }
@@ -9231,6 +9488,7 @@ WATCH_JS = r"""
       vidSay('<span class="spin"></span> ' + esc(W.os_saving));
       var body = {kit: R.kit, stamp: st.stamp, song: R.song(), clips: R.chosen(), variation: PV.variation, onscreen: onscreen};
       if (startNow() != null) body.song_start = PV.songStart;
+      var ln = R.makeExtra ? R.makeExtra().lens : null; if (ln) body.lens = ln;
       R.flush().then(function(){ return R.post('/reel-video', R.withReel(body)); }).then(function(res){
         var j = res.j || {};
         if (j.already && j.job && j.job.state === 'done') { vidDone(j.job, j.already); return; }
@@ -9311,6 +9569,13 @@ TEXT_CSS = r"""
 .txdock .pc.cl{background:#FCE6DD;box-shadow:rgba(212,100,63,.35) 0 0 0 1px inset;color:#1F2430}
 .txdock .pc img{height:34px;width:34px;object-fit:cover;border-radius:4px;flex:none}
 .txdock .pc.pick{outline:2px solid #D4643F}
+.txdock .pc .eh{position:absolute;top:0;bottom:0;width:10px;cursor:ew-resize;z-index:3;touch-action:none;text-decoration:none}.txdock .pc .eh.l{left:0}.txdock .pc .eh.r{right:0}
+.txdock .pc .eh::after{content:"";position:absolute;top:22%;bottom:22%;left:3px;width:4px;border-radius:2px;background:#fff;box-shadow:0 0 0 1px rgba(31,36,48,.45);opacity:0;transition:opacity .12s}
+.txdock .pc:hover .eh::after,.txdock .pc.pick .eh::after,.txdock .pc.sizing .eh::after{opacity:1}.txdock .pc.sizing{z-index:7}
+.frpill{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:6px;background:rgba(20,22,30,.72);color:#fff;border-radius:999px;padding:5px 6px 5px 12px;font-size:12px;font-weight:600;white-space:nowrap;max-width:94%}.frpill[hidden]{display:none}.frpill span{pointer-events:none;overflow:hidden;text-overflow:ellipsis}
+.frpill button{width:26px;height:26px;flex:none;border-radius:50%;border:0;background:rgba(255,255,255,.2);color:#fff;font:600 16px/1 inherit;font-family:inherit;cursor:pointer;padding:0 0 2px}.frpill button:hover{background:rgba(255,255,255,.38)}
+.canmove #pvImg,.canmove #pvImg2{cursor:grab;touch-action:none}.moving,.moving *{cursor:grabbing!important}.moving .pvplay{opacity:0}.frpill.look{animation:frlook .5s 3}@keyframes frlook{50%{background:#D9603A}}
+.txbub{position:fixed;z-index:210;transform:translate(-50%,-100%);background:#1F2430;color:#fff;font:600 13px/1 inherit;font-family:inherit;border-radius:8px;padding:7px 10px;pointer-events:none;white-space:nowrap}
 .txdock .head{position:absolute;top:0;bottom:0;width:2px;background:#D4643F;z-index:8;pointer-events:none}
 .txdock .head::before{content:"";position:absolute;top:0;left:-5px;width:12px;height:12px;border-radius:50%;background:#D4643F}
 .txdock .hint{font-size:12px;color:#646B78;margin-top:5px}
@@ -9323,14 +9588,58 @@ TEXT_JS = r"""
   var W = R.words, $ = R.$, esc = R.esc;
   var TX = {lines: [], x: 0.5, y: 0.16, size: 1, font: 'clean'};
   var past = [], future = [], sel = -1, picked = -1, PX = 118, plan = null, keys = [], starts = [], tot = 0, cur = 0, showing = -1;
-  var snap = function(){ return JSON.stringify(TX); };
+  var LEN = {}, hadLen = false, marks0 = null, moms0 = null;
+  var FRS = {};
+  var snap = function(){ return JSON.stringify(R.txMin ? TX : {tx: TX, ln: LEN, fr: FRS}); };
+  function unsnap(s){ s = JSON.parse(s); if (s.tx) { TX = s.tx; putLens(s.ln); Object.keys(FRS).forEach(function(n){ var f = (s.fr || {})[n]; if (f && JSON.stringify(f) !== JSON.stringify(FRS[n])) setFrame(+n, f); }); } else TX = s; }
+  function putLens(o){ LEN = JSON.parse(JSON.stringify(o || {})); if (Object.keys(LEN).length) hadLen = true; marks0 = moms0 = null; }
+  function setLen(k, o){ var x = Object.assign({}, LEN[k], o); Object.keys(x).forEach(function(n){ if (x[n] == null) delete x[n]; else x[n] = Math.round(x[n] * 1000) / 1000; }); if (Object.keys(x).length) { LEN[k] = x; hadLen = true; } else delete LEN[k]; }
+  function lensNow(){
+    var m = {}, c = {}; (R.order ? R.order() : []).forEach(function(p){ m['p:' + p.n] = p.h || ''; }); (R.clipsNow ? R.clipsNow.all() : []).forEach(function(x){ c['c:' + x.id] = x.start + '-' + x.end; });
+    [[m, marks0], [c, moms0]].forEach(function(w){ if (w[1]) for (var k in w[0]) if (k in w[1] && w[1][k] !== w[0][k]) delete LEN[k]; });
+    marks0 = Object.assign({}, marks0, m); moms0 = Object.assign({}, moms0, c); return LEN;
+  }
+  function relen(){
+    if (!plan) return; var t = 0, ps = plan.pieces.map(function(p, i){ var o = LEN[keys[i]] || {}, x = Object.assign({}, p, {start: t}); if (o.d) x.dur = o.d; if (o.s != null) x.src = o.s; t += x.dur; return x; });
+    var j = Object.assign({}, plan, {pieces: ps, length: t}); R.pv.put(j); R.pv.show(R.txPlan(j) || 0);
+  }
+  var frPill = document.createElement('div'), frSent = Promise.resolve(); frPill.className = 'frpill'; frPill.hidden = true;
+  frPill.innerHTML = '<span></span><button type="button" data-z="-1">−</button><button type="button" data-z="1">+</button>';
+  frPill.children[1].title = W.fr_out; frPill.children[1].setAttribute('aria-label', W.fr_out); frPill.children[2].title = W.fr_in; frPill.children[2].setAttribute('aria-label', W.fr_in);
+  function frPiece(){ var p = plan && plan.pieces[showing]; return p && p.kind === 'photo' && p.fill !== false && !R.pv.playing() ? p : null; }
+  function frImg(){ var a = $('pvImg'), b = $('pvImg2'); return !a.hidden ? a : b && !b.hidden ? b : null; }
+  function frOf(p){ var f = p.frame || {}; return {x: f.x == null ? 0.5 : +f.x, y: f.y == null ? 0.5 : +f.y, zoom: +f.zoom || 1}; }
+  function frRoom(f){ var im = frImg(), w = phone.clientWidth, h = phone.clientHeight; if (!im || !im.naturalWidth) return [0, 0]; var c = Math.max(w / im.naturalWidth, h / im.naturalHeight) * f.zoom; return [im.naturalWidth * c - w, im.naturalHeight * c - h]; }
+  function frPaint(f){ var im = frImg(); if (!im) return; var pos = (f.x * 100).toFixed(2) + '% ' + (f.y * 100).toFixed(2) + '%'; im.style.objectPosition = im.style.transformOrigin = pos; im.style.transform = f.zoom > 1 ? 'scale(' + f.zoom + ')' : ''; }
+  function frShow(){ var p = frPiece(); frPill.hidden = !p; if (!p) return; var r = frRoom(frOf(p)); frPill.firstChild.textContent = r[0] < 1 && r[1] < 1 && frImg() && frImg().naturalWidth ? W.fr_fits : W.fr_say; phone.classList.toggle('canmove', r[0] >= 1 || r[1] >= 1); }
+  function setFrame(n, f){
+    f = {x: Math.round(f.x * 1e4) / 1e4, y: Math.round(f.y * 1e4) / 1e4, zoom: Math.round(f.zoom * 1e3) / 1e3}; FRS[n] = f; if (R.framed) R.framed(n, f);
+    if (plan) { plan.pieces.forEach(function(p){ if (p.kind === 'photo' && p.n === n) p.frame = f; }); var p = plan.pieces[showing]; if (p && p.kind === 'photo' && p.n === n) frPaint(f); draw(); }
+    frSent = frSent.then(function(){ return R.post('/reel-frame', {kit: R.kit, n: n, x: f.x, y: f.y, zoom: f.zoom}); }).then(function(){ if (FRS[n] === f && R.pvAgain) R.pvAgain(); }).catch(function(){ frPill.firstChild.textContent = W.no_server_short || ''; });
+  }
+  function frKeep(p, was, f){ if (JSON.stringify(was) === JSON.stringify(f)) return; FRS[p.n] = was; var before = snap(); setFrame(p.n, f); if (R.frDid) R.frDid(function(){ setFrame(p.n, was); }); else changed(before); frShow(); }
+  frPill.onclick = function(e){ var z = +(e.target.dataset || {}).z, p = frPiece(); if (!z || !p) return; var was = frOf(p), f = frOf(p); f.zoom = Math.max(1, Math.min(2.5, was.zoom + z * 0.15)); frKeep(p, was, f); };
+  function frDown(ev){
+    var p = frPiece(); if (!p || ev.button || ev.target.closest('.txw,.txknob,.frpill,#pvText,#pvKnob')) return;
+    var x = ev.clientX, y = ev.clientY, x0 = x, y0 = y, was = frOf(p), f = frOf(p), on = false, done = false; if (ev.target.tagName === 'IMG') ev.preventDefault();
+    function go(m){ if (m.buttons === 0) { up(m); return; } if (!on) { if (Math.abs(m.clientX - x0) + Math.abs(m.clientY - y0) < 4) return; on = true; phone.classList.add('moving'); }
+      var r = frRoom(f); if (r[0] > 0.5) f.x = Math.max(0, Math.min(1, f.x - (m.clientX - x) / r[0])); if (r[1] > 0.5) f.y = Math.max(0, Math.min(1, f.y - (m.clientY - y) / r[1])); x = m.clientX; y = m.clientY; frPaint(f); }
+    function up(e){ if (done) return; done = true; removeEventListener('pointermove', go); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); phone.classList.remove('moving'); if (!on) return;
+      var eat = function(c){ c.stopPropagation(); c.preventDefault(); }; addEventListener('click', eat, true); setTimeout(function(){ removeEventListener('click', eat, true); }, 0);
+      if (e.type === 'pointercancel') frPaint(was); else frKeep(p, was, f); }
+    addEventListener('pointermove', go); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  }
+  R.lens = {of: function(k){ return LEN[k] || {}; }, set: setLen, all: function(){ return JSON.parse(JSON.stringify(LEN)); }, put: putLens, draw: relen,
+            only: function(ks){ Object.keys(LEN).forEach(function(k){ if (ks.indexOf(k) < 0) delete LEN[k]; }); }};
+  var extra0 = R.makeExtra; R.makeExtra = function(){ var o = extra0 ? extra0() : {}, l = lensNow(); if (Object.keys(l).length) o.lens = JSON.parse(JSON.stringify(l)); return o; };
   function kept(){ return {lines: TX.lines.filter(function(l){ return /\S/.test(l.t || '') && typeof l.from === 'string' && !!l.from; }), x: TX.x, y: TX.y, size: TX.size, font: TX.font}; }
   function taken(t){ return {lines: (t.lines || []).map(function(l){ return {t: l.t, from: l.from, to: l.to || l.from, r: l.r || 0}; }), x: +t.x || 0.5, y: +t.y || 0.16, size: +t.size || 1, font: t.font || 'clean'}; }
   var MOST = 40;
   function changed(before){ if (before !== snap()) { past.push(before); future.length = 0; } after(); R.save(); }
   function after(){ $('txUndo').disabled = !past.length; $('txRedo').disabled = !future.length; $('txFont').value = TX.font; draw(); showAt(cur); }
   function room(){ $('txAdd').disabled = TX.lines.length >= MOST; }
-  var phone = $('pvPhone');
+  var phone = $('pvPhone'); phone.appendChild(frPill); phone.addEventListener('pointerdown', frDown); phone.addEventListener('dragstart', function(e){ e.preventDefault(); }); phone.addEventListener('load', function(){ frShow(); }, true);
+  R.frPoint = function(){ phone.scrollIntoView({behavior: 'smooth', block: 'center'}); frPill.classList.remove('look'); void frPill.offsetWidth; frPill.classList.add('look'); };
   var guide = document.createElement('div'); guide.className = 'txguide'; phone.appendChild(guide);
   var w = document.createElement('div'); w.className = 'txw lk-clean'; w.title = W.tx_move; phone.appendChild(w);
   var knob = document.createElement('i'); knob.className = 'txknob'; phone.appendChild(knob);
@@ -9355,19 +9664,27 @@ TEXT_JS = r"""
     + '<div class="hint">' + esc(W.tx_hint) + '</div></div>';
   document.body.appendChild(dock);
   function placeDock(){
+    if (dock.classList.contains('siminline')) { document.body.style.paddingBottom = ''; return; }
     var b = 0; document.querySelectorAll('body > *').forEach(function(e){ if (e === dock) return; var cs = getComputedStyle(e); if (cs.position === 'fixed') { var r = e.getBoundingClientRect(); if (r.bottom >= innerHeight - 2 && r.height < 140 && r.width > innerWidth / 2) b = Math.max(b, r.height); } });
     dock.style.bottom = b + 'px';
     document.body.style.paddingBottom = dock.classList.contains('on') ? (dock.offsetHeight + b + 24) + 'px' : '';
   }
   var watch = $('watch');
   if (watch && 'IntersectionObserver' in window) new IntersectionObserver(function(es){ es.forEach(function(e){ dock.classList.toggle('on', e.isIntersecting && !!plan); placeDock(); }); }, {threshold: .15}).observe(watch);
-  var fmt = function(t){ var m = Math.floor(t / 60), s2 = t - m * 60; return m + ':' + (s2 < 10 ? '0' : '') + s2.toFixed(1); };
+  var fmt = function(t){ t = Math.round(t * 10) / 10; var m = Math.floor(t / 60), s2 = t - m * 60; return m + ':' + (s2 < 10 ? '0' : '') + s2.toFixed(1); };
   function keyOf(p){ return p.kind === 'photo' ? 'p:' + p.n : 'c:' + (p.id || ''); }
   function idx(k){ return keys.indexOf(k); }
   function span(l){ var a = idx(l.from), b = idx(l.to); if (a < 0) return null; if (b < 0) b = a; return a <= b ? [a, b] : [b, a]; }
-  function pieceAtX(x){ var t = (x - 10) / PX; for (var i = starts.length - 1; i >= 0; i--) if (t >= starts[i]) return i; return 0; }
-  function nearStart(x){ var k = 0, d = 1e9; starts.forEach(function(st, j){ var e = Math.abs(10 + st * PX - x); if (e < d) { d = e; k = j; } }); return k; }
-  function nearEnd(x){ var k = 0, d = 1e9; starts.forEach(function(st, j){ var e = Math.abs(10 + (st + plan.pieces[j].dur) * PX - x); if (e < d) { d = e; k = j; } }); return k; }
+  var xs = [], ws = [], wide = 0;
+  function lay(){ var x = 0; xs = []; ws = []; if (R.txMin) plan.pieces.forEach(function(p){ var g = R.txMin + p.dur * PX; xs.push(x); ws.push(g); x += g; }); wide = R.txMin ? x : tot * PX; }
+  function pieceAtT(t){ for (var i = starts.length - 1; i >= 0; i--) if (t >= starts[i]) return i; return 0; }
+  function X(t){ if (!R.txMin || !xs.length) return 10 + t * PX; var i = pieceAtT(t); return 10 + xs[i] + Math.min(1, (t - starts[i]) / (plan.pieces[i].dur || 1)) * ws[i]; }
+  function T(x){ if (!R.txMin || !xs.length) return (x - 10) / PX; x -= 10; for (var i = xs.length - 1; i > 0; i--) if (x >= xs[i]) break; return starts[i] + Math.max(0, Math.min(1, (x - xs[i]) / ws[i])) * plan.pieces[i].dur; }
+  function L0(i){ return R.txMin ? 10 + xs[i] : 10 + starts[i] * PX; }
+  function R0(i){ return R.txMin ? 10 + xs[i] + ws[i] : 10 + (starts[i] + plan.pieces[i].dur) * PX; }
+  function pieceAtX(x){ var t = T(x); for (var i = starts.length - 1; i >= 0; i--) if (t >= starts[i]) return i; return 0; }
+  function nearStart(x){ var k = 0, d = 1e9; starts.forEach(function(st, j){ var e = Math.abs(L0(j) - x); if (e < d) { d = e; k = j; } }); return k; }
+  function nearEnd(x){ var k = 0, d = 1e9; starts.forEach(function(st, j){ var e = Math.abs(R0(j) - x); if (e < d) { d = e; k = j; } }); return k; }
   function fits(a, b, r, skip){ return TX.lines.every(function(l){ if (l === skip || l.r !== r) return true; var s2 = span(l); return !s2 || s2[1] < a || s2[0] > b; }); }
   function freeRow(a, b, skip){ var r = 0; while (!fits(a, b, r, skip)) r++; return r; }
   function closeRows(){ var used = []; TX.lines.forEach(function(l){ if (used.indexOf(l.r) < 0) used.push(l.r); }); used.sort(function(p, q){ return p - q; }); TX.lines.forEach(function(l){ l.r = used.indexOf(l.r); }); }
@@ -9375,28 +9692,60 @@ TEXT_JS = r"""
   function draw(){
     if (!plan) return;
     if (inHand) { drawLater = true; return; }
-    var Wd = tot * PX;
+    lay(); var Wd = wide, lastX = -99;
     $('txInner').style.width = (Wd + 20) + 'px';
-    var r = '', st = PX < 70 ? 1 : 0.5; for (var t = 0; t <= tot + 0.001; t += st) r += '<span style="left:' + (10 + t * PX) + 'px">' + fmt(t).replace(/\.0$/, '') + '</span>';
+    var r = '', st = PX < 22 ? 5 : PX < 44 ? 2 : PX < 96 ? 1 : 0.5; for (var t = 0; t <= tot + 0.001; t += st) if (!R.txMin || (X(t) - lastX >= 52 && (lastX = X(t)))) r += '<span style="left:' + X(t) + 'px">' + fmt(t).replace(/\.0$/, '') + '</span>';
     $('txRuler').innerHTML = r;
     $('txPcs').innerHTML = plan.pieces.map(function(p, i){ var clip = p.kind !== 'photo';
-      return '<div class="pc ' + (clip ? 'cl' : 'ph') + (picked === i ? ' pick' : '') + '" data-i="' + i + '" style="left:' + (10 + starts[i] * PX) + 'px;width:' + Math.max(8, p.dur * PX - 3) + 'px">'
-        + (clip ? '' : '<img src="' + esc(R.pv.photoSrc(p.n)) + '" alt="" draggable="false">') + '<span>' + esc(clip ? '▶ ' + W.tx_clip : W.tx_photo + ' ' + (i + 1)) + '</span></div>'; }).join('');
+      return '<div class="pc ' + (clip ? 'cl' : 'ph') + (picked === i ? ' pick' : '') + '" data-i="' + i + '" style="left:' + L0(i) + 'px;width:' + Math.max(8, R0(i) - L0(i) - 3) + 'px">'
+        + (clip ? (R.clipLook && p.id ? '<img src="' + esc(R.clipLook(p.id).src) + '" alt="" draggable="false">' : '') : '<img src="' + esc(R.pv.photoSrc(p.n)) + '" alt="" draggable="false">') + '<span>' + esc(clip ? (R.clipLook && p.id ? R.clipLook(p.id).name : '▶ ' + W.tx_clip) : W.tx_photo + ' ' + (i + 1)) + '</span>' + (R0(i) - L0(i) >= 42 ? '<u class="eh l"></u>' : '') + (R0(i) - L0(i) >= 20 ? '<u class="eh r"></u>' : '') + '</div>'; }).join('');
+    $('txPcs').querySelectorAll('.eh').forEach(function(h){ h.title = W.tx_edge; h.addEventListener('pointerdown', function(ev){ if (ev.button) return; edge(ev, +h.parentNode.dataset.i, h.classList.contains('l') ? 'l' : 'r'); }); });
     var rows = 1; TX.lines.forEach(function(l){ rows = Math.max(rows, l.r + 1); });
     var h = '';
     for (var rr = 0; rr < rows; rr++) {
       h += '<div class="trow">';
       TX.lines.forEach(function(l, i){ if (l.r !== rr) return; var s2 = span(l); if (!s2) return;
-        h += '<div class="tb' + (i === sel ? ' sel' : '') + '" data-i="' + i + '" style="left:' + (10 + starts[s2[0]] * PX) + 'px;width:' + ((starts[s2[1]] + plan.pieces[s2[1]].dur - starts[s2[0]]) * PX - 3) + 'px"><span class="h l"></span>' + esc(l.t) + '<span class="h r"></span></div>'; });
+        h += '<div class="tb' + (i === sel ? ' sel' : '') + '" data-i="' + i + '" style="left:' + L0(s2[0]) + 'px;width:' + (R0(s2[1]) - L0(s2[0]) - 3) + 'px"><span class="h l"></span>' + esc(l.t) + '<span class="h r"></span></div>'; });
       h += '</div>';
     }
     $('txRows').innerHTML = h;
-    $('txPcs').querySelectorAll('.pc').forEach(function(e){ e.addEventListener('click', function(ev){ ev.stopPropagation(); if (Date.now() - skipClick < 600) return; picked = +e.dataset.i; R.pv.stop(); R.pv.show(picked); seek(starts[picked] + 0.01); draw(); }); });
+    $('txPcs').querySelectorAll('.pc').forEach(function(e){ e.addEventListener('click', function(ev){ ev.stopPropagation(); if (Date.now() - skipClick < 600) return; picked = +e.dataset.i; R.pv.stop();
+      if (R.playAt) { var ct = starts[picked] + 0.01; if (ev.detail) ct = Math.max(ct, Math.min(starts[picked] + plan.pieces[picked].dur - 0.05, T(ev.clientX - $('txInner').getBoundingClientRect().left))); R.pv.showAt(ct); seek(ct); draw(); return; }
+      R.pv.show(picked); seek(starts[picked] + 0.01); draw(); }); });
     $('txRows').querySelectorAll('.tb').forEach(function(e){ e.addEventListener('pointerdown', function(ev){ grab(ev, +e.dataset.i, ev.target.classList.contains('l') ? 'l' : ev.target.classList.contains('r') ? 'r' : 'move'); }); });
+    if (R.txDrawn) R.txDrawn(plan, PX, starts, picked);
     $('txTf').classList.toggle('on', sel >= 0 && !!TX.lines[sel]);
     if (sel >= 0 && TX.lines[sel] && document.activeElement !== $('txIn')) $('txIn').value = TX.lines[sel].t;
-    $('txHead').style.left = (10 + cur * PX) + 'px';
+    $('txHead').style.left = X(cur) + 'px';
     room();
+  }
+  function edge(ev, i, side){
+    ev.preventDefault(); ev.stopPropagation();
+    var p = plan.pieces[i], k = keys[i], clip = p.kind !== 'photo', d0 = p.dur, s0 = p.src || 0, x0 = ev.clientX, on = false, done = false, d = d0, s = s0;
+    var el = $('txPcs').querySelector('.pc[data-i="' + i + '"]'), left0 = parseFloat(el.style.left), w0 = parseFloat(el.style.width), rest = [], bub = null;
+    var vl = clip && R.clipsNow ? (R.clipsNow.videos().filter(function(v){ return v.key === p.key; })[0] || {}).length || 1e9 : 1e9;
+    var most = (clip ? (side === 'r' ? vl - s0 : d0 + s0) : 15); if (plan.song && plan.song.length) most = Math.min(most, Math.max(d0, d0 + plan.song.length - plan.song.from - tot));
+    function go(m){
+      if (m.buttons === 0) { up(m); return; }
+      var dx = m.clientX - x0;
+      if (!on) { if (Math.abs(dx) < 3) return; on = true; inHand = true; drawLater = false; R.pv.stop(); R.pv.show(i); picked = i; rest = [].filter.call($('txPcs').children, function(e){ return e.dataset.i != null && +e.dataset.i > i || /plusend/.test(e.className); }); $('txPcs').querySelectorAll('.addln,.addtag').forEach(function(e){ e.style.display = 'none'; }); el.classList.add('sizing'); bub = document.createElement('div'); bub.className = 'txbub'; document.body.appendChild(bub); }
+      d = Math.max(0.2, Math.min(most, d0 + (side === 'r' ? dx : -dx) / PX));
+      var beat = (plan.beats || []).filter(function(b){ return Math.abs(b - p.start - d) < 0.06 && b - p.start >= 0.2 && b - p.start <= most; })[0]; if (beat != null) d = beat - p.start;
+      s = side === 'l' ? Math.max(0, s0 + d0 - d) : s0;
+      var w = Math.max(10, w0 + (d - d0) * PX); el.style.width = w + 'px'; if (side === 'l') el.style.left = (left0 + w0 - w) + 'px'; else rest.forEach(function(e){ e.style.transform = 'translateX(' + (w - w0) + 'px)'; });
+      if (clip) R.pv.frame(p.key, side === 'l' ? s : Math.max(s, s + d - 0.05));
+      var r = el.getBoundingClientRect(); bub.textContent = d.toFixed(1) + ' s' + (beat != null ? ' · ' + W.tx_onbeat : ''); bub.style.left = (side === 'l' ? r.left : r.right) + 'px'; bub.style.top = (r.top - 8) + 'px';
+    }
+    function up(e){
+      if (done) return; done = true; removeEventListener('pointermove', go); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      if (!on) return; inHand = false; drawLater = false; bub.remove();
+      var eat = function(c){ c.stopPropagation(); c.preventDefault(); }; addEventListener('click', eat, true); setTimeout(function(){ removeEventListener('click', eat, true); }, 0);
+      if (e.type === 'pointercancel' || Math.abs(d - d0) < 0.03) { draw(); return; }
+      var before = snap(); if (R.txWill) R.txWill();
+      setLen(k, side === 'l' && clip ? {d: d, s: s} : {d: d}); relen();
+      if (R.txDid) R.txDid(k); else changed(before);
+    }
+    addEventListener('pointermove', go); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   }
   function grab(ev, i, how){
     ev.preventDefault(); ev.stopPropagation();
@@ -9419,7 +9768,7 @@ TEXT_JS = r"""
       else if (how === 'l') { var nl = Math.min(left0 + w0 - 20, left0 + dx); el.style.left = nl + 'px'; el.style.width = (w0 - (nl - left0)) + 'px';
         var a2 = Math.min(nearStart(nl), s0[1]); tgt = {a: a2, b: s0[1], r: freeRow(a2, s0[1], L)}; }
       else { el.style.width = Math.max(20, w0 + dx) + 'px'; var b2 = Math.max(nearEnd(left0 + w0 + dx), s0[0]); tgt = {a: s0[0], b: b2, r: freeRow(s0[0], b2, L)}; }
-      ghost.style.left = (10 + starts[tgt.a] * PX) + 'px'; ghost.style.width = ((starts[tgt.b] + plan.pieces[tgt.b].dur - starts[tgt.a]) * PX - 3) + 'px'; ghost.style.top = (tgt.r * 30 + 2) + 'px';
+      ghost.style.left = L0(tgt.a) + 'px'; ghost.style.width = (R0(tgt.b) - L0(tgt.a) - 3) + 'px'; ghost.style.top = (tgt.r * 30 + 2) + 'px';
     }
     function up(){
       if (done) return; done = true;
@@ -9439,7 +9788,7 @@ TEXT_JS = r"""
   $('txTrack').addEventListener('pointerdown', function(ev){
     if (ev.target.closest('.tb,.pc') || !plan) return;
     var box = $('txInner').getBoundingClientRect(), done = false;
-    function go(m){ if (m.type === 'pointermove' && m.buttons === 0) { up(); return; } var t = Math.max(0, Math.min(tot - 0.01, (m.clientX - box.left - 10) / PX)); R.pv.stop(); var i = pieceAtX(10 + t * PX); R.pv.show(i); seek(t); }
+    function go(m){ if (m.type === 'pointermove' && m.buttons === 0) { up(); return; } var t = Math.max(0, Math.min(tot - 0.01, T(m.clientX - box.left))); R.pv.stop(); if (R.playAt) { R.pv.showAt(t); seek(t); if (R.txSought) R.txSought(t); return; } R.pv.show(pieceAtT(t)); seek(t); }
     function up(){ if (done) return; done = true; removeEventListener('pointermove', go); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); }
     go(ev); sel = -1; draw();
     addEventListener('pointermove', go); addEventListener('pointerup', up); addEventListener('pointercancel', up);
@@ -9447,7 +9796,7 @@ TEXT_JS = r"""
   var lastDown = null, skipClick = 0;
   $('txTrack').addEventListener('pointerdown', function(ev){
     var tr = $('txTrack');
-    if (!plan || ev.button > 0 || (ev.target === tr && ev.offsetY >= tr.clientHeight)) return;
+    if (!plan || ev.button > 0 || ev.target.closest('.xout,.addtag,.plusend,.eh') || (ev.target === tr && ev.offsetY >= tr.clientHeight)) return;
     var at = Date.now(), was = lastDown;
     if (was && at - was.at < 450 && Math.abs(ev.clientX - was.x) < 6 && Math.abs(ev.clientY - was.y) < 6) {
       lastDown = null; skipClick = at;
@@ -9472,16 +9821,16 @@ TEXT_JS = r"""
   $('txDel').onclick = function(){ if (sel < 0) return; var b = snap(); TX.lines.splice(sel, 1); sel = -1; closeRows(); changed(b); };
   $('txAdd').onclick = function(){
     if (!plan || TX.lines.length >= MOST) return;
-    var i = picked >= 0 && picked < keys.length ? picked : pieceAtX(10 + cur * PX), b = snap();
+    var i = picked >= 0 && picked < keys.length ? picked : pieceAtT(cur), b = snap();
     if (typeof keys[i] !== 'string') return;
     var l = {t: W.tx_new, from: keys[i], to: keys[i], r: 0}; TX.lines.push(l); l.r = freeRow(i, i, l);
     TX.lines.sort(function(p, q){ return p.r - q.r || (idx(p.from) - idx(q.from)); }); sel = TX.lines.indexOf(l);
     changed(b); $('txIn').focus(); $('txIn').select();
   };
-  $('txUndo').onclick = function(){ if (!past.length) return; future.push(snap()); TX = JSON.parse(past.pop()); sel = -1; after(); R.save(); };
-  $('txRedo').onclick = function(){ if (!future.length) return; past.push(snap()); TX = JSON.parse(future.pop()); sel = -1; after(); R.save(); };
+  $('txUndo').onclick = function(){ if (!past.length) return; future.push(snap()); unsnap(past.pop()); sel = -1; after(); relen(); R.save(); };
+  $('txRedo').onclick = function(){ if (!future.length) return; past.push(snap()); unsnap(future.pop()); sel = -1; after(); relen(); R.save(); };
   if ($('txFont')) $('txFont').onchange = function(e){ var b = snap(); TX.font = e.target.value; changed(b); };
-  function zoomTo(v){ PX = Math.max(40, Math.min(260, v)); $('txZ').value = PX; draw(); }
+  function zoomTo(v){ PX = Math.max(+$('txZ').min || 40, Math.min(260, v)); $('txZ').value = PX; draw(); }
   $('txZ').oninput = function(e){ zoomTo(+e.target.value); }; $('txZi').onclick = function(){ zoomTo(PX + 30); }; $('txZo').onclick = function(){ zoomTo(PX - 30); };
   function place(){
     var H = phone.clientHeight || 480;
@@ -9512,28 +9861,32 @@ TEXT_JS = r"""
     showing = i;
     w.className = 'txw lk-' + TX.font + (w.classList.contains('held') ? ' held' : '');
     w.innerHTML = linesAt(i).map(function(l){ return '<div>' + esc(l.t) + '</div>'; }).join('');
-    place();
+    place(); frShow(); setTimeout(frShow, 60);
   }
-  function showAt(t){ cur = t; if (plan) showPiece(pieceAtX(10 + t * PX)); $('txHead').style.left = (10 + t * PX) + 'px'; $('txTime').textContent = fmt(t) + ' / ' + fmt(tot); }
+  function showAt(t){ cur = t; if (plan) showPiece(pieceAtT(t)); $('txHead').style.left = X(t) + 'px'; $('txTime').textContent = fmt(t) + ' / ' + fmt(tot); }
   function seek(t){ showAt(t); }
   R.txPlan = function(j){
     var pk = picked >= 0 ? keys[picked] : null;
     var shownKey = showing >= 0 ? keys[showing] : null;
     plan = j; keys = j.pieces.map(keyOf); starts = j.pieces.map(function(p){ return p.start; }); tot = j.length || 0;
     picked = typeof pk === 'string' ? keys.indexOf(pk) : -1;
-    var at = typeof shownKey === 'string' ? keys.indexOf(shownKey) : -1; if (at < 0) at = 0;
+    var at = typeof shownKey === 'string' ? keys.indexOf(shownKey) : -1; if (at < 0) at = R.playAt && cur > 0 ? pieceAtT(Math.min(cur, Math.max(0, tot - 0.05))) : 0;
     dock.classList.toggle('on', !!(watch && watch.getBoundingClientRect().top < innerHeight && watch.getBoundingClientRect().bottom > 0));
     placeDock(); cur = at > 0 ? starts[at] + 0.01 : 0; draw(); showAt(cur);
     return at;
   };
-  R.txTime = function(t){ cur = t; var i = pieceAtX(10 + t * PX); if (i !== showing) showPiece(i); $('txHead').style.left = (10 + t * PX) + 'px'; $('txTime').textContent = fmt(t) + ' / ' + fmt(tot);
-    $('txPlay').innerHTML = '&#10074;&#10074;'; var tr = $('txTrack'), hx = 10 + t * PX; if (hx > tr.scrollLeft + tr.clientWidth - 40) tr.scrollLeft = hx - 60; };
+  R.txPick = function(i){ picked = i; draw(); };
+  R.playAt = function(){ return cur; }; R.txHome = function(){ setTimeout(function(){ R.txSeek0(); }, 0); };
+  R.txX = function(i){ return [L0(i), R0(i)]; }; R.txNow = function(){ return cur; }; R.txSeek0 = function(){ showAt(0); $('txTrack').scrollLeft = 0; };
+  R.txTime = function(t){ cur = t; var i = pieceAtT(t); if (i !== showing) showPiece(i); $('txHead').style.left = X(t) + 'px'; $('txTime').textContent = fmt(t) + ' / ' + fmt(tot);
+    frPill.hidden = true; $('txPlay').innerHTML = '&#10074;&#10074;'; var tr = $('txTrack'), hx = X(t); if (hx > tr.scrollLeft + tr.clientWidth - 40) tr.scrollLeft = hx - 60; };
   R.txPiece = function(i){ if (plan) { showPiece(i); } };
-  R.txStop = function(){ $('txPlay').innerHTML = '&#9654;'; place(); };
+  R.txStop = function(){ $('txPlay').innerHTML = '&#9654;'; place(); frShow(); };
   addEventListener('resize', function(){ place(); placeDock(); });
   R.part({
-    fields: function(){ return {texts: kept()}; },
+    fields: function(){ var o = {texts: kept()}, l = lensNow(); if (hadLen) o.lens = l; return o; },
     adopt: function(st, first){
+      putLens((st.saved || {}).lens);
       var t = (st.saved || {}).texts;
       var theirs = t && typeof t === 'object' ? taken(t) : null;
       var newer = !first && !!theirs && JSON.stringify(theirs) !== JSON.stringify(kept());
@@ -9839,8 +10192,12 @@ KIND_NAMES = {"bts": "behind the scenes", "photos": "just photos", "broll": "B-r
 
 
 def cmd_reels(kit, a):
-    ask = None
+    ask = like = None
     if a.new:
+        if getattr(a, "like", None):
+            like = _reel_or_stop(kit, a.like)
+            if like is None:
+                return 1
         ask = {"op": "new", **({"name": a.name} if a.name else {}), **({"kind": a.kind} if getattr(a, "kind", None) else {})}
     elif a.open or a.rename:
         vid = _reel_or_stop(kit, a.open or a.rename)
@@ -9855,12 +10212,26 @@ def cmd_reels(kit, a):
         if code != 200:
             say(f"STOP: {out.get('words')} Nothing was changed.")
             return 1
+    if like is not None:
+        _start_like(kit, like, out["current"])
     vs, cur = reel_names(kit)
     kinds = kinds_of(load(kit))
     say(f"{short_name(kit.name)}: {len(vs)} reel{'s' if len(vs) != 1 else ''}: {reels_line(vs, cur, kinds=kinds)}.")
     if ask is not None and ask["op"] != "rename":
         say("The page shows it after a reload (or \"show my reel page\").")
     return 0
+
+
+def _start_like(kit, like, new):
+    with arrange.locked(lock_path(kit)):
+        rec, _rows, stamp = sync(kit)
+        old = as_reel(rec, like).get("saved")
+        if not stamp or not isinstance(old, dict) or reels.current(rec, REEL_FIRST) != new or not isinstance(rec.get("saved"), dict):
+            return
+        rec["saved"].update({k: copy.deepcopy(old[k]) for k in ("song", "vibe", "direct", "ask", "feel") if k in old})
+        rec["rev"] = int(rec.get("rev") or 0) + 1
+        rec.pop("from", None)
+        save(kit, rec)
 
 
 def photo_note(saved):
@@ -9904,6 +10275,14 @@ def cmd_note(kit, reel=None):
     say(f"{st['short']}  ({kit.name})")
     for_reel = ""
     why = no_photos_here(kit, st["current"])
+    if why and (st.get("kind") == BROLL_STYLE or style_of(st["saved"] or {}) == BROLL_STYLE):
+        ask = str((st["saved"] or {}).get("ask") or "").strip()
+        say(f"  \"{name}\" is a B-roll reel: only clips, no photos to pick." + ("" if st["current"] == st["on_page"] else " It is not the reel open on the page."))
+        say("  Their note for it, word for word:" if ask else "  No note for it: choose the best moments.")
+        for ln in ask.splitlines():
+            say("    " + ln)
+        say(f"  \"Edit my B-roll\": when the clips are chosen, `reel_page.py direct \"{kit.name}\" --reel \"{name}\" --clips <ids, in play order>`.")
+        return 0
     if why:
         say(f"STOP: {why} Nothing was changed.")
         return 1
@@ -10090,6 +10469,10 @@ def cmd_make(kit, a):
                 "They select them there, or choose Just photos.")
             return 1
         ask.update(footage=style, clips=clips)
+        if saved.get("layout") and not broll:
+            ask["layout"] = saved["layout"]
+    if isinstance(saved.get("lens"), dict) and saved["lens"]:
+        ask["lens"] = saved["lens"]
     if getattr(a, "variation", None) is not None:
         if a.variation < 0 or a.variation > MIX_MOST:
             say(f"STOP: --variation is a mix number from 0 to {MIX_MOST}. Nothing was made.")
@@ -10145,8 +10528,8 @@ def cmd_direct(kit, a):
         vid = _reel_or_stop(kit, a.reel)
         if vid is None:
             return 1
-    if a.style is None and a.clips is None and a.order is None:
-        say("STOP: say what to set up: --style, --clips and/or --order. Nothing was changed.")
+    if a.style is None and a.clips is None and a.order is None and not getattr(a, "plays", None):
+        say("STOP: say what to set up: --plays, or --style, --clips and/or --order. Nothing was changed.")
         return 1
     st = state(kit, vid)
     if st is None:
@@ -10154,18 +10537,19 @@ def cmd_direct(kit, a):
         return 1
     which = vid or st["current"]
     saved = st["saved"] or {}
-    if style_of(saved) == BROLL_STYLE or st.get("kind") == BROLL_STYLE:
-        say("STOP: this is a B-roll reel, which has no direction (its clips are chosen under Your clips). Nothing was changed.")
+    kind = st.get("kind") or (showing_kind(kit) if which == st["on_page"] else None)
+    broll = style_of(saved) == BROLL_STYLE or kind == BROLL_STYLE
+    if broll and (a.style is not None or a.order is not None or a.clips is None):
+        say("STOP: this is a B-roll reel: only clips, no photos and no style. Give it --clips alone. Nothing was changed.")
         return 1
     if a.style is not None and a.style not in STYLES:
         say(f"STOP: no style called \"{a.style}\". Pick one of: {', '.join(STYLES)}. Nothing was changed.")
         return 1
-    kind = st.get("kind") or (showing_kind(kit) if which == st["on_page"] else None)
-    if kind == "photos" and (a.style is not None or a.clips is not None):
+    if kind == "photos" and (a.style is not None or a.clips is not None or getattr(a, "plays", None)):
         say("STOP: this is a Just photos reel, which has no clips and no style. Set the photos' order alone (--order). Nothing was changed.")
         return 1
     with_clips = kind == "bts" or a.style is not None or a.clips is not None
-    style = a.style if a.style is not None else style_of(saved)
+    style = BROLL_STYLE if broll else a.style if a.style is not None else style_of(saved)
     with arrange.locked(lock_path(kit)):
         rec_now = as_reel(load(kit), vid)
     ms = moments_of(rec_now)
@@ -10182,11 +10566,26 @@ def cmd_direct(kit, a):
             return 1
         most = STYLE_MAX.get(style, MAX_CLIPS)
         if len(clips) > most:
-            say(f"STOP: {WORDS['style_' + style + '_b']} uses at most {most} clip{'s' if most != 1 else ''}, and {len(clips)} were named. Nothing was changed.")
+            say(f"STOP: {KIND_WORDS['kind_broll_b'] if broll else WORDS['style_' + style + '_b']} uses at most {most} clip{'s' if most != 1 else ''}, and {len(clips)} were named. Nothing was changed.")
             return 1
         if not clips:
             say("STOP: --clips names no clip. Nothing was changed.")
             return 1
+    plays = None
+    if getattr(a, "plays", None):
+        if broll or a.clips is not None or a.order is not None:
+            say("STOP: --plays is the whole reel by itself, for a behind the scenes reel: leave out --clips and --order. Nothing was changed.")
+            return 1
+        toks = [t for x in a.plays for t in x.replace(",", " ").split()]
+        clips = [t for t in toks if MOMENT_ID.fullmatch(t)]
+        photo_toks = [t for t in toks if not MOMENT_ID.fullmatch(t)]
+        bad = [c for c in clips if c not in ids]
+        if bad or len(set(clips)) != len(clips) or not clips or len(clips) > MAX_CLIPS or not photo_toks or any(not re.fullmatch(r"[0-9]+[+-]?", t) for t in photo_toks):
+            say(f"STOP: --plays is clip ids and photo numbers in play order, each once, up to {MAX_CLIPS} clips" + (f" (no clip \"{bad[0]}\" in this reel)" if bad else "") + ". Nothing was changed.")
+            return 1
+        a.order = ",".join(photo_toks)
+        plays = ["c:" + t if MOMENT_ID.fullmatch(t) else "p:%d" % int(t.rstrip("+-")) for t in toks]
+        style, with_clips = "backforth", True
     order_text = None
     if a.order is not None:
         nums, marks = kit_mod.parse_reel(a.order)
@@ -10229,6 +10628,12 @@ def cmd_direct(kit, a):
                 sel = dict(sv.get("sel") if isinstance(sv.get("sel"), dict) else {})
                 sel[style] = list(clips)
                 new["sel"] = sel
+                new["inorder"] = True
+            if a.style is not None or clips is not None or order_text is not None:
+                new.pop("layout", None)
+                new.pop("lens", None)
+            if plays:
+                new["layout"] = plays
             if order_text is not None:
                 new["mine"] = False
             changed = new != sv
@@ -10242,11 +10647,17 @@ def cmd_direct(kit, a):
             save(kit, rec)
     name = reels.name_of({"versions": st["versions"]}, which, REEL_FIRST)
     used = clips if clips is not None else chosen_clips(dict(saved, style=style), ms)
-    what = (f"{WORDS['style_' + style + '_b']}, {len(used)} clip{'s' if len(used) != 1 else ''}"
+    what = (f"{KIND_WORDS['kind_broll_b'] if broll else WORDS['style_' + style + '_b']}, {len(used)} clip{'s' if len(used) != 1 else ''}"
             + (f" ({', '.join(used)})" if used else "")) if with_clips else KIND_WORDS["kind_photos_b"]
     say(f"Set up \"{name}\": {what}" + (f", the photos {order_text}" if order_text is not None else "")
         + ("" if changed or (order_text is not None and order_text != have) else " (as it was already; nothing written)")
         + ". The page shows it by itself.")
+    loved = reel_simple.finished(kit, which, getattr(a, "why", None))
+    if loved and with_clips and not broll:
+        nums = {int(x.rstrip("+-")) for x in (order_text or have).split(",") if x}
+        left = [n for n in loved if n not in nums]
+        say(f"  While they waited they tapped photos they love: {', '.join(map(str, loved))}."
+            + (f" Not in the reel yet: {', '.join(map(str, left))}. Look at those, and put in the ones that fit (run this again)." if left else " All of them are in."))
     return 0
 
 
@@ -10629,6 +11040,7 @@ def main():
     rl.add_argument("--new", action="store_true", help="start a new reel (the one being worked on is kept as it is)")
     rl.add_argument("--name", help="with --new: its name (without it: Reel 2, Reel 3...)")
     rl.add_argument("--kind", choices=KINDS, help="with --new: which kind of reel it is (bts: behind the scenes, photos, broll); without it, the page's chooser asks")
+    rl.add_argument("--like", help="with --new: a reel whose song, pace and note the new one starts with (its name)")
     rl.add_argument("--open", help="work on this reel (its name)")
     rl.add_argument("--rename", help="rename this reel (its name now)")
     rl.add_argument("--to", help="with --rename: the new name")
@@ -10651,6 +11063,12 @@ def main():
     dr.add_argument("--style", help="first (Moment first), reveal (The reveal), backforth (Back and forth) or bookends")
     dr.add_argument("--clips", nargs="*", help="the clips' ids, in the order they play (reel_page.py show lists them)")
     dr.add_argument("--order", help="the photos in play order, like 7+,2,11-,4 (+ Longer, - Quicker)")
+    dr.add_argument("--plays", nargs="*", help="the whole reel in play order, clips and photos together, like m8-dc4548 m7-c81b1a 68- m1-b70573 1+ 7- (in place of --style, --clips and --order)")
+    dr.add_argument("--why", help="one or two plain sentences on how it was put together; the page shows them")
+    ed = sub.add_parser("editing", help="tell the page where the whole edit is, while they wait")
+    ed.add_argument("words")
+    ed.add_argument("--reel")
+    ed.add_argument("--step", required=True, choices=["watch", "photos", "build", "done"])
     fl = sub.add_parser("from-library", help="Pick from my library: library items into a single post's reel, as the Assistant's pick")
     fl.add_argument("words")
     fl.add_argument("--post", help="the single post's name (refused when two posts share it: use --post-id)")
@@ -10701,6 +11119,8 @@ def main():
             return cmd_reels(kit, a)
         if a.cmd == "note":
             return cmd_note(kit, a.reel)
+        if a.cmd == "editing":
+            return reel_simple.cmd_editing(kit, a)
         if a.cmd == "direct":
             return cmd_direct(kit, a)
         if a.cmd == "from-library":

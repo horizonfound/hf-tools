@@ -1,16 +1,12 @@
 {
-  "number": 32,
-  "date": "Dec 30, 2026",
+  "number": 33,
+  "date": "Dec 31, 2026",
   "new": [
-    "Getting a newer version is faster: a few clicks in the Claude app and it's there in seconds. The update page shows where to click and how long to wait.",
-    "The Assistant is lighter: everything it doesn't need to do its job is out of the download. Nothing you use changes.",
-    "Home is simpler: your calendar and your grid sit side by side under the four photo tiles, with Back up a card below them. The editing queue is put away for now; nothing on your list was deleted.",
-    "Your grid: the post you're holding is the orange one, the others slide over to make room, and it says the day it will take. Connect my Instagram brings your real feed in.",
-    "Asking the Assistant to pick a reel's photos brings you back to that same reel, with the pick on it.",
-    "Carousels and stories: click a slide to work on it and the next photo goes there, click anywhere on a template card to use it, and slides move over as you drag one.",
-    "Notes you write for the Assistant have an OK button, so you can see they're saved.",
-    "Talking reel: a volume control on the player, and clicking a part of your script picks it on the timeline.",
-    "New post kit: when your ideas are ready, the box closes and the ideas page opens. Your calendar's weeks start on Sunday.",
-    "Your backups: video clips are called video clips, and See the report shows once."
+    "Behind the scenes and B-roll reels have a simpler page: set it up, then watch it and make it yours. The Assistant can put the whole reel together for you to change.",
+    "Below that reel is one timeline. Drag a photo or video to move it, drag its edge to change how long it stays, and it stays where you put it.",
+    "Post kits show a cover for every reel, carousel and set of stories you start, with a calendar button on each. You can archive the ones you're done with; nothing is deleted.",
+    "Trending ideas: from a shoot's ideas page, ask the Assistant to look up what's trending and turn it into ideas for that shoot.",
+    "Talking reels are easier to edit: highlight words in your script to cut them, fix them, zoom in, or show photos and video over them.",
+    "One look and the same bar at the top of every page. Getting a newer version takes a few clicks in the Claude app; the update page shows where."
   ]
 }

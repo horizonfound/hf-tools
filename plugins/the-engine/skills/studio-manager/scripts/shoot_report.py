@@ -367,10 +367,9 @@ def build(data):
     finished = max((f["finished"] for _, f in rows if f and f["finished"]), default=None)
     both = "both" if n == 2 else f"all {n}"
     out = [f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>",
-           f"<title>{e(brand.title(shoot))}</title><style>{look.head_css()}{rp.CSS}{CSS}{first_look.NEXT_CSS}</style></head><body>",
-           f"<div class='wrap'><div class='bar'>{rp.home_link()}{brand.bar()}",
-           f"<span class='when'>{e(rp.nice_time(finished)) if finished else 'Still running'}</span></div></div>",
-           "<section class='wrap hero'>", f"<span class='eyebrow'>Backup report · {e(shoot)} · {n} cards</span>"]
+           f"<title>{e(brand.title(shoot))}</title><style>{look.head_css()}{rp.CSS}{CSS}{first_look.NEXT_CSS}{rp.new_css()}</style>{rp.NEW_LOOK}</head><body>",
+           rp.header(),
+           "<section class='wrap hero'>", f"<span class='eyebrow'>Backup report · {e(shoot)} · {n} cards · {e(rp.nice_time(finished)) if finished else 'Still running'}</span>"]
     if missing:
         which = ", ".join(f"card {c['card']}" for c in missing)
         out.append(f"<h1 class='h1 bad'>I can't see {e(which)} right <span class='swap'>now.</span></h1>")
@@ -429,8 +428,6 @@ def build(data):
                        f"<p class='also'>{e(OUR_WORDS['card_unreadable']) if c['card'] in unread else 'Its records aren' + chr(39) + 't where they were. Is the drive plugged in?'}</p></section>")
     if any(f for _, f in rows):
         out.append(first_look.closing_html(photos=any(f and f.get("photos") for _, f in rows)))
-    out.append("<footer class='foot'><div class='wrap'>Your memory cards are exactly as they were.</div>"
-               f"<div class='wordmark'>{e(brand.name())}</div></footer>")
     out.append(FRAMES_SCRIPT + rp.REFRESH_SCRIPT + "</body></html>")
     return "\n".join(out)
 

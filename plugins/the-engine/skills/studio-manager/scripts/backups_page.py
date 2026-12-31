@@ -209,7 +209,7 @@ button.st{cursor:pointer}
 body.empty .head .go,body.empty .where,body.empty .tools,body.empty #list{display:none!important}
 #bkLab,#bkL{display:none!important}
 @media(max-width:860px){.srow{grid-template-columns:110px minmax(0,1fr) auto}.srow .num,.srow .chk,.srow .stc{display:none}.srow .ims span{width:34px;height:34px}.srow .acts{flex-direction:column}.srow .warn{max-width:150px}}
-@media(max-width:600px){.go{align-items:stretch;width:100%}.new{justify-content:center}.srow .pen{opacity:1}.bar .when{display:none}}
+@media(max-width:600px){.go{align-items:stretch;width:100%}.srow .when2 span{white-space:normal}.new{justify-content:center}.srow .pen{opacity:1}.bar .when{display:none}}
 @media (hover:none){.srow .pen{opacity:1}}
 @media (prefers-reduced-motion: no-preference){.job .bar3 i{transition:width .6s linear}}
 """

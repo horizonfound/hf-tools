@@ -89,7 +89,7 @@ VIBE_RULES = (
 WORDS = {
     "h_ideas": "Ideas for {short}'s shoot",
     "h_a": "Ideas for", "h_b": "{short}.",
-    "trend_a": "Trending", "trend_b": "right now.",
+    "trend_a": "Trending", "trend_b": "ideas.",
     "lede": "From {what}. Tap the ones you love, and I'll put them on your posting calendar.",
     "ask_h": "Want ideas for what to post from this shoot?",
     "ask_say": "Copy this into the chat. I'll look through every photo and clip in this post kit and write as many ideas as the shoot really has.",
@@ -117,7 +117,7 @@ WORDS = {
     "whole_tag": "The whole shoot", "pick_it": "Pick it",
     "tr_h": "Trending this week", "tr_see": "See how to make them", "tr_hide": "Hide how to make them",
     "tr_own": "{what} \u00b7 your own audio",
-    "tr_none_short": "Nothing found yet this week.", "tr_copy": "Copy \u201cWhat's trending right now?\u201d",
+    "tr_none_short": "Nothing found yet this week.", "tr_copy": "Copy \u201cGive me trending ideas for {short}\u201d",
     "ak_note": "The ideas show up right here. The ones you pick go on your posting calendar.",
     "copied_paste": "Copied. Paste it into the chat to start.",
     "paste_start": "Paste it into the chat to start.",
@@ -126,8 +126,11 @@ WORDS = {
     "open_idea": "Open",
     "trend_h": "Trending right now",
     "trend_note": "Found online for the week of {week}. Tap one to add it to your calendar with your ideas. Trends change every week or two, so these are only here while they're fresh.",
-    "trend_none": "Want to know what's trending this week? Copy this into the chat and I'll look.",
-    "trend_line": "What's trending right now?",
+    "trend_none": "Want ideas from {short} based on what's trending on Instagram this week? Copy this into the chat. They'll show up right here, separate from your other ideas.",
+    "trend_mine": "Made with this shoot's photos and clips, on what was trending when you asked. Trends fade in a couple of weeks, so post the newest ones first.",
+    "trend_found": "Trending on {date}",
+    "trend_more": "Want new ones from what's trending this week? Copy this into the chat. The ones you have stay here.",
+    "trend_line": "Give me trending ideas for {short}",
     "trend_again": "Want to look again? Copy this into the chat.",
     "t_sound": "Sound", "t_make": "What I'll do", "t_words": "Words on it", "t_get": "Get the sound",
     "t_steps_open": "You film this · how to make it", "t_steps_hide": "Hide how to make it",
@@ -150,14 +153,19 @@ WORDS = {
     "cal_link": "See my posting calendar →",
     "on_cal_drafts": "They're on your calendar as drafts. Tap any one to open it.",
     "bar_look": "Looking through your {n} photos for ideas",
-    "bar_look_s": "They'll open on their own page when they're ready, and show at the bottom of this page.",
+    "bar_look_s": "They'll open on their own page when they're ready, and show on this page.",
     "ready_n": "{n} ideas for {short} are ready", "ready_1": "1 idea for {short} is ready",
     "see_big": "See them big →", "or": "or", "to_list": "scroll down to the list",
-    "see_all_big": "See all {n} ideas, big →", "see_one_big": "See your idea, big →",
+    "see_all_big": "See all {n} ideas →", "see_one_big": "See your idea →",
     "note_go": "See your ideas →", "note_x": "Close",
     "note_small": "Press × to close this. Your ideas stay saved in {short}'s post kit.",
     "big_title": "Ideas · {short}", "big_h_b": "{short}'s shoot.", "home": "Home", "post_kits": "Your post kits",
     "big_none": "No ideas for this shoot yet.",
+    "big_new": "+ Get new ideas", "big_new_h": "Get new ideas", "big_get_h": "Get ideas for this shoot",
+    "big_get": "I'll look through everything in {short} and come up with reels, carousels and stories made just for this shoot.",
+    "big_more": "I'll come up with new ideas that aren't the same as the ones you have.",
+    "big_steps": ["Copy this line.", "Paste it into the chat.", "Your ideas show up right here on this page."],
+    "more_line": "Give me more ideas for {short}",
     "see_all_shoot": "See all {short} ideas →", "see_ideas_top": "See your {n} ideas →", "see_idea_top": "See your idea →",
     "open_cal": "Open my calendar →",
 }
@@ -769,6 +777,10 @@ def save_from_file(kit, path):
     try:
         with arrange.locked(lock_of(kit)):
             rec = load_ideas(kit)
+            have = {norm_title(x["title"]) for x in rec["ideas"] if x.get("title")}
+            twice = [x["title"] for x in ideas if norm_title(x["title"]) in have and not x.get("whole")]
+            if twice:
+                return 1, f"STOP: \"{twice[0]}\" is already in {shown(kit)}'s ideas. Nothing was saved."
             n = max([int(b.get("n") or 0) for b in rec["batches"]] or [0]) + 1
             top = max([int(x["id"][1:]) for x in rec["ideas"] if re.fullmatch(r"i\d+", x["id"])] or [0])
             at = now()
@@ -787,6 +799,7 @@ def save_from_file(kit, path):
                     pass
         if notify:
             set_ready(kit, n, at)
+        trends_done(kit, any(x.get("trend") for x in ideas))
         with arrange.locked(home_lock()):
             g = load_given()
             for x in ideas:
@@ -811,10 +824,13 @@ def save_from_file(kit, path):
     warn = ("\nWARNING: the whole shoot, told in full, is missing as: " + ", ".join(missing)
             + " (every shoot always has the full story as a Photo reel, a Carousel and Stories, marked \"whole\": true,"
               " besides the detail ideas). Add them with another save.") if missing else ""
+    trending = all(x.get("trend") for x in ideas)
+    if trending:
+        warn = ""
     allk = {x["kind"] for x in every}
     film = [w for w, ks in (("B-roll or voiceover (their clips, their voice over them)", ("broll", "voice", "bts")),
                             ("talking to camera (them on video)", ("talk",))) if not allk & set(ks)]
-    if film:
+    if film and not trending:
         warn += ("\nWARNING: no " + " and no ".join(film) + " idea yet. Every shoot's ideas carry both film groups; with no clips"
                  " in the kit, one still comes, said honestly (\"Did you get any behind the scenes? Add your clips and this becomes...\").")
     def opener(x):
@@ -984,10 +1000,33 @@ def note_asked(what, kit=None):
             d["ideas"][kit.name] = {"at": now(), "before": len([x for x in load_ideas(kit)["ideas"] if x.get("kind") != "trend"])}
         elif what == "trends":
             d["trends"] = {"at": now(), "before": str(load_trends().get("at") or "")}
+            if kit is not None:
+                d["trends"]["kit"] = kit.name
         else:
             return False
         _write(HOME / ASKED, d)
     return True
+
+
+def trends_done(kit, trending=False):
+    try:
+        with arrange.locked(home_lock()):
+            d = load_asked()
+            e = d.get("trends")
+            if not isinstance(e, dict) or not e:
+                return
+            began = _age_minutes(e.get("started")) < 10 ** 9 and _started_since_copy(e)
+            if not e.get("kit"):
+                e = {}
+            elif kit is not None and e["kit"] == kit.name:
+                e = {} if trending or began else e
+            elif began and not e.get("looked"):
+                e = {k: v for k, v in e.items() if k != "started"}
+            if e != d["trends"]:
+                d["trends"] = e
+                _write(HOME / ASKED, d)
+    except (Exception, SystemExit):
+        return
 
 
 def _started_since_copy(e):
@@ -1027,9 +1066,13 @@ def note_started(what, kit=None, only_after_copy=False):
                     e = {"at": now(), "before": str(load_trends().get("at") or "")}
             e = dict(e, started=now())
             if what == "trends":
+                e.pop("looked", None)
                 d["trends"] = e
             else:
                 d[what][kit.name] = e
+                tr = d.get("trends")
+                if what == "ideas" and isinstance(tr, dict) and tr and not tr.get("looked") and _age_minutes(tr.get("started")) <= MAKING_MINUTES:
+                    tr["kit"], tr["looked"] = kit.name, True
             _write(HOME / ASKED, d)
         return True
     except (Exception, SystemExit):
@@ -1267,7 +1310,7 @@ def _reels_of(kit, cache):
                 view = reel_page.as_reel(rec, r["id"]) if isinstance(rec, dict) else {}
                 saved = (view.get("saved") or {}) if isinstance(view.get("saved"), dict) else {}
                 sel = saved.get("sel") if isinstance(saved.get("sel"), dict) else {}
-                clips = any(isinstance(v, list) and v for v in sel.values()) or bool(reel_page.moments_of(view))
+                clips = any(isinstance(v, list) and v for v in sel.values()) or (bool(reel_page.moments_of(view)) and not isinstance(sel.get(reel_page.style_of(saved)), list))
                 out[r["id"]] = dict(r, song=bool(saved.get("song")), clips=clips)
             cache[kit.name] = out
         except (Exception, SystemExit):
@@ -1304,8 +1347,36 @@ def carousel_design(kit, at=None):
         return None
 
 
+def plain_slides(kit):
+    try:
+        import kit as kit_mod
+        got = kit_mod.carousel_shown(kit)
+        return bool(got["files"]) and got["kind"] == "listing"
+    except (Exception, SystemExit):
+        return False
+
+
 def design_there(kit, did, stories=False):
     return (kit / ".kit" / ("story-designs" if stories else "designs") / f"{did}.json").is_file()
+
+
+def _first_photo(kit, r):
+    n = (r.get("order") or [{}])[0].get("n")
+    return _thumb(kit, n) if n else None
+
+
+def _reel_clip(kit, r, cache):
+    if r.get("order") and r.get("kind") != "broll":
+        return None
+    try:
+        import kit_covers
+        key = ("clips", kit.name)
+        if key not in cache:
+            cache[key] = kit_covers.clips_of(kit)
+        got = cache[key].get(r["id"])
+        return (kit_covers.clip_src(kit, r["id"], cache[key]), got[1]) if got else None
+    except (Exception, SystemExit):
+        return None
 
 
 def stage_of(kit, idea, posted=False, cache=None):
@@ -1680,10 +1751,10 @@ def _piece_post(c, kit, qs, cache, pq, p):
             qa = pq.kit_piece(p, kit, "reel", version=c["reel"])
         q = next((y for y in qs if y["role"] == "reel" and y["version"] == c["reel"] and Path(str(y["kit"])).name == kit.name), None)
         posted = bool(c.get("posted_at")) or (q is not None and q["status"] == "posted")
-        stage = "posted" if posted else "ready" if r.get("made") else "draft" if r.get("order") else "idea"
+        clip = _reel_clip(kit, r, cache)
+        stage = "posted" if posted else "ready" if r.get("made") else "draft" if r.get("order") or (clip and clip[1]) else "idea"
         words = {"posted": "Posted", "ready": "Ready", "idea": "Draft"}.get(stage) or ("Draft" if r.get("song") else "Draft · add your song")
-        n0 = (r.get("order") or [{}])[0].get("n")
-        thumb = (q["thumb"] if q and q.get("thumb") else None) or (_thumb(kit, n0) if n0 else None)
+        thumb = (q["thumb"] if q and q.get("thumb") else None) or (clip[0] if clip else None) or _first_photo(kit, r)
         g, kind, short = "reel", "photos", "Reel"
     elif c.get("design") and c.get("piece") in ("design", "stories"):
         stories = c["piece"] == "stories"
@@ -1885,6 +1956,19 @@ def _cal_stamp(posts):
     return hashlib.sha1(json.dumps([(p["id"], p["date"], p["stage"], p["words"]) for p in posts]).encode("utf-8")).hexdigest()[:16]
 
 
+def is_trending(idea):
+    if not idea.get("trend") or idea.get("kind") == "trend":
+        return False
+    try:
+        return (today() - date.fromisoformat(str(idea.get("at") or "")[:10])).days <= TREND_FRESH_DAYS
+    except ValueError:
+        return False
+
+
+def _newest(idea):
+    return (str(idea.get("at") or "")[:10], idea.get("batch") if isinstance(idea.get("batch"), int) else 0)
+
+
 def weeks_for(n):
     return max(2, min(5, math.ceil(max(1, n) / 1.5)))
 
@@ -1929,7 +2013,7 @@ def plan_days(ideas, trends, how, taken, t0=None, gap=None):
         d = free(t0 + timedelta(days=1 + i * 2))
         used.add(d.isoformat())
         out[t["id"]] = d
-    order = sorted(ideas, key=_rank)
+    order = sorted((x for x in ideas if is_trending(x)), key=_newest, reverse=True) + sorted((x for x in ideas if not is_trending(x)), key=_rank)
     n = len(order)
     if not n:
         return out
@@ -1944,7 +2028,7 @@ def plan_days(ideas, trends, how, taken, t0=None, gap=None):
     end = start + timedelta(days=span)
     for i, x in enumerate(order):
         d = start + timedelta(days=round(i * step))
-        if how != "soon":
+        if how != "soon" and not is_trending(x):
             if _is_slow(x) and start <= week_before <= end + timedelta(days=7):
                 d = week_before
             elif _is_booking(x) and start <= new_year <= end + timedelta(days=7):
@@ -1983,7 +2067,7 @@ def place(kit, how, dry=False, only=None):
             taken = taken_days()
             kd = kit_day(kit, taken, consume=not dry) if others else None
             if kd is not None:
-                first = sorted(others, key=_rank)[0]
+                first = sorted(others, key=lambda x: (is_trending(x), _rank(x)))[0]
                 days = plan_days([x for x in others if x is not first], trends, how, taken | {kd.isoformat()}, gap=gap)
                 days[first["id"]] = kd
             else:
@@ -2004,7 +2088,13 @@ def place(kit, how, dry=False, only=None):
     wk = weeks_for(n) if not (how != "soon" and often_state()["per_week"]) else max(1, math.ceil(n * gap_days() / 7))
     words = (f"{n} {who} post{'s' if n != 1 else ''}" + (" over the next two weeks" if how == "soon" else
              f" spread over the next {wk} week{'s' if wk != 1 else ''}, around what you already have planned")
-             + (f", and {'the trend' if t == 1 else 'the trends'} this week, while {'it' + chr(39) + 's' if t == 1 else 'they' + chr(39) + 're'} fresh." if t else "."))
+             + (f", and {'the trend' if t == 1 else 'the trends'} " if t else "."))
+    if t:
+        far = max((d - today()).days for x, d in placed if x.get("kind") == "trend")
+        if not n:
+            words = f"{t} {who} post{'s' if t != 1 else ''} "
+        words += ("this week" if far <= 7 else "over the next two weeks" if far <= 14 else "on the next free days") + (
+            f", while {'it' + chr(39) + 's' if t == 1 else 'they' + chr(39) + 're'} fresh." if far <= 7 else ".")
     return placed, words
 
 
@@ -2823,10 +2913,11 @@ def piece_key(reel=None, what=None, design=None, stories=False, talk=None):
 
 def piece_on_calendar(kit, reel=None, what=None, design=None, stories=False, talk=None, st=None):
     st = st or calendar_state()
-    plain = False
+    plain = own = False
     if what == "carousel" and not design:
         design = carousel_design(kit)
         plain = design is None
+        own = plain and plain_slides(kit)
     for p in st["posts"]:
         if p["kit"] != kit.name:
             continue
@@ -2837,7 +2928,7 @@ def piece_on_calendar(kit, reel=None, what=None, design=None, stories=False, tal
         if design and p.get("design") == design and (p["group"] == "stories") == bool(stories):
             return p
         kit_car = p.get("piece") == "carousel" or (str(p["id"]).startswith("q:") and (p["group"] == "carousel" or p.get("qrole") == "carousel"))
-        if plain and (kit_car or p.get("piece") == "design"):
+        if plain and (kit_car or (p.get("piece") == "design" and not own)):
             return p
         if design and not stories and kit_car and design == carousel_design(kit, (p.get("posted_at") or p["date"]) if p["stage"] == "posted" else None):
             return p
@@ -2902,16 +2993,22 @@ def made_posts():
             sp = {(k, p[k]): p for p in single_posts.own_posts(single_posts.load_posts(kit).get("posts") or []) for k in ("reel", "design", "talk") if p.get(k)}
         except (Exception, SystemExit):
             sp = {}
-        for rid, r in _reels_of(kit, {}).items():
+        try:
+            import kit_covers
+            gone = kit_covers.away(kit)
+        except (Exception, SystemExit):
+            gone = {}
+        made = {}
+        for rid, r in _reels_of(kit, made).items():
             single = sp.get(("reel", rid))
-            if not (r.get("made") or single):
+            if not (r.get("made") or single) or rid in gone.get("reel", ()):
                 continue
             if piece_on_calendar(kit, reel=rid, st=st) is not None:
                 continue
-            n0 = (r.get("order") or [{}])[0].get("n")
+            clip = _reel_clip(kit, r, made)
             out.append({"kit": kit.name, "shoot": name, "title": (single or {}).get("name") or r.get("name") or "Reel",
                         "kindname": KIND_NAMES.get(r.get("kind") or "photos", "Photo reel"), "stage": "ready" if r.get("made") else "draft",
-                        "thumb": _thumb(kit, n0) if n0 else None, "reel": rid})
+                        "thumb": (clip[0] if clip else None) or _first_photo(kit, r), "reel": rid})
         for stories in (False, True):
             folder = kit / ".kit" / ("story-designs" if stories else "designs")
             try:
@@ -2929,6 +3026,8 @@ def made_posts():
                 if nm.endswith(EARLIER.strip()) or nm.endswith("(earlier draft)"):
                     continue
                 saved = design_saved(kit, did, stories)
+                if did in gone.get("stories" if stories else "carousel", ()):
+                    continue
                 if not (saved or ("design", did) in sp):
                     continue
                 if piece_on_calendar(kit, design=did, stories=stories, st=st) is not None:
@@ -2946,7 +3045,7 @@ def made_posts():
         for v in tv:
             t = _talk_reel(kit, v["id"])
             single = sp.get(("talk", v["id"]))
-            if t is None or not (t["made"] or single):
+            if t is None or not (t["made"] or single) or v["id"] in gone.get("talk", ()):
                 continue
             if piece_on_calendar(kit, talk=v["id"], st=st) is not None:
                 continue
@@ -3421,10 +3520,18 @@ def _no_clips_yet(kit, vid):
             rec, rows, stamp = reel_page.sync(kit)
             if not stamp or reel_page.reels.current(rec, reel_page.REEL_FIRST) != vid:
                 return
-            ms = [m for m in (rec.get("moments") or []) if isinstance(m, dict) and m.get("by") == "you"]
-            if ms == rec.get("moments"):
-                return
-            rec["moments"] = ms
+            if reel_page.shares(kit):
+                sv = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
+                sel = sv.get("sel") if isinstance(sv.get("sel"), dict) else {}
+                style = reel_page.style_of(sv)
+                if isinstance(sel.get(style), list):
+                    return
+                rec["saved"] = dict(sv, sel=dict(sel, **{style: []}))
+            else:
+                ms = [m for m in (rec.get("moments") or []) if isinstance(m, dict) and m.get("by") == "you"]
+                if ms == rec.get("moments"):
+                    return
+                rec["moments"] = ms
             rec["rev"] = int(rec.get("rev") or 0) + 1
             rec.pop("from", None)
             reel_page.save(kit, rec)
@@ -3695,7 +3802,7 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
             if r.returncode != 0:
                 return False, ("the reel was started, but its clips couldn't be saved: "
                                + ((r.stdout.strip().splitlines() or [r.stderr.strip()])[-1]) + f" (the reel is \"{name}\"; run footage.py moments --reel on it)")
-        _draft_choices(kit, vid, vibe_for(idea), use_pick=rk != "broll", clips_style=("broll" if rk == "broll" else "backforth") if moments else None)
+        _draft_choices(kit, vid, vibe_for(idea), use_pick=rk != "broll", clips_style=("broll" if rk == "broll" else "backforth") if moments else None, clips=moments)
         draft["reel"] = vid
         draft["name"] = name
         fill_notes(kit, vid, idea)
@@ -3723,7 +3830,7 @@ def _make_draft(kit, idea, idea_id, nums, text, rows, by, moments, layout, again
                   + (f" ({aside[0].upper() + aside[1:]}; the calendar post now opens the new draft.)" if aside else "") + note)
 
 
-def _draft_choices(kit, vid, vibe, use_pick=True, clips_style=None):
+def _draft_choices(kit, vid, vibe, use_pick=True, clips_style=None, clips=None):
     import reel_page
     import reels
     if vibe not in reel_page.VIBES:
@@ -3738,7 +3845,7 @@ def _draft_choices(kit, vid, vibe, use_pick=True, clips_style=None):
                 if use_pick and claude:
                     reel_page.to_assistant_pick(saved, claude)
                 if clips_style:
-                    ids = [m["id"] for m in reel_page.moments_of(rec) if str(m.get("id") or "").startswith("m")][:12]
+                    ids = [i for i in _clip_moment_ids({"clips": list(clips or [])}, reel_page.moments_of(rec)) if i][:reel_page.MAX_CLIPS]
                     if ids:
                         saved["style"] = clips_style
                         saved["footage"] = True
@@ -3799,10 +3906,9 @@ def _clip_moment_ids(idea, moments):
         mid = None
         try:
             v, a = name(c.get("video")), float(c.get("start"))
-            for m in moments or []:
-                if m.get("id") not in used and name(m.get("video")) == v and abs(float(m.get("start")) - a) < 0.02:
-                    mid = m["id"]
-                    break
+            near = [m for m in moments or [] if m.get("id") not in used and name(m.get("video")) == v and abs(float(m.get("start")) - a) < 0.02]
+            near.sort(key=lambda m: (c.get("end") is not None and abs(float(m.get("end")) - float(c["end"])) >= 0.02, m.get("by") == "you"))
+            mid = near[0]["id"] if near else None
         except (AttributeError, TypeError, ValueError):
             mid = None
         if mid:
@@ -4025,6 +4131,8 @@ def kit_state(kit):
             y["dcard"] = card_slides(kit, x, vcache)
         y["tag"] = KINDS.get(x["kind"], KINDS["photos"])["tag"]
         y["short"] = KINDS.get(x["kind"], KINDS["photos"])["short"]
+        y["at"] = str(x.get("at") or "")[:10] if re.match(r"\d{4}-\d\d-\d\d", str(x.get("at") or "")) else ""
+        y["batch"] = x.get("batch") if isinstance(x.get("batch"), int) else 0
         y["group"] = group_of(x)
         y["on"] = c["date"] if c else None
         y["stage"], y["words"] = stage, words
@@ -4035,12 +4143,17 @@ def kit_state(kit):
     trends = [dict(t, picked=t["id"] in picked_trends, on=(picked_trends.get(t["id"]) or {}).get("on"),
                    seen_words=_seen_words(t.get("seen")),
                    words=t.get("words"), stage_words=(picked_trends.get(t["id"]) or {}).get("words") or "") for t in fresh_trends()]
+    fresh_ids = {t["id"] for t in trends}
+    trends += [dict(x["trend"], picked=True, on=None, seen_words=_seen_words(x["trend"].get("seen")), stage_words="")
+               for tid, x in picked_trends.items() if tid and tid not in fresh_ids and not x.get("on")]
     t0 = today()
     asked = load_asked()
     ai = (asked.get("ideas") or {}).get(kit.name) or {}
     st_ideas = copy_state(ai, len([x for x in ideas if x.get("kind") != "trend"]) <= int(ai.get("before") or 0))
     making_ideas, copied_ideas = st_ideas == "making", st_ideas == "copied"
     at = asked.get("trends") or {}
+    if not isinstance(at, dict) or at.get("kit") != kit.name:
+        at = {}
     try:
         trends_at = str(load_trends().get("at") or "")
     except Unreadable:
@@ -4226,6 +4339,16 @@ def open_post(kit, post):
             return reel_page.post_address(kit.name, kind, reel)
         return reel_page.kind_address(kit.name, kind)
     if carousel:
+        if plain_slides(kit):
+            try:
+                import design
+                import kit as kit_mod
+                import kit_covers
+                go = kit_covers.slides_door(kit, kit_mod.carousel_files(kit), bool(design.count_worked_on(kit)))
+                if go.startswith("/"):
+                    return go
+            except (Exception, SystemExit):
+                pass
         return f"/design.html?kit={quote(kit.name)}"
     return f"/content/{quote(kit.name)}/Post%20kit.html"
 
@@ -4404,7 +4527,7 @@ def handle_post(handler, path, query):
             what = body.get("what")
             if what not in ("drafts", "ideas", "trends"):
                 return _json(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 400)
-            kit = arrange.kit_by_name(body.get("kit")) if what != "trends" else None
+            kit = arrange.kit_by_name(body.get("kit")) if what != "trends" or body.get("kit") else None
             if what != "trends" and kit is None:
                 return _json(handler, {"ok": False, "words": arrange.NOT_UNDERSTOOD}, 404)
             note_asked(what, kit)
@@ -4546,7 +4669,7 @@ def cmd_look(kit, notes=False):
         except Unreadable as e:
             say(f"(couldn't read {e} just now)")
         fresh = fresh_trends()
-        say(f"TRENDS THIS WEEK: {len(fresh)}" + ("" if fresh else " (none saved: \"What's trending right now?\" finds them)"))
+        say(f"TRENDS THIS WEEK: {len(fresh)}" + ("" if fresh else " (none saved)"))
         say("ALWAYS: the FIRST three ideas are the whole shoot, in this order: a Photo reel, a Carousel,"
             " Stories, each marked \"whole\": true (their titles are set for you). Pick and order each the shared/carousels.md and curating.md way (the most dynamic"
             " photo first, a story that flows, variety), the reel too; each opens on a DIFFERENT photo. Then the detail and side ideas.")
@@ -4811,7 +4934,7 @@ def main():
                     return 1
                 with arrange.locked(home_lock()):
                     _write(HOME / TRENDS, {"found": today().isoformat(), "at": now(), "trends": ts})
-                say(f"SAVED: {len(ts)} trend{'s' if len(ts) != 1 else ''} for the week of {today().isoformat()}. Every post kit's page shows them under its ideas.")
+                say(f"SAVED: {len(ts)} trend{'s' if len(ts) != 1 else ''} for the week of {today().isoformat()}. Every shoot's ideas page shows them under Trending ideas.")
                 return 0
             note_started("trends")
             ts = fresh_trends()

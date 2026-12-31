@@ -202,11 +202,11 @@ const PLUS = `<span class="plus" role="img" aria-label="${esc(W.plus_aria)}">+</
 const n1 = (n, one, more) => many(n) + ' ' + (n === 1 ? one : more);
 function chips(m){
   const out = [];
-  if (m.reels) out.push(n1(m.reels, W.reel, W.reels));
-  if (m.talking) out.push(n1(m.talking, W.talking_reel, W.talking_reels));
-  if (m.carousels) out.push(n1(m.carousels, W.carousel, W.carousels));
-  if (m.stories) out.push(n1(m.stories, W.story, W.stories));
-  return out.length ? out.map(t => `<span>${esc(t)}</span>`).join('') : `<span class="none">${esc(W.none_made)}</span>`;
+  if (m.reels) out.push([n1(m.reels, W.reel, W.reels), 'reel']);
+  if (m.talking) out.push([n1(m.talking, W.talking_reel, W.talking_reels), 'reel']);
+  if (m.carousels) out.push([n1(m.carousels, W.carousel, W.carousels), 'carousel']);
+  if (m.stories) out.push([n1(m.stories, W.story, W.stories), 'stories']);
+  return out.length ? out.map(t => `<span class="k-${t[1]}">${esc(t[0])}</span>`).join('') : `<span class="none">${esc(W.none_made)}</span>`;
 }
 function card(k){
   const el = document.createElement('div'); el.className = 'kit'; el.tabIndex = 0; el.setAttribute('role', 'link'); el.dataset.kit = k.folder;

@@ -192,7 +192,7 @@ KIT_JS = r"""
     $('icSub').textContent = on ? fmt(on === 1 ? W.ic_sub1 : W.ic_sub, {n: on}) : W.ic_sub0;
     const first = xs.slice(0, SHOW).map(row).join(''), rest = xs.slice(SHOW).map(row).join('');
     $('icList').innerHTML = first + (rest ? `<div class="ic-more"${ALL ? '' : ' hidden'}>${rest}</div>` : '');
-    $('icAll').hidden = n <= SHOW; $('icAll').textContent = ALL ? W.ic_fewer : fmt(W.ic_all, {n});
+    $('icAll').hidden = true; $('icAll').textContent = ALL ? W.ic_fewer : fmt(W.ic_all, {n});
     $('icList').querySelectorAll('.ic-ir').forEach(el => el.ondblclick = e => {
       const d = S.ideas.find(y => y.id === el.dataset.id); if (!d || !d.on || e.target.closest('a')) return;
       location.href = `/idea-open?kit=${encodeURIComponent(KIT)}&idea=${encodeURIComponent(d.id)}`; });
@@ -203,7 +203,7 @@ KIT_JS = r"""
         d.picked = !d.picked; drawList(); bar();
         const j = await post({action: d.picked ? 'pick' : 'unpick', id}); if (j && j.state) { S = j.state; drawAll(); }
         return; }
-      OPEN.has(id) ? OPEN.delete(id) : OPEN.add(id); drawList();
+      location.href = $('icBig').getAttribute('href');
     });
   }
   function trendSmall(t){
@@ -362,6 +362,9 @@ def kit_words(kit, rec_kit=None):
     w["rnote"] = "(Photos are shown in order. They're cut to the beat when you add your song.)"
     w["on_screen"] = "On screen, something like"
     w["trend_tag"] = "Trend: {t}"
+    short = ideas.short_of(kit)
+    for k in ("trend_none", "trend_more", "trend_line", "tr_copy"):
+        w[k] = w[k].replace("{short}", short)
     return w
 
 
@@ -383,9 +386,8 @@ def kit_section(kit):
              "<section id='ideas'><div id='ideasRoot'>"
              f"<p class='ic-unread' id='icUnread' hidden>{e(w['unread'])}</p>"
              "<div class='idc' id='idc' hidden><div class='ic-hd'><div>"
-             f"<p class='ic-ak'>{e(w['ak_eyebrow'])}</p><h2 id='icH'></h2><p class='ic-sub' id='icSub'></p>"
+             f"<p class='ic-ak'>{e(w['ak_eyebrow'])}</p><h2 id='icH'></h2><p class='ic-sub' id='icSub'></p></div>"
              f"<a class='ic-big' id='icBig' href='{e(st['big'])}'></a></div>"
-             f"<a class='ic-cal' href='/calendar'>{e(w['ic_cal'])}</a></div>"
              "<div class='ic-list' id='icList'></div><button class='ic-all' id='icAll' type='button' hidden></button>"
              "<div class='ic-tr' id='icTr'></div>"
              f"<section class='trend' id='trFull' hidden><h2>{e(w['trend_a'])} <span>{e(w['trend_b'])}</span></h2>"
@@ -1523,7 +1525,7 @@ CAL_PAGE_CSS = r"""
 .reread{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0 0;font:14px "Helvetica Neue",Helvetica,Arial,sans-serif;color:#55545A;max-width:640px}
 .reread code{background:#fff;border:1.5px solid #16161A;padding:9px 12px;font:15px "Helvetica Neue",Helvetica,Arial,sans-serif;color:#16161A}
 .reread button{background:#D9603A;color:#fff;border:0;padding:10px 16px;font:700 14px "Helvetica Neue",Helvetica,Arial,sans-serif;cursor:pointer}
-body.gridv{background:#F3EEE7}
+body.gridv{background:#EDEAE4}
 .gp[hidden],.cal[hidden]{display:none}
 .gp{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:#16161A}
 .gp .gph{margin:6px 0 14px;padding-top:34px}.gp .gph h2 span{color:#D9603A}
@@ -1880,8 +1882,9 @@ _kit_css_pages_font = kit_css
 
 
 def kit_css():
+    import two_looks
     return (_kit_css_pages_font().replace("var(--sans)", MOCK_FONT)
-            + f"#ideas h1,#ideas h2,#ideas h3,#ideasFixed h3{{font-family:{MOCK_FONT};font-weight:700}}" + IDC_CSS)
+            + f"#ideas h1,#ideas h2,#ideas h3,#ideasFixed h3{{font-family:{MOCK_FONT};font-weight:700}}" + IDC_CSS + two_looks.KIT)
 
 
 NOTE_JS = r"""
@@ -1990,6 +1993,9 @@ BIG_CSS = r"""
 .idea .os i{font-style:normal;display:block}
 .idea .snd2{font-size:12.5px;color:var(--ink-2)}
 .tag.tr{border-color:var(--orange);color:var(--orange)}
+.getnew{background:#F5F3EF;padding:24px 26px;margin:24px 0 34px;max-width:760px}.getnew[hidden]{display:none}.getnew h2{font-size:clamp(24px,2.6vw,32px);line-height:1.08;margin:0 0 8px}
+.getnew p{font-size:16px;line-height:1.45;color:var(--ink-2);margin:0 0 12px;max-width:40em}.getnew ol{margin:0 0 14px;padding-left:1.25em;font-size:15.5px;line-height:1.6}.getnew .said{margin:8px 0 0;color:#2F7D4F;font-weight:700;font-size:14.5px}.getnew .said[hidden],#newBtn[hidden],#lede[hidden],.getnew .steps0[hidden]{display:none}
+.getnew .copyline{margin:0;max-width:600px}#newBtn{margin:0 0 22px}#trNote[hidden]{display:none}
 .trline{margin-top:14px;max-width:640px}.trline p{font-size:13px;color:var(--ink-2);margin:0 0 4px}
 .copyline{display:flex;gap:8px;margin:6px 0 10px}.copyline code{flex:1;background:#fff;border:1.5px solid var(--ink);padding:11px 12px;font:15px "Helvetica Neue",Helvetica,Arial,sans-serif}
 """
@@ -2014,10 +2020,36 @@ BIG_JS = r"""
     catch (e) { toast(W.didnt); return null; }
   }
   const ideasOnly = () => S.ideas.filter(x => x.kind !== 'trend');
+  let NEWOPEN = false;
+  $('newBtn').onclick = () => { NEWOPEN = !NEWOPEN; $('getnew').hidden = !NEWOPEN; };
+  async function copyFrom(id){
+    const line = $(id).textContent; let ok = false;
+    try { const r = document.createRange(); r.selectNodeContents($(id)); const s = getSelection(); s.removeAllRanges(); s.addRange(r); ok = document.execCommand('copy'); if (ok) s.removeAllRanges(); } catch (e) {}
+    if (!ok && navigator.clipboard) { try { await navigator.clipboard.writeText(line); ok = true; } catch (e) {} }
+    return ok;
+  }
+  let TRHAND = null;
+  const trendIdeas = () => ideasOnly().filter(d => d.trend);
+  function saidTrends(){
+    if (TRHAND !== null && (S.making_trends || trendIdeas().length > TRHAND)) TRHAND = null;
+    $('trSaid').textContent = S.making_trends ? W.making_trends : TRHAND !== null ? W.copy_by_hand : S.copied_trends ? W.copied_paste : '';
+  }
+  $('trCopy').onclick = async () => { const ok = await copyFrom('trLine'); if (ok) S.copied_trends = true; TRHAND = ok ? null : trendIdeas().length; saidTrends(); if (ok) post({action: 'asked', what: 'trends'}); };
+  $('getCopy').onclick = async () => {
+    const ok = await copyFrom('getLine');
+    $('getSaid').hidden = false; $('getSaid').dataset.n = ideasOnly().length; $('getSaid').textContent = ok ? W.copied_paste : W.copy_by_hand;
+    if (ok) { $('getCopy').textContent = W.copied; setTimeout(() => { $('getCopy').textContent = W.copy; }, 1800); post({action: 'asked', what: 'ideas'}); }
+  };
   function drawIdeas(){
-    const g = $('ideas'); g.innerHTML = '';
-    const xs = ideasOnly();
-    $('none').hidden = !!xs.length;
+    const g = $('ideas'), tg = $('trideas'); g.innerHTML = ''; tg.innerHTML = '';
+    const all = ideasOnly(), when = d => String(d.at || '').slice(0, 10);
+    const xs = all.filter(d => !d.trend).concat(all.filter(d => d.trend).sort((a, b) => when(b).localeCompare(when(a)) || (b.batch || 0) - (a.batch || 0)));
+    $('lede').hidden = !xs.length; $('newBtn').hidden = !xs.length; if (xs.length && S.making_ideas === false && $('getSaid').dataset.n && +$('getSaid').dataset.n < xs.length) { NEWOPEN = false; $('getSaid').hidden = true; delete $('getSaid').dataset.n; }
+    $('getnew').hidden = !!xs.length && !NEWOPEN; $('getH').textContent = xs.length ? W.big_new_h : W.big_get_h; $('getP').textContent = xs.length ? W.big_more : W.big_get.replace('{short}', S.short);
+    $('getLine').textContent = (xs.length ? W.more_line : W.ask_line).replace('{short}', S.short);
+    if (S.making_ideas) { $('getSaid').hidden = false; $('getSaid').textContent = fmt(W.making_ideas, {what: W.what}); $('getSaid').dataset.m = 1; }
+    else if ($('getSaid').dataset.m) { $('getSaid').hidden = true; delete $('getSaid').dataset.m; }
+    if (S.unreadable === 'ideas') { $('getnew').hidden = $('newBtn').hidden = true; $('lede').hidden = false; $('lede').textContent = W.unread; }
     xs.forEach(d => {
       const on = !!d.picked && !d.on;
       const go = `/idea-open?kit=${encodeURIComponent(KIT)}&idea=${encodeURIComponent(d.id)}`;
@@ -2046,7 +2078,7 @@ BIG_JS = r"""
       else if (d.cover2) pic = `<div class="pic"><div class="half" style="background-image:url('${ph(d.cover)}')"></div><div class="half" style="background-image:url('${ph(d.cover2)}')"></div>${tick}</div>`;
       else pic = `<div class="pic" style="background-image:url('${ph(d.cover || (d.photos || [])[0])}')">${tick}</div>`;
       const lines = [...new Set((d.text || []).map(w => w.text))];
-      el.innerHTML = pic + `<div class="tx"><div class="tags"><span class="tag ${d.film ? 'film' : ''}">${esc(d.tag)}</span>${d.feel ? `<span class="tag feel">${esc(d.feel)}</span>` : ''}${d.trend ? `<span class="tag tr">${esc(fmt(W.trend_tag, {t: d.trend}))}</span>` : ''}</div>`
+      el.innerHTML = pic + `<div class="tx"><div class="tags"><span class="tag ${d.film ? 'film' : ''} k-${/carousel/i.test(d.tag) ? 'carousel' : /stor(y|ies)/i.test(d.tag) ? 'stories' : 'reel'}">${esc(d.tag)}</span>${d.feel ? `<span class="tag feel">${esc(d.feel)}</span>` : ''}${d.trend ? `<span class="tag tr">${esc(fmt(W.trend_tag, {t: d.trend}))}</span>` : ''}</div>`
         + (d.on ? `<div class="onrow"><a class="oncal" href="${go}">${esc(fmt(W.on_cal, {day: dayw(d.on)}))}</a><a class="openit" href="${go}">${esc(W.open_idea)}</a></div>` : '')
         + `<h3>${esc(d.title)}</h3>` + (swipes ? `<div class="cnote">${esc(d.dcard ? (d.kind === 'stories' ? W.dsnote : W.dcnote) : (d.kind === 'stories' ? W.snote : W.cnote))}</div>` : (plays && (d.kind === 'photos' || d.kind === 'trend')) ? `<div class="cnote">${esc(W.rnote)}</div>` : (plays && d.clips && d.clips.length) ? `<div class="cnote">${esc(d.kind === 'broll' ? W.bnote : W.vnote)}</div>` : '') + `<p>${esc(d.why)}</p>`
         + (lines.length ? `<div class="oslbl">${esc(W.on_screen)}</div><div class="os">${lines.map(t => `<i>“${esc(t)}”</i>`).join('')}</div>` : '')
@@ -2062,7 +2094,10 @@ BIG_JS = r"""
         d.picked = !d.picked; drawIdeas(); bar();
         const j = await post({action: d.picked ? 'pick' : 'unpick', id: d.id}); if (j && j.state) { S = j.state; drawAll(); }
       };
-      g.append(el);
+      if (d.trend) {
+        if (when(d)) { const h = document.createElement('div'); h.className = 'trday'; h.textContent = fmt(W.trend_found, {date: new Date(when(d) + 'T12:00').toLocaleDateString('en-US', {month: 'long', day: 'numeric'})}); el.querySelector('.tx').prepend(h); }
+        tg.append(el);
+      } else g.append(el);
       if (plays) player(el, d); else if (swipes) swiper(el);
     });
   }
@@ -2110,7 +2145,10 @@ BIG_JS = r"""
   }
   function drawTrends(){
     const g = $('trends'); g.innerHTML = '';
-    $('trNone').hidden = !!S.trends.length;
+    const mine = ideasOnly().some(d => d.trend);
+    $('trNone').hidden = false; $('trNote').hidden = !S.trends.length && !mine; if (mine) $('trNote').textContent = W.trend_mine;
+    $('trAsk').textContent = mine ? W.trend_more : W.trend_none;
+    saidTrends();
     S.trends.forEach(t => {
       const on = !!t.picked;
       const el = document.createElement('div'); el.className = 'tcard' + (on ? ' on' : '') + (TOPEN.has(t.id) ? ' open' : '');
@@ -2172,6 +2210,7 @@ BIG_JS = r"""
 
 def big_page_html(kit):
     import brand
+    import two_looks
     import ideas_look
     import look
     import this_computer
@@ -2184,17 +2223,21 @@ def big_page_html(kit):
     from urllib.parse import quote
     kit_url = f"/content/{quote(kit.name)}/{quote('Post kit.html')}"
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{e(brand.title(w['big_title'].format(short=short)))}</title><style>{look.font_css()}{ideas_look.css()}{BIG_CSS}</style></head>"
+            f"<title>{e(brand.title(w['big_title'].format(short=short)))}</title><style>{look.font_css()}{ideas_look.css()}{BIG_CSS}{two_looks.IDEAS}</style></head>"
             f"<body data-big-kit='{e(kit.name)}'><div class='wrap'>"
             f"<div class='top'><span><b>{e(name.upper())}</b> {e(brand.MAKER)}</span><span>{e(when)}</span></div>"
             f"<div class='crumb'><a href='/home'>{e(w['home'])}</a> · <a href='/make-posts'>{e(w['post_kits'])}</a> · <a href='{e(kit_url)}'>{e(short)}</a></div>"
-            f"<h1>{e(w['h_a'])} <span>{e(w['big_h_b'].format(short=short))}</span></h1>"
-            f"<p class='lede'>{e(w['lede'].format(what=w['what']))}</p>"
-            f"<p class='none' id='none' hidden>{e(w['big_none'])}</p>"
+            f"<div class='eyebrow'>Ideas</div><h1>{e(w['h_a'])} <span>{e(w['h_b'].format(short=short).rstrip('.'))}</span><em>.</em></h1>"
+            f"<p class='lede' id='lede' hidden>{e(w['lede'].format(what=w['what']))}</p>"
+            f"<button class='btn' id='newBtn' type='button' hidden>{e(w['big_new'])}</button>"
+            "<section class='getnew' id='getnew' hidden><h2 id='getH'></h2><p id='getP'></p>"
+            f"<ol>{''.join('<li>' + e(x) + '</li>' for x in w['big_steps'])}</ol>"
+            f"<div class='copyline'><code id='getLine'></code><button class='btn' id='getCopy' type='button'>{e(w['copy'])}</button></div>"
+            "<p class='said' id='getSaid' role='status' hidden></p></section>"
             "<div class='grid' id='ideas'></div>"
             f"<section class='trend'><h2>{e(w['trend_a'])} <span>{e(w['trend_b'])}</span></h2>"
-            f"<p class='tnote'>{e(w['trend_note'].format(week=st['week']))}</p><div class='tgrid' id='trends'></div>"
-            f"<div class='trline' id='trNone' hidden><p>{e(w['trend_none'])}</p><div class='copyline'><code>{e(w['trend_line'])}</code></div></div></section>"
+            f"<p class='tnote' id='trNote'>{e(w['trend_note'].format(week=st['week']))}</p><div class='tgrid' id='trends'></div>"
+            f"<div class='grid' id='trideas'></div><div class='trline' id='trNone' hidden><p id='trAsk'>{e(w['trend_none'])}</p><div class='copyline'><code id='trLine'>{e(w['trend_line'])}</code><button class='btn' id='trCopy' type='button'>{e(w['copy'])}</button></div><p class='trsaid' id='trSaid' role='status'></p></div></section>"
             "</div>"
             f"<div class='bar' id='bar'><span id='count'></span><button class='btn' id='go' type='button'>{e(w['go'])}</button>"
             f"<a class='btn' id='calgo' href='/calendar' hidden>{e(w['open_cal'])}</a></div>"

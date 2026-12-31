@@ -397,16 +397,41 @@ def use_video(kit, name, first_cut=False):
     return change(kit, fn)
 
 
+def _splits_to(eng, had, words):
+    old = had.get("words")
+    try:
+        return isinstance(old, list) and eng.one_by_one(eng.clean(old))[0] == words
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return False
+
+
+def _edited_elsewhere(kit, name, eid):
+    if eid is None:
+        return False
+    slim = _slim(kit)
+    now = reels.current(slim, TALK_FIRST)
+    for vid, d in reels.each(slim, TALK_LIVE, TALK_FIRST):
+        for v, e in [(d.get("video"), d)] + list((d.get("earlier") if isinstance(d.get("earlier"), dict) else {}).items()):
+            if vid != now and v == name and isinstance(e, dict) and e.get("words_of") == eid and any(e.get(k) for k in EDIT_FIELDS):
+                return True
+    return False
+
+
 def put_words(kit, name, key, words, info=None, more=None, again=False, switch=True, first_cut=False):
     kit = Path(kit)
     eng = _engine()
     words = eng.clean(words)
+    if first_cut:
+        words = eng.one_by_one(words)[0]
     kitmod.hidden(kit)
     with kitmod._held(kit / ".kit" / "talking-words.lock", LOCK_WAIT) as got:
         if got is False:
             raise Busy(BUSY)
         wf = _words_file(kit)
         had = words_for(kit, name, wf)
+        if (had and first_cut and had.get("key") == key and had.get("words") != words and _splits_to(eng, had, words)
+                and (not again or _edited_elsewhere(kit, name, _entry_id(had)))):
+            words = had["words"]
         rewrote = bool(had) and (had.get("words") != words or had.get("key") != key)
         eid = words_id(key, words)
         entry = {"key": key, "id": eid, "words": words, "sentences": eng.sentences(words), "transcribed": time.time()}
@@ -1816,6 +1841,12 @@ def state_for_page(kit, rev=None, mark=None, photos=False):
     earlier = rec.get("earlier") if isinstance(rec.get("earlier"), dict) else {}
     out["kept_for"] = sorted(k for k in earlier if isinstance(k, str))
     vers = reels.info(slim, TALK_FIRST)
+    try:
+        import kit_covers
+        gone = kit_covers.away(kit)["talk"]
+        vers["versions"] = [v for v in vers["versions"] if v["id"] not in gone or v["id"] == vers["current"]]
+    except (Exception, SystemExit):
+        pass
     return {"ok": True, "short": short_name(kit), "rev": now, "mark": fmark, "stamp": arrange.sheet_stamp(kit),
             "versions": vers["versions"], "current": vers["current"],
             "photos_gone": photos_gone,

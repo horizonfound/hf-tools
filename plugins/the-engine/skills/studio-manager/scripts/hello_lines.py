@@ -78,7 +78,7 @@ def gather(now=None):
         import look
         every = home_base.kits()
         f["kits_seen"] = sorted(k["folder"] for k in every)
-        f["kits"] = [{"folder": k["folder"], "short": look.short_name(k["folder"]) or k["folder"]}
+        f["kits"] = [{"folder": k["folder"], "short": look.short_name(look.kit_shown(k["folder"])) or k["folder"]}
                      for k in every if not k.get("archived")]
         if every:
             f["any_shoot"] = True

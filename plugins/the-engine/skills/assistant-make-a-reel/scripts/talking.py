@@ -140,6 +140,27 @@ def clean(words):
     return out
 
 
+def one_by_one(words):
+    out, where = [], []
+    for w in words:
+        parts = w["w"].split()
+        if len(parts) == 1 and parts[0].replace("\u2019", "'").rstrip(".,?!").lower() in ("'s", "'re", "'ll", "'d", "'ve", "'m", "n't", "'t") and out and "w0" not in w and "w0" not in out[-1]:
+            out[-1] = dict(out[-1], w=out[-1]["w"].rstrip() + parts[0], end=w["end"])
+            where.append((len(out) - 1, len(out) - 1))
+            continue
+        if len(parts) < 2 or "w0" in w:
+            out.append(w)
+            where.append((len(out) - 1, len(out) - 1))
+            continue
+        size, at, a = [len(p) + 1 for p in parts], w["start"], len(out)
+        for n, p in enumerate(parts):
+            end = w["end"] if n == len(parts) - 1 else round(at + (w["end"] - w["start"]) * size[n] / sum(size), 3)
+            out.append(dict(w, w=p, start=at, end=end))
+            at = end
+        where.append((a, len(out) - 1))
+    return out, where
+
+
 def _words(rec):
     w = _d(rec).get("words")
     if isinstance(w, list) and all(_word_ok(x) for x in w):

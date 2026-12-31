@@ -61,7 +61,7 @@ What the page does by itself, so you don't do it again (the full tour of its ste
 
 - **Choose video** opens the computer's own window for one video; the one they pick lands in the shoot's Talking folder (on a post kit that points it is used where it is, and there is no folder). Never tell them to drag it anywhere. **Edit my video** turns the chosen video into a script (a minute of video takes about a minute), cut by rule the moment it is made ("The first cut, by rule", below), and then shows the line to copy into the chat ("Edit my talking reel for <shoot>", below); the edit itself stays hidden until you say it is done. Above the button they choose **Just the cuts** or **Cuts and visuals** (with a box for a note about the visuals, which the line then carries). Then the heading "Your photos and videos", and under it "Who puts them with what you say?": **I'll add them** or **The Assistant places them**.
 - **Zooms, speeds, captions, Split, Delete, Undo and Redo, picking several clips, How much and How fast** are all theirs to press on the page. You have no command for any of them (rule 3). If they ask how to do one, read the page tour and tell them in a line.
-- **Fixing a misheard word.** They fix it themselves on the page: double-click it (or highlight a few and press **Fix the words**), type the right words, Enter. **You never fix a word for them (rule 3)**; if they ask you to, tell them how in one line: "Double-click the word on the page and type the right one." The cuts and the timing never change. `show` and `photos` print the fixed word as the word; `status` says how many they fixed, never which.
+- **Fixing a misheard word.** They fix it themselves on the page: double-click it (or highlight a few and press **Edit text**), type the right words, Enter. **You never fix a word for them (rule 3)**; if they ask you to, tell them how in one line: "Double-click the word on the page and type the right one." The cuts and the timing never change. `show` and `photos` print the fixed word as the word; `status` says how many they fixed, never which.
 - **+ Add more photos** (in the photo pop-up's footer) opens the shoot's Photos folder, and photos they put there get the next numbers; on a post kit that points, and on a single post, it opens the box that adds photos instead, and there is no folder. **Every photo keeps its number** (new ones are numbered after the highest ever given, and a photo that is gone keeps its number unused), so a contact sheet you drew still matches; run the sheet command again before you place, to see the new ones.
 
 The page looks for your cut and your photos every few seconds and shows them by itself. Don't reload it. Each talking video keeps its own edit: when they choose another video in the Talking folder, the first one's cuts and photos are kept and come back when they go back to it.
@@ -78,7 +78,7 @@ The page looks for your cut and your photos every few seconds and shows them by 
 
 ## The first cut, by rule
 
-The moment a script is made, the Assistant cuts it by rule, with nobody asked; never ask whether they cut or the Assistant cuts. It only ever cuts; every cut word is crossed out in the script and one press brings it back (highlight it, Bring back). What the rule takes out:
+The moment a script is made, the Assistant cuts it by rule, with nobody asked; never ask whether they cut or the Assistant cuts. It only ever cuts; every cut is a small orange note in the script ("2 lines cut"); a click opens it, and its words come back the same way (highlight them, Bring back). What the rule takes out:
 
 - **the warm-up:** opening sentences that are only a test or a start ("OK so this is my test", "testing, one two three", "is this recording?", "here we go"), and everything before "let me start over" or "take two" when that is said in the first half minute;
 - **filler** that is only ever filler: um, uh, er, hmm. Never "like", "so" or "you know";
@@ -237,4 +237,4 @@ Say "first time on this, tell me if anything looks off" the first time each of t
 
 - **Two slow zooms side by side look odd** (the picture snaps back to normal size at the cut and grows again): tell them how to make them one. Click the first clip on the timeline, hold Command (Ctrl on a PC) and click the next, then press Slow zoom, and the two become one long zoom.
 - **A slow zoom on a short stretch looks fast:** say that is how it works today.
-- **The first cut took out something it shouldn't have:** tell them how to bring it back (highlight it, Bring back).
+- **The first cut took out something it shouldn't have:** tell them how to bring it back (click the orange note, highlight the words, Bring back).

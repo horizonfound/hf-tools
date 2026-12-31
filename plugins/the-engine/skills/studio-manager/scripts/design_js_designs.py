@@ -593,6 +593,18 @@ DESIGN_DESIGNS_JS = r"""
     });
   }
   newBtn.addEventListener('click', function(){ openGallery(false, newBtn); });
+  if (/[?&]new=1(?:&|$)/.test(location.search)) {
+    var newOne = false;
+    D.on('render', function(){
+      if (newOne || busy || D.blocked || !D.design || !D.st) return;
+      newOne = true;
+      setTimeout(function(){
+        try { var u = new URL(location.href); u.searchParams.delete('new'); history.replaceState(history.state, '', u); } catch (e) {}
+        var b = STORY ? newSetBtn : newBtn;
+        if (b && !b.disabled && !(STORY && D.design.untouched)) b.click();
+      }, 80);
+    });
+  }
   if (addBtn) addBtn.addEventListener('click', function(){ openGallery(true, addBtn); });
   gClose.addEventListener('click', closeGallery);
   var naming = false;

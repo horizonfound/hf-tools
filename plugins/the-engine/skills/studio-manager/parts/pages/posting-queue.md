@@ -31,6 +31,5 @@ When a post is done or **Put it on my calendar** is pressed: "✓ Your carousel 
 
 ## The post kit page: Put it on my calendar
 
-- The **Reels** card shows a preview of each reel by name ("In CapCut: <its newest project>", the calendar's stage and day, or "Not made yet").
-- Step 2 (**Put it on my calendar**) lists each piece as the calendar says it: "Fun Maternity: Ready · on your calendar Fri, Dec 18", "Reel 1: Posted · on your calendar Tue, Nov 17", "made, not on your calendar yet" or "not made yet", each with a small **Put it on my calendar** (the pop-up above) when it isn't on a day yet.
+- Every cover (reel, talking reel, carousel, stories) has a calendar button on its photo. A press opens the pop-up above; once the post has a day the button is a green check. It works before the post is finished.
 - The kit's lede ends with **My posting calendar →**.

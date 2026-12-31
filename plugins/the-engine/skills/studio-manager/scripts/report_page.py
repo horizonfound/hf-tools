@@ -96,9 +96,6 @@ a.go:hover .arr{transform:translate(2px,-2px)}
 .row b{font-size:13px;font-weight:600}.row span{color:var(--ink-2);font-size:14px;word-break:break-all}
 .card.f-lime p,.card.f-sun p{color:var(--ink)}
 .big-ok{font:600 clamp(24px,2.4vw,30px)/1.15 var(--sans);letter-spacing:-.02em;text-wrap:balance}
-.foot{background:var(--ink);color:var(--cream);overflow:hidden;margin-top:1rem}
-.foot .wrap{padding-top:2rem;font-size:14px;text-align:center;opacity:.9}
-.wordmark{font:600 clamp(40px,11.2vw,144px)/.78 var(--sans);letter-spacing:-.04em;white-space:nowrap;text-transform:uppercase;text-align:center;margin:1.2rem 0 -.22em;color:var(--coral)}
 @media(max-width:900px){.stats{grid-template-columns:1fr 1fr}.stat:nth-child(3){border-left:0}.stat:nth-child(n+3){border-top:1px solid var(--line)}
 .teasers{grid-template-columns:repeat(3,1fr)}.cards{grid-template-columns:1fr}}
 @media(max-width:600px){.teasers{grid-template-columns:repeat(2,1fr)}.bar .when{display:none}}
@@ -429,7 +426,6 @@ OUR_WORDS = {
     "f_chip": "copied and checked",
     "f_chip_wait": "not finished yet",
     "f_keep": "Nothing in the folder you backed up was changed. Leave it as it is until this report says every file is checked.",
-    "f_foot": "The folder you backed up is exactly as it was.",
     "aside_undated": "{n} with no date could not be sorted into a shoot: set aside, not deleted.",
     "own_disk": ("Your photos are on this {computer}'s own disk. An external drive is safer: if anything happens to "
                  "the computer, the photos on it go too. Plug one in and press Use a different drive next time."),
@@ -533,7 +529,7 @@ NEXT_SCRIPT = r"""<script>
     var b=ev.target.closest('button[data-k]'); if(!b||busy) return;
     var say=b.closest('section,.nx2')&&b.closest('section,.nx2').querySelector('.nx-say')||document.getElementById('nx-say');
     if(!live){ say.textContent=W.next_not_live; return; }
-    busy=true; say.textContent=W.next_opening;
+    busy=true; box.dataset.busy='1'; say.textContent=W.next_opening;
     fetch('next-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:b.dataset.k})})
       .then(function(r){ return r.json(); }).then(function(j){ busy=false;
         if(j&&j.ok&&j.url&&/^http:\/\/(127\.0\.0\.1|localhost):\d+\//.test(j.url)){
@@ -542,7 +538,8 @@ NEXT_SCRIPT = r"""<script>
           f.src=from+'/backup-box'; fr.appendChild(f); document.body.appendChild(fr); try{ f.focus(); }catch(e){}
         }
         else say.textContent=(j&&j.words)||W.next_cant;
-      }).catch(function(){ busy=false; say.textContent=W.next_cant; });
+        delete box.dataset.busy;
+      }).catch(function(){ busy=false; delete box.dataset.busy; say.textContent=W.next_cant; });
   });
 })();
 </script>"""
@@ -627,6 +624,7 @@ TWO_SCRIPT = r"""<script>
       keep.hidden=true; open.disabled=false; tell(st.line); bar.hidden=true; row.hidden=false; msg.textContent=st.line||''; go.disabled=!pick;
     } else { keep.hidden=true; }
     if(st.behind && st.state!=='copying') timer=setTimeout(ask,6000);
+    else if(st.state==='stopped' && st.lost) timer=setTimeout(function again(){ if(pop.hidden) ask(); else timer=setTimeout(again,6000); },6000);
   }
   function ask(){
     fetch('second-status',{cache:'no-store'}).then(function(r){ return r.json(); }).then(show)
@@ -1213,22 +1211,36 @@ REFRESH_SCRIPT = """
 """
 
 
-RELOAD_WAITS_FOR = "#sc-panel:not([hidden]),.tg-ask:not([hidden]),.fl-ed:not([hidden]),.queue .pick:not([hidden])"
+RELOAD_WAITS_FOR = "#nx[data-busy],.bkfr,#sc-panel:not([hidden]),.tg-ask:not([hidden]),.fl-ed:not([hidden]),.queue .pick:not([hidden])"
 REFRESH_SCRIPT = REFRESH_SCRIPT.replace("__OPEN__", RELOAD_WAITS_FOR)
 
 
-def home_link():
+def assistant_at():
     try:
         f = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio")) / "posting-url.txt"
         if f.exists():
             base = f.read_text(encoding='utf-8').strip().rsplit('/', 1)[0]
-            if not base.startswith(("http://127.0.0.1:", "http://localhost:")) or any(c in base for c in "'\"<> "):
-                return ""
-            return (f"<a class='homelink' href='{base}/home'><span aria-hidden='true'>&larr;</span><span class='long'>Back to home</span><span class='short'>Home</span></a>"
-                    f"<a class='homelink plain' id='to-backups' href='{base}/backups'>{html.escape(V35['backups'])}</a>")
-    except OSError:
+            if base.startswith(("http://127.0.0.1:", "http://localhost:")) and not any(c in base for c in "'\"<> "):
+                return base
+    except (OSError, ValueError):
         pass
     return ""
+
+
+NEW_LOOK = "<meta name='report-look' content='2'>"
+
+
+def header():
+    import topnav
+    base = assistant_at()
+    return ("<div class='wrap'>" + topnav.report_bar(base)
+            + (f"<a class='rp-back' id='to-backups' href='{base}/backups'>{html.escape(V35['backups'])}</a>" if base else "") + "</div>")
+
+
+def new_css():
+    import topnav
+    import two_looks
+    return topnav.CSS + two_looks.REPORT
 
 
 CARD_SCRIPT = """
@@ -1285,18 +1297,16 @@ def build(manifest, studio, card=None):
     e = html.escape
 
     out = [f"<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>",
-           f"<title>{e(brand.title(name))}</title><style>{look.head_css()}{CSS}{SHOOTS_CSS}{CARD_CSS if card else FALL_CSS}{OPTIONS_CSS}{V35_CSS}</style></head><body>"]
+           f"<title>{e(brand.title(name))}</title><style>{look.head_css()}{CSS}{SHOOTS_CSS}{CARD_CSS if card else FALL_CSS}{OPTIONS_CSS}{V35_CSS}{new_css()}</style>{NEW_LOOK}</head><body>"]
     if not card:
-        out.append(f"<div class='wrap'><div class='bar'>{home_link()}{brand.bar()}"
-                   f"<span class='when'>{e(nice_time(finished)) if finished else 'Still running'}</span>"
-                   + "</div></div>")
+        out.append(header())
 
     out.append("<section class='wrap hero card-hero'>" if card else "<section class='wrap hero'>")
     if card:
         out.append(f"<span class='eyebrow'>Card {int(card['n'])} of {int(card['of'])} · {e(name)}"
                    + (f" · {e(nice_time(finished))}" if finished else "") + "</span>")
     else:
-        out.append(f"<span class='eyebrow'>Backup report · {e(name)}</span>")
+        out.append(f"<span class='eyebrow'>Backup report · {e(name)} · {e(nice_time(finished)) if finished else 'Still running'}</span>")
     if problems:
         out.append(f"<h1 class='h1 bad'>Something needs you before this is <span class='swap'>safe.</span></h1>")
         out.append(f"<p class='lede'>{ok_dest:,} of {total:,} files are copied and checked. {e(OUR_WORDS['f_unchanged_now']) if a_folder else 'Nothing on the memory card has been changed'}; "
@@ -1500,9 +1510,6 @@ def build(manifest, studio, card=None):
     out.append("</div>")
     out.append("</div></div>")
 
-    if not card:
-        out.append(f"<footer class='foot'><div class='wrap'>{e(OUR_WORDS['f_foot']) if a_folder else 'Your memory card is exactly as it was.'}</div>"
-                   f"<div class='wordmark'>{e(brand.name())}</div></footer>")
     out.append("<div class='open-toast' id='open-toast'></div>"
                "<script>if(location.protocol.startsWith('http')){let last=0;const t=document.getElementById('open-toast');"
                "const tell=m=>{t.textContent=m;t.classList.add('on');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),3200)};"
@@ -1617,7 +1624,10 @@ def put_only(page, text):
 def only_pages(studio):
     import shoot_report
     recs = {n: record_file.look(studio / n)[0] for n in ("manifest.json", "index.json", "groups.json", "shoots.json", "names.json", shoot_report.SHOOT)}
-    bad = [n for n, st in recs.items() if st != "ok" and (st != "missing" or n in ("manifest.json", "groups.json", "shoots.json"))]
+    must = ["manifest.json", "groups.json", "shoots.json"]
+    if "class='shoots'" not in (studio / "report.html").read_text(encoding="utf-8"):
+        must = must[:1]
+    bad = [n for n, st in recs.items() if st != "ok" and (st != "missing" or n in must)]
     if bad:
         raise OSError("not built again: " + ", ".join(f"{n} {recs[n]}" for n in bad))
     first_look.MAKE_PICTURES = False

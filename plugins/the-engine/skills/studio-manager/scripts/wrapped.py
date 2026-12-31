@@ -222,7 +222,7 @@ def _kits():
             except (Exception, SystemExit):
                 photos = 0
             day = "" if is_vault else (_day(k.get("date")) or _day(k["folder"]) or "")
-            short = posts.shown_name(rec) if posts.clean_shown_name(rec.get("shown_name")) else (look.short_name(k["folder"]) or k["folder"])
+            short = posts.shown_name(rec) if posts.clean_shown_name(rec.get("shown_name")) else (look.short_name(posts.shown_name(rec, k["folder"])) or k["folder"])
             out.append({"folder": k["folder"], "short": short, "date": day, "photos": photos,
                         "vault": is_vault,
                         "reel_days": _reel_days(d, rec), "carousel_days": _set_days(rec, "laid_out", "carousel_set"),

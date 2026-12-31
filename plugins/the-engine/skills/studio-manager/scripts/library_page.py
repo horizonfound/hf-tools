@@ -15,6 +15,7 @@ sys.path.insert(0, str(HERE))
 import addons
 import studio_file
 import this_computer
+import two_looks
 import vault
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
@@ -1022,8 +1023,9 @@ function render(){
     var mine = list.filter(function(it){ return it.key === s.key; });
     if (!mine.length) return;
     shown = shown.concat(mine);
-    grid.appendChild(el('h3', 'month', s.date ? s.name + ' · ' + s.date : s.name));
-    mine.forEach(function(it){ grid.appendChild(tile(it)); });
+    var box = grid.appendChild(el('div', 'lbx'));
+    box.appendChild(el('h3', 'month', s.date ? s.name + ' · ' + s.date : s.name));
+    mine.forEach(function(it){ box.appendChild(tile(it)); });
   });
 }
 function tray(){
@@ -1328,7 +1330,7 @@ def page_html():
               f"{new_kit_box.script_tag()}<script>{PAGE_JS}</script>")
     return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{e(brand.title(O['tab_title']))}</title><style>{look.head_css()}{home_base.CSS}{vault_page.EVERY_CSS}{CSS}{first_time.CSS}"
-            "header.head .lede[hidden],#ask[hidden]{display:none}</style></head><body>"
+            "header.head .lede[hidden],#ask[hidden]{display:none}" + two_looks.LIBRARY + "</style></head><body>"
             f"<div class='wrap'><div class='bar'>{look.crumbs(trail)}{brand.bar()}</div>{body}</div>{first_time.script_tag()}{script}</body></html>")
 
 

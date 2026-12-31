@@ -158,7 +158,7 @@ T.step1 = {show: showVideos, chosen: function(){ return chosen; }};
     document.body.classList.remove('libdrag');
     if (!id || !s) return;
     e.preventDefault();
-    var se = (T.REC.sentences || [])[+s.getAttribute('data-k')]; if (!se) return;
+    var se = [+s.getAttribute('data-a'), +s.getAttribute('data-b')];
     var cs = T.cutSet(), a = -1, b = -1;
     for (var i = se[0]; i <= se[1]; i++) if (!cs.has(i)) { if (a < 0) a = i; b = i; }
     if (a < 0) { T.toast(W.drop_cut); return; }

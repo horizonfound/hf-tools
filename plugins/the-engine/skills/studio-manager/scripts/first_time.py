@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 HOME = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio"))
-PAGES = ("queue", "calendar", "grid", "library", "ideas")
+PAGES = ("queue", "calendar", "grid", "library", "ideas", "talking", "clips")
 GOT_IT = "Got it"
 POST_CAP = 4096
 

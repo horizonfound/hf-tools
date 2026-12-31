@@ -2688,7 +2688,7 @@ class Handler(SimpleHTTPRequestHandler):
             import arrange
             return arrange.handle_post(self, path, urlsplit(self.path).query)
         if path in ("/reel-save", "/reel-open", "/reel-make", "/reel-capcut", "/reel-moment", "/reel-version", "/reel-song-remove", "/reel-preview", "/reel-video", "/reel-song-bring", "/reel-song-trim", "/reel-song-list", "/reel-frame",
-                    "/reel-showing"):
+                    "/reel-showing", "/reel-editing"):
             import reel_page
             return reel_page.handle_post(self, path, urlsplit(self.path).query)
         if path in ("/words-save", "/words-carry", "/words-rhythm", "/words-queue", "/words-open"):

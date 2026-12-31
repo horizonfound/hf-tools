@@ -23,7 +23,7 @@ import exif_read
 
 this_computer.utf8_output()
 
-MAX_MOMENTS = 12
+MAX_MOMENTS = 30
 MOMENT_SECONDS = (3.0, 4.0)
 SLACK = 0.02
 DURING = 5.0
@@ -53,7 +53,7 @@ RULES = """How to choose (the full rules are in the reel skill's footage section
   The photos are the same with footage or without: the reel's photo pick, chosen on its own merit (the most
   beautiful and engaging, the ones that tell the best story, with variety and emotion). Never choose, leave out or
   move a photo because of a clip, and never limit the photos to the setting the footage shows.
-  MOMENTS: find the best moments, as many as are genuinely good, up to 12 at most (fewer is fine): engaging,
+  MOMENTS: find the best moments, as many as are genuinely good, up to 30 at most (fewer is fine): engaging,
   interesting, real reactions, the photographer and clients looking good. Judge each clip on how it looks; there
   are no banned kinds of moment. Loudness is a hint for where to look, never a reason to pick.
   Save each one 3 to 4 seconds long, starting where the good part starts; the first one never under 3 seconds.
@@ -378,6 +378,11 @@ def cmd_scan(kit, every=None, reel=None):
     for i, v in enumerate(vids, 1):
         t0 = time.time()
         f = v["facts"]
+        try:
+            import reel_simple
+            reel_simple.progress(kit, reel, i, len(vids))
+        except Exception:
+            pass
         say(f"(Looking at video {i} of {len(vids)}: {v['name']}"
             + (f", {mmss(float(f.get('length') or 0))} long" if not f.get("refused") else "") + "...)")
         if f.get("refused"):
@@ -689,9 +694,21 @@ def cmd_moments(kit, file, reel=None):
             theirs = [m for m in reel_page.moments_of(rec) if m.get("by") == "you"]
             raw = rec.get("moments") if isinstance(rec.get("moments"), list) else []
             earlier = [m for m in raw if not any(m is t for t in theirs)]
+            stay = []
+            if reel_page.shares(kit):
+                was = {m["id"]: m for m in reel_page.moments_of({"moments": earlier})}
+                for m in new:
+                    same = next((x for x in was.values() if (x["video"], round(float(x["start"]), 2), round(float(x["end"]), 2)) == (m["video"], m["start"], m["end"])), None)
+                    if same and not any(n is not m and n["id"] == same["id"] for n in new):
+                        m["id"] = same["id"]
+                        if same.get("named") is True:
+                            m.update(label=same.get("label") or "", named=True)
+                stay = [x for x in was.values() if not any(x["id"] == m["id"] for m in new)
+                        and (x.get("set") or x.get("named") is True or reel_page._uses(rec, x["id"], False) or not any(reel_page._same_clip(x, m) for m in new))]
+                earlier = [m for m in earlier if not any(m is x for x in stay)]
             if earlier:
                 rec.setdefault("earlier_looks", []).append({"when": time.time(), "moments": earlier})
-            rec["moments"] = theirs + new
+            rec["moments"] = theirs + new + stay
             rec["moments_at"] = time.time()
             if bts is not None:
                 rec["claude_bts"] = bts
@@ -711,6 +728,8 @@ def cmd_moments(kit, file, reel=None):
         if not (isinstance(rec.get("moments_found"), list) and rec.get("moments_found")):
             rec["moments_found"] = found_before
         note_found(rec, new)
+        if reel_page.shares(kit):
+            reel_page.share_clips(rec, new, reel)
         reel_page._stamp_names(rec, rows, stamp)
         reel_page.save(kit, rec)
         for m in new:
@@ -735,11 +754,13 @@ def cmd_moments(kit, file, reel=None):
     if bts is not None and not pick:
         say("NOTE: there is no photo pick for the reel without footage yet. Save the same photos with kit.py picks --reel, "
             "so the reel has the same photos with footage or without.")
+    if stay:
+        say(f"(The {len(stay)} clip{'s' if len(stay) != 1 else ''} found or changed earlier {'are' if len(stay) != 1 else 'is'} still on the page, after these.)")
     if moved:
         say("(A clip they had selected for a style is carried over to its new card; any that is gone was taken out of the selection.)")
     if earlier:
         say(f"(The {len(earlier)} moment{'s' if len(earlier) != 1 else ''} from my earlier look {'are' if len(earlier) != 1 else 'is'} kept in the record, not on the page.)")
-    say("The page shows them by itself in a few seconds, under Select your clips.")
+    say("The page shows them by itself in a few seconds, under Clips from your videos (or Your clips).")
     return 0
 
 

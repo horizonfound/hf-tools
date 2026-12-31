@@ -686,7 +686,7 @@ def facts(force_year=False, start=False):
         if kits:
             k = kits[0]
             favs = next((x["favs"] for x in (got or {}).get("kits", []) if x["folder"] == k["folder"]), [])
-            f["newest"] = {"short": look.short_name(k["folder"]) or k["folder"], "photo": pics.one(k["folder"], favs[0]) if favs else None}
+            f["newest"] = {"short": look.short_name(look.kit_shown(k["folder"])) or k["folder"], "photo": pics.one(k["folder"], favs[0]) if favs else None}
     except (Exception, SystemExit):
         pass
     if got:
@@ -767,12 +767,12 @@ HOME_LOOK = look.SEARCH_MAG + r"""
 CSS_EXTRA = home_base.CSS + HOME_LOOK + r"""
 html,body{background:var(--cream)}
 body{color:var(--ink);font:400 15px/1.5 var(--sans);letter-spacing:-.01em}
-.wrap{max-width:1180px;margin:0 auto;padding:0 clamp(16px,4vw,40px) 1rem}
-.bar{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:1.4rem;min-height:52px;border-bottom:1px solid var(--ink)}
+.wrap{max-width:1180px;margin:0 auto;padding:0 clamp(16px,4vw,40px) 1rem}html{scrollbar-gutter:stable}
+.bar{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:1.4rem;box-sizing:border-box;height:58px;min-height:0;padding:28px 0 10px;border-bottom:1.5px solid #16161A}
 .brand{white-space:nowrap;min-width:0}
-.brand b{font:700 13px/1 var(--sans);letter-spacing:-.01em;text-transform:uppercase;color:var(--accent)}
-.brand small{display:inline;margin:0 0 0 .8em;font:400 12px/1 var(--sans);letter-spacing:-.01em;text-transform:none;color:var(--ink-2)}
-.bar .when{margin:0;font:400 12px/1 var(--sans);color:var(--ink-2);text-align:right}
+.brand b{font:700 12px/1.5 var(--sans);letter-spacing:.04em;text-transform:uppercase;color:var(--accent)}
+.brand small{display:inline;margin:0 0 0 .35em;font:400 12px/1.5 var(--sans);letter-spacing:.04em;text-transform:none;color:#16161A}
+.bar .when{margin:0;font:400 12px/1.5 var(--sans);letter-spacing:.04em;color:#16161A;text-align:right}
 .bar .fold{display:inline-flex;align-items:baseline;gap:.8em;flex-direction:row-reverse}
 .bar .lnk{font:400 12px/1 var(--sans);letter-spacing:-.01em;color:var(--ink);background:none;border:0;padding:4px 0;cursor:pointer;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 @media(max-width:560px){.bar{grid-template-columns:minmax(0,1fr) auto}.bar .when{display:none}}
@@ -1674,8 +1674,8 @@ def page_html(query="", start=False):
     words.update(home_base.OUR_WORDS)
     words.update({"rc_didnt": W("rc_didnt")})
     words.update({k: W(k) for k in list(WORDS) + list(OUR_WORDS) if k.startswith("mk_")})
-    return ("<!doctype html><html lang='en'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
-            f"<title>{e(brand.title())}</title><style>{look.head_css()}{CSS_EXTRA}{backup_popup.CSS}{about_you.HOME_CSS}</style></head><body class='home30' data-stamp='{e(fingerprint())}' data-box='{1 if box_v35() else 0}'>"
+    return ("<!doctype html><html lang='en' class='h-off h-soft'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{e(brand.title())}</title><style>{look.head_css()}{CSS_EXTRA}{backup_popup.CSS}{about_you.HOME_CSS}{__import__('two_looks').HOME}</style></head><body class='home30' data-stamp='{e(fingerprint())}' data-box='{1 if box_v35() else 0}'>"
             f"<div class='wrap'><div class='bar'>{brand.bar()}"
             f"<span class='when' id='when'>{e(f['today'])}</span>"
             f"<span class='fold'>"

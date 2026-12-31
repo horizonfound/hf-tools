@@ -1075,7 +1075,7 @@ NO_NAMES_PC = ("I can't take stills from a video on this PC yet, so I can't see 
 NO_LOOK_CHAT = ("I can't take stills from a video on this PC yet, so I can't look through footage here. One free add-on "
                 "fixes that: \"set up my PC\".")
 
-NO_VIDEO_PC = ("Saving a finished video isn't on a PC yet: it needs a part only a Mac has today. Make this one in "
+NO_VIDEO_PC = ("Saving a finished video isn't on a PC yet: it needs a part only a Mac has today. Making it in "
                "CapCut works here, and your words go with it.")
 
 NO_TALKING_PC = ("Talking reels need a 64-bit PC, and this one (or its Python) is 32-bit. Your photo reel, carousel and "

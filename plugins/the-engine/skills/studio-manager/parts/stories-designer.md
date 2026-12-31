@@ -16,7 +16,7 @@ On a Windows PC, what a PC changes in the stories designer is in `parts/on-a-pc/
 
 The designer has a second shape for Instagram stories: each box is one 9:16 story, and they make the stories themselves on the computer instead of on their phone. It is theirs to drive, like the carousel's designer: you open it and step back. **A shoot's stories come in sets**, the way a carousel has designs: each set has a name, "My story sets" lists this shoot's sets, and "+ New set of stories" starts another beside the ones they have. A set they made is never replaced by a new one. A shoot whose stories were made before sets has them as its first set, just as they were.
 
-**When to open it.** "Make my stories", "lay out my stories", "design my stories", "add text to my stories", "put words on my stories", or anything else that means they want to make the stories themselves. They can get there without you: the kit page's Stories card opens it ("Make my stories →", "Open my stories →" once there are some), and Stories is in the shoot's row at the top of the designer. A shoot with no post kit has no designer; make the kit first (`parts/post-kit.md`).
+**When to open it.** "Make my stories", "lay out my stories", "design my stories", "add text to my stories", "put words on my stories", or anything else that means they want to make the stories themselves. They can get there without you: the kit page's **+ New stories** starts a set (**Make my stories →** on a post kit with nothing made yet), a press on a set's cover there opens that one, and Stories is in the shoot's row at the top of the designer. A shoot with no post kit has no designer; make the kit first (`parts/post-kit.md`).
 
 ```
 python3 <scripts>/design.py open "<kit>" --kind stories [--design <id>]

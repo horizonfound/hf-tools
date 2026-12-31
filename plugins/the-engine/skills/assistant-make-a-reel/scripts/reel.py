@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The Assistant, by Horizon Found."""
 import argparse
+import bisect
 import errno
 import json
 import subprocess
@@ -435,6 +436,57 @@ def cmd_songs(a):
 FPS = 30
 
 
+OWN_LEAST = 6
+
+
+def own_lengths(items, cut_f, song_from, grid, end_f=None):
+    T, half = list(grid.T), grid.half
+
+    def at_beat(t):
+        if t >= T[-1]:
+            return len(T) - 1 + (t - T[-1]) / half
+        if t <= T[0]:
+            return (t - T[0]) / half
+        i = bisect.bisect_right(T, t) - 1
+        return i + (t - T[i]) / ((T[i + 1] - T[i]) or half)
+
+    def time_of(x):
+        if x >= len(T) - 1:
+            return T[-1] + (x - (len(T) - 1)) * half
+        if x <= 0:
+            return T[0] + x * half
+        i = int(x)
+        return T[i] + (x - i) * (T[i + 1] - T[i])
+
+    def moved(f, beats):
+        if not beats:
+            return f
+        return int((time_of(at_beat(song_from + (f + 0.5) / FPS) + 2 * beats) - song_from) * FPS + 1e-6)
+    out, beats, off = [0], 0, False
+    for i, x in enumerate(items):
+        s, natural = out[i], cut_f[i + 1] - cut_f[i]
+        own = x.get("own") or {}
+        clip = x["kind"] == "clip"
+        most = int((float(x["length"]) - (float(own["s"]) if own.get("s") is not None else 0.0)) * FPS + 1e-6) if clip else None
+        if own.get("d"):
+            e, off = s + max(OWN_LEAST, int(round(float(own["d"]) * FPS))), True
+        else:
+            if off:
+                beats, off = int(round((s - cut_f[i]) / FPS / grid.period)), False
+            e = moved(cut_f[i + 1], beats)
+            while e - s < max(OWN_LEAST, 0.7 * natural):
+                beats += 1
+                e = moved(cut_f[i + 1], beats)
+        if clip and e - s > max(OWN_LEAST, most) and (own.get("d") or e - s > natural):
+            e, off = s + max(OWN_LEAST, most), True
+        out.append(e)
+    if end_f is not None and out[-1] > end_f:
+        if end_f - out[-2] < OWN_LEAST:
+            return None
+        out[-1] = end_f
+    return out
+
+
 def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None, variation=0, beat_file=None,
               song_length=None):
     vibe = timing.vibe_of(feel)
@@ -497,6 +549,13 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
                 room = min(float(last["seconds"]) + timing.CLIP_OVERSHOOT, float(last["length"]) - float(last["src"]))
                 end_f = min(end_f, cut_f[-2] + int(room * FPS + 1e-6))
             cut_f[-1] = max(cut_f[-1], end_f)
+    natural_f = cut_f
+    if any((x.get("own") or {}).get("d") for x in items) and len(cut_f) == len(items) + 1:
+        end_f = int((float(song_length) - song_from) * FPS + 1e-6) if song and song_length else None
+        cut_f = own_lengths(items, cut_f, song_from, grid, end_f)
+        if cut_f is None:
+            return None, {"problem": "STOP: Your reel is longer than your song now. Make something shorter, take something "
+                                     "out, or use a longer song.", "short_song": True}
     out = []
     for x, a, b in zip(items, cut_f, cut_f[1:]):
         piece = {"path": x["path"], "w": x.get("w", 0), "h": x.get("h", 0), "start_f": a, "dur_f": b - a,
@@ -505,7 +564,7 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
             piece["frame"] = x["frame"]
         if x["kind"] == "clip":
             length = float(x["length"])
-            src = float(x["src"])
+            src = float(x["src"]) if (x.get("own") or {}).get("s") is None else float(x["own"]["s"])
             if piece["dur"] > length + 1e-6:
                 over = piece["dur"] - length
                 if over > timing.CLIP_OVERSHOOT + 1e-6:
@@ -526,7 +585,7 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
     if n_build:
         steps = [round((cut_f[1] - cut_f[0]) / FPS / grid.period, 2)] * n_build + steps
     words, shortest, longest = timing.describe(items, steps, grid.period, vibe)
-    early = [round((beats[i] - song_from) - f / FPS, 3) for i, f in zip(idx, cut_f[n_build:])]
+    early = [round((beats[i] - song_from) - f / FPS, 3) for i, f in zip(idx, natural_f[n_build:])]
     clips = [k + 1 for k, x in enumerate(items) if x["kind"] == "clip"]
     photo_no = 0
     wide, wide_at, wide_clips = [], [], []
@@ -553,6 +612,8 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
                            f"{song_length or 0:.1f} seconds. A longer song, or fewer photos, fits them all.") if left_out
                           else timing.kind_note(items, vibe, song, song_length) if got["squeezed"] else None,
              "left_out": left_out,
+             "own": sum(1 for x in items if (x.get("own") or {}).get("d")),
+             "beat_times": [round(t - song_from, 3) for t in list(grid.T)[0::2] if -0.01 <= t - song_from <= cut_f[-1] / FPS + 12],
              "kept": got.get("kept")}
     return out, facts
 
@@ -714,6 +775,15 @@ def cmd_make(a):
         piece_hints = [hints[k] if kind == "photo" else None for kind, k in order]
     else:
         pieces_in, piece_hints = photos, hints
+    if getattr(a, "lens", None):
+        try:
+            lens = json.loads(Path(a.lens).read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError):
+            lens = {}
+        for at, (kind, k) in enumerate(order):
+            own = lens.get(("p:%d" % picks[k]) if kind == "photo" else ("c:%d" % (k + 1)))
+            if isinstance(own, dict):
+                pieces_in[at] = dict(pieces_in[at], own=own)
     picked = None
     if a.capcut_song:
         store = Path(a.store).expanduser() if a.store else capcut.default_store()
@@ -759,7 +829,7 @@ def cmd_make(a):
     wd = work_of(a)
     (wd / "reel.json").write_text(json.dumps({"plan": plan, "facts": facts}, indent=1), encoding="utf-8")
     plan_facts = {"clips": len(facts["clips"]), "photos": facts["photo_count"], "length": facts["length"],
-                  "tempo": facts["tempo"], "song": bool(song), "song_from": facts["song_from"]}
+                  "tempo": facts["tempo"], "song": bool(song), "song_from": facts["song_from"], "own": facts["own"], "beats": facts["beat_times"]}
     shown = [order[k] for k in facts["kept"]] if facts["kept"] is not None else order
     if getattr(a, "texts", None):
         try:
@@ -814,8 +884,8 @@ def cmd_make(a):
     n_cl, n_ph = len(facts["clips"]), facts["photo_count"]
     what = (f"{n_cl} clip{'s' if n_cl != 1 else ''} and " if n_cl else "") + f"{n_ph} photo{'s' if n_ph != 1 else ''}"
     if song:
-        say(f"Plan: {what}, {facts['length']:.1f} seconds, {facts['feel_words']} ({span}), every cut "
-            f"on the beat at about {facts['tempo']:.0f} beats a minute{when}.")
+        say(f"Plan: {what}, {facts['length']:.1f} seconds, {facts['feel_words']} ({span}), {'every cut' if not facts['own'] else 'the cuts'} "
+            f"on the beat{'' if not facts['own'] else ', except the lengths set by hand,'} at about {facts['tempo']:.0f} beats a minute{when}.")
     elif n_cl:
         say(f"Plan: {what}, {facts['length']:.1f} seconds, {facts['feel_words']} ({span}), no song: the cuts "
             f"follow an even {EVEN_BPM:.0f} beats a minute and the footage keeps its own sound.")
@@ -936,6 +1006,7 @@ def main():
     m.add_argument("--ignore-open", action="store_true")
     m.add_argument("--kit", help="the post kit this reel is for: its working files go in the kit's hidden .kit/reels")
     m.add_argument("--status", help="write what happened here as a small JSON, for the reel page")
+    m.add_argument("--lens", help="a JSON file {\"p:12\" or \"c:1\": {d: seconds on screen, s: where in the video it starts}}: the lengths they set by hand")
     m.add_argument("--frames", help="a JSON file {photo number: {x, y, zoom}}: where each photo sits in the tall frame")
     m.add_argument("--beats", help="a beat list to cut this song on (times in the song file given), from the reel page or timing_fix.py")
     m.add_argument("--work", help="a working folder of this run's own (the reel page's preview), in place of the kit's .kit/reels")

@@ -14,7 +14,7 @@ When they ask what something on the reel page, the vault's or a single post's re
 
 The plain singles `kit.py build` makes (the Singles folder) have no page of their own; they are changed by saying it, and you run `kit.py picks` again (a single post they lay out themselves is made in the designer, "A single post" in `parts/designer.md`). The plain stories `kit.py build` makes (one photo each) are changed the same way; the stories they make themselves are in the stories designer. (The older reel picker, `arrange.py --piece reel`, still works if you run it by name, but nothing links to it and you don't open it.)
 
-They can also get to the reel page without you: the kit page's Reels card ("Create my reels →", or "Create another reel →" once any reel of the shoot is made) opens it. The kit page has no door to the carousel's picker (its Carousel card opens the designer); open the picker for them when they ask to change or reorder the carousel's photos. A post kit being made opens only the kit page (`parts/post-kit.md`): never a picker or the reel page in the same breath, and never a pick.
+They can also get to the reel page without you: the kit page's **+ New reel** opens the chooser, and a press on a reel's cover there opens that reel. The kit page has no door to the carousel's picker (a carousel's cover opens the designer); open the picker for them when they ask to change or reorder the carousel's photos. A post kit being made opens only the kit page (`parts/post-kit.md`): never a picker or the reel page in the same breath, and never a pick.
 
 ## A line ARRANGED from `home.py pending`
 

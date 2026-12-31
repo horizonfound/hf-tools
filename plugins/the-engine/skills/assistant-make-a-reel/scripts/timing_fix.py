@@ -147,6 +147,10 @@ def _ask(kit, vid, st, saved, a):
         if not clips:
             return None, "footage is on for this reel, but no clips are selected on the page."
         ask.update(footage=rp.style_of(saved), clips=clips)
+        if saved.get("layout") and not broll:
+            ask["layout"] = saved["layout"]
+    if isinstance(saved.get("lens"), dict) and saved["lens"]:
+        ask["lens"] = saved["lens"]
     if a.song_start is not None:
         ask["song_start"] = a.song_start
     return ask, None

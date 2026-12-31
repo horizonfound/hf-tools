@@ -12,7 +12,8 @@ WORDS = {"main": "Main", "shoot": "This shoot"}
 NO_BAR = ("/", "/home")
 
 CSS = """
-.nv{font:12px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.04em;color:#16161A;margin:0 0 22px}
+html{scrollbar-gutter:stable}
+.nv{position:relative;width:min(1100px,calc(100vw - 48px));left:50%;transform:translateX(-50%);font:12px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.04em;color:#16161A;margin:0 0 22px}
 .nv-top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:20px;border-bottom:1.5px solid #16161A;padding:var(--nvpad,0) 0 10px}
 .nv-brand{white-space:nowrap}.nv-brand b{color:#D9603A}
 .nv-links{display:flex;justify-content:center;gap:24px}
@@ -28,6 +29,7 @@ CSS = """
 @media (max-width:700px){.nv-top{flex-wrap:wrap;gap:8px 16px}.nv-links{order:3;flex-basis:100%;gap:16px}.nv-date{margin-left:auto}}
 @media (min-width:701px) and (max-width:860px){.nv-top{grid-template-columns:1fr auto;row-gap:8px}.nv-links{grid-column:1/-1;grid-row:2;justify-content:flex-start}}
 @media (max-width:480px){.nv-top{grid-template-columns:auto minmax(0,1fr)}.nv-date{white-space:normal}}
+.nv-top{box-sizing:border-box;height:58px;padding:22px 0 8px;align-items:center}@media (max-width:860px){.nv-top{height:auto}}
 .nv+.bar,.nv+.top,.nv+.top+.crumb,.nv+.bar+nav.crumbs{display:none!important}
 """
 
@@ -61,6 +63,9 @@ def _kit_kind(name):
         k = arrange.kit_by_name(name)
         if k is not None and vault.is_vault(k):
             return "vault"
+        import kit as kitmod
+        if k is not None and kitmod.is_single(kitmod.load_rec(k)) and not arrange.sheet_rows(k):
+            return "single"
     except Exception:
         pass
     return "shoot"
@@ -81,7 +86,7 @@ def where(path, query):
     kit, row = None, None
     m = re.match(r"^/content/([^/]+)/Post kit\.html$", path)
     if m:
-        kit = m.group(1)
+        kit, row = m.group(1), "Post kit"
     elif path == "/shoot-ideas":
         kit, row = _one(q, "kit"), "Ideas"
     elif path in ("/reel.html", "/talking.html") or (path == "/arrange.html" and _one(q, "piece") == "reel"):
@@ -127,16 +132,24 @@ def shoot_row(kit, on):
             f"{html.escape(name.upper())}</span>" + "".join(_link(x, go[x], x == on) for x in SHOOT) + "</nav>")
 
 
-def bar(on, kit=None, row=None, pad="0", calendar=False):
+def bar(on, kit=None, row=None, pad="0", calendar=False, tall=False):
     links = "".join(_link(label, href, label == on, f" data-v='{'grid' if label == 'Grid' else 'cal'}'" if calendar and label in ("Calendar", "Grid") else "")
                     for label, href in MAIN)
-    h = (f"<div class='nv' style='--nvpad:{pad}'><div class='nv-top'><span class='nv-brand'><b>THE ASSISTANT</b> by Horizon Found</span>"
+    up = " style='margin-top:-22px'" if on in ("Calendar", "Grid") or tall else ""
+    h = (f"<div class='nv'{up}><div class='nv-top'><span class='nv-brand'><b>THE ASSISTANT</b> by Horizon Found</span>"
          f"<nav class='nv-links' aria-label='{WORDS['main']}'>{links}</nav><span class='nv-date'>{html.escape(today_words())}</span></div>")
     if kit and row:
         h += shoot_row(kit, row)
     if calendar:
         h += f"<script>{CAL_JS}</script>"
     return h + "</div>"
+
+
+def report_bar(base):
+    links = "".join(f"<a href='{html.escape(base + href, quote=True)}'>{html.escape(label)}</a>" for label, href in MAIN) if base else ""
+    return (f"<div class='nv'><div class='nv-top'><span class='nv-brand'><b>THE ASSISTANT</b> by Horizon Found</span>"
+            f"<nav class='nv-links' aria-label='{WORDS['main']}'>{links}</nav><span class='nv-date' id='nvDate'></span></div></div>"
+            "<script>document.getElementById('nvDate').textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})</script>")
 
 
 def page(path, query, body):
@@ -151,10 +164,22 @@ def page(path, query, body):
         after = text[m.end():m.end() + 40].lstrip()
         pad = "22px" if re.match(r"""<div\s+class=(["'])bar\1""", after) else "0"
         on, kit, row = w
-        text = text[:m.end()] + bar(on, kit, row, pad, calendar=path == "/calendar") + text[m.end():]
+        text = text[:m.end()] + bar(on, kit, row, pad, calendar=path == "/calendar", tall=path == "/single-ideas") + text[m.end():]
         i = text.find("</head>")
-        style = f"<style id='nvCss'>{CSS}</style>"
+        same = (".wrap{max-width:1132px}" if path in ("/calendar", "/single-ideas")
+                else (".nv-shoot{border-bottom:0;position:relative}.nv-shoot::after{content:'';position:absolute;left:50%;bottom:0;height:1px;"
+                      "width:min(1320px,calc(100vw - 47px));transform:translateX(-50%);background:#DCD6CC}") if path == "/design.html" else "")
+        import two_looks
+        if path in ("/reel.html", "/talking.html", "/design.html", "/arrange.html"):
+            same += two_looks.SHOOT
+        elif path == "/single-ideas":
+            same = two_looks.SINGLE_IDEAS
+        elif path in ("/make-posts", "/single-posts", "/calendar", "/library"):
+            same += two_looks.MAIN
+        elif path == "/backups":
+            same += two_looks.BACKUPS
+        style = f"<style id='nvCss'>{CSS}{same}</style>"
         text = text[:i] + style + text[i:] if i >= 0 else style + text
-        return text.encode("utf-8")
+        return two_looks.dress(text, path).encode("utf-8")
     except Exception:
         return body

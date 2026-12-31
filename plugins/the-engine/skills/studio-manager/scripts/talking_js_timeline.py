@@ -319,7 +319,7 @@ function multiRoom(){
   c.removeAttribute('id'); c.removeAttribute('aria-live'); c.setAttribute('aria-hidden', 'true');
   c.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;min-height:0;width:' + wd + 'px';
   el.parentNode.appendChild(c);
-  [W.multi_hint, T.fill(W.multi_selected, {n: 88})].forEach(function(words){ c.textContent = words; tall = Math.max(tall, c.offsetHeight); });
+  [W.multi_hint, T.fill(W.multi_selected, {n: 88})].forEach(function(words){ c.textContent = words; tall = Math.max(tall, c.getBoundingClientRect().height); });
   el.parentNode.removeChild(c);
   if (el.style.minHeight !== tall + 'px') {
     el.style.minHeight = tall + 'px';
