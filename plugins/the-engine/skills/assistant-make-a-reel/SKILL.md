@@ -5,7 +5,7 @@ description: The Assistant by Horizon Found, the reel. Turns a photographer's ed
 
 # Make a reel
 
-This is part of what the Assistant does, after the edit. The photographer has exported their edited photos. **They choose which photos go in**, on **the reel page** beside the chat: they put the photos in order, add their song, pick the vibe and press **Make my reel** (**Make it in CapCut** on a Behind the scenes or B-roll reel), and the page lays the photos on the beat of the song as a new CapCut project. They open CapCut, add their look (a text style, a filter, a template), and export. **You pick the photos only when they ask you to**, with the line the page gives them ("Pick my reel photos for <shoot>") or in their own words; then you pick the strongest ones and put them in an order that flows (Step 2). You save them the hour of cutting, and of choosing when they want that. You never make the look, and nothing posts.
+This is part of what the Assistant does, after the edit. The photographer has exported their edited photos. **They choose which photos go in**, on **the reel page** beside the chat: they put the photos in order, add their song, pick the vibe and press **Make it in CapCut** (**Make my reel** on the longer page: a single post, the old vault, a PC without its video helper), and the page lays the photos on the beat of the song as a new CapCut project. They open CapCut, add their look (a text style, a filter, a template), and export. **You pick the photos only when they ask you to**, with the line the page gives them ("Pick my reel photos for <shoot>") or in their own words; then you pick the strongest ones and put them in an order that flows (Step 2). You save them the hour of cutting, and of choosing when they want that. You never make the look, and nothing posts.
 
 **The song and the vibe are asked on the page, never in the chat.** Your part is opening the page, and the pick (Step 2) only when they ask for it. Don't ask "which song?" or "how should it move?" in the chat; the page asks both, with the songs they dropped in and the four vibes as buttons.
 
@@ -77,7 +77,7 @@ When they paste "Edit my B-roll for <shoot>" or "Edit my reel for <shoot>" (with
 
 ## Fix the timing: "Fix the timing on my reel for <shoot>[, <reel>][, and follow my note]"
 
-When they paste it, or say the cuts feel off the beat: `python3 <reel scripts>/timing_fix.py hear "<kit>" [--reel "<name>"]` and do what it prints. "Here's what I'd change about the photos in my <shoot> reel" (or about my carousel or stories): `python3 <assistant scripts>/style_notes.py add "<kit>" --format reel|carousel|stories [--reel "<name>"]`, and do what it prints.
+When they paste it, or say the cuts feel off the beat: `python3 <reel scripts>/timing_fix.py hear "<kit>" [--reel "<name>"]` and do what it prints. "Here's what I'd change about the photos in my <shoot> reel" (or about my carousel or stories): `python3 <assistant scripts>/style_notes.py add "<kit>" --format reel|carousel|stories [--reel "<name>"]`, and do what it prints. The reel page has no box for this: it tells them "Tell me in the chat what you'd change". So when they say in their own words what they didn't like about a reel's photos or clips, run the same command with `--words "<their words>"`, and for timing do Fix the timing above with their words.
 
 ## Step 3: the song (on the page)
 
@@ -101,7 +101,7 @@ The page has neither, and you don't offer them. The words on the first photo are
 
 ## Step 6: make it
 
-**They press Make my reel (or Make it in CapCut) on the page.** The page makes it there and then (a few seconds), shows "It's in CapCut: <project>" with an **Open CapCut** button, the plan in a line, and anything to know (a wide photo, a short song). The reel is named for the shoot and the reel ("Beach · Reel 1"); a second one is "... (2)". Nothing waits on you.
+**They press Make it in CapCut (Make my reel on the longer page) on the page.** The page makes it there and then (a few seconds), shows "It's in CapCut: <project>" with an **Open CapCut** button, the plan in a line, and anything to know (a wide photo, a short song). The reel is named for the shoot and the reel ("Beach · Reel 1"); a second one is "... (2)". Nothing waits on you.
 
 **Making it from the chat**, only for what the page can't do (a song from CapCut's music, words on the first photo, a trial reel) or when the page says "Ask the Assistant to make the reel instead" or can't reach its server:
 

@@ -6,7 +6,7 @@ Read this every time you choose photos for a reel, a carousel (and `carousels.md
 
 **Two sources, kept apart.** *What goes in* follows the rules for choosing: the best photos, chosen on their own merit. *The order* follows the Assistant's own flow rules. Where something is your own judgment, it says so, and it is not a rule. If a situation isn't covered, choose what a photographer would call the best, and ask them when in doubt.
 
-**Their style notes, before every pick.** `style_notes.py show` (studio-manager's scripts) prints what they've said they'd change, word for word, dated, with the shoot and format: the photographer's own words to weigh, not rules to apply mechanically. **Their answers** (`about_you.py show`: what they shoot, where, their style, how their work should feel, their goals, what posts should do, what's hardest, what they've never shared) are weighed the same way; Never is the one hard line.
+**Their own changes, before every pick.** `taste.py show` (studio-manager's scripts) reads every reel they changed beside the pick they were given: what they kept, took out and added, how many photos they like, how they open and end. Weigh what repeats across shoots. **Their style notes, before every pick.** `style_notes.py show` (studio-manager's scripts) prints what they've said they'd change, word for word, dated, with the shoot and format: the photographer's own words to weigh, not rules to apply mechanically. **Their answers** (`about_you.py show`: what they shoot, where, their style, how their work should feel, their goals, what posts should do, what's hardest, what they've never shared) are weighed the same way; Never is the one hard line.
 
 ## What goes in: the best photos
 
@@ -19,12 +19,12 @@ Ways of thinking, not rules. **Find the feeling of the shoot** and keep it from 
    - variety, in distance, light, people, action and mood;
    - emotion: laughing, crying, comforting, hugging, a child's real reaction. The expression has to be magical: eyes closed is a look many love; an in-between blink is a miss;
    - the ones that help tell the story the photographer is trying to tell. If they wrote notes or chose how it should feel, that steers it.
-3. **Their photo note decides what may go in.** The reel page has a box for each reel, "Tell the Assistant which photos you'd like in this reel" ("Only the ones in front of the white backdrop." "Just the kitchen and the cupcakes."); `reel_page.py note "<kit>"` prints what they wrote, word for word. Pick only what the note allows, exactly, and choose the best within it. Never widen it, and never fill in with photos it leaves out: if nothing fits, or the sheet can't tell you which photos it means, say so and ask.
+3. **Their photo note decides what may go in.** The reel page has a box for each reel, "What do you want this reel to be?" (on the longer page, "Tell the Assistant which photos you'd like in this reel") ("Only the ones in front of the white backdrop." "Just the kitchen and the cupcakes."); `reel_page.py note "<kit>"` prints what they wrote, word for word. Pick only what the note allows, exactly, and choose the best within it. Never widen it, and never fill in with photos it leaves out: if nothing fits, or the sheet can't tell you which photos it means, say so and ask.
 4. **Similar is welcome when together they tell a story or make a mood,** each frame moving the moment forward: a child holding paper boats, setting them in the water, the boat floating away. **Identical is not:** of the same pose and expression a moment apart, only the best goes in (`ideas.py twins "<kit>"` lists likely pairs). One outfit throughout is normal.
 
 **How many.** About 8 to 14 for a reel is a guide, not a rule (a carousel: `carousels.md`). The shoot's best photos and its stories decide. (Instagram allows up to 20 in a carousel, the reel page 40.)
 
-**How it should feel.** With behind-the-scenes footage, the reel page asks how it should feel (Heartwarming, Nostalgic, Fun, Dreamy, or their own words) and has a box for notes ("Want to direct the reel?"); `reel_page.py show` prints both when they have filled them in, and they may tell you the same in the chat. Their notes come first when they say something specific. The feel decides which of the best photos lead and how the order builds. How a feel turns into picks is **your judgment, not a rule**: for example, tender moments leading for Heartwarming, play and laughter for Fun. When it's unclear, ask them. A feel never lets a weaker photo in.
+**How it should feel.** They say it in the reel page's box ("What do you want this reel to be?"); the longer page has other boxes for it ("Want to direct the reel?", and a feel saved before: Heartwarming, Nostalgic, Fun, Dreamy, or their own words). `reel_page.py show` prints what they filled in, and they may tell you the same in the chat. Their notes come first when they say something specific. The feel decides which of the best photos lead and how the order builds. How a feel turns into picks is **your judgment, not a rule**: for example, tender moments leading for Heartwarming, play and laughter for Fun. When it's unclear, ask them. A feel never lets a weaker photo in.
 
 ## How to choose, step by step
 
@@ -34,14 +34,8 @@ Ways of thinking, not rules. **Find the feeling of the shoot** and keep it from 
 4. **Settle the close calls side by side.** Put each group of near-similar frames next to each other and choose the strongest: the peak of the expression, the sharpest frame, the cleanest frame. For a reel, `reel.py strip` with just the group as its picks (`--picks 7,8,9`) draws them in a row; open a photo larger only when the strip can't settle it. This is the one place to look closer: a handful of comparisons, never photo by photo.
 5. **Keep sequences that tell a story; drop twins that don't** (rule 4 above).
 6. **Order them** by the flow rules below.
-7. **For a reel, mark its rhythm: every reel, fully.** The marks are the reel's rhythm: with only a few marked, nearly every photo plays for one beat. Choose which photos roll longer and which quicker by what makes the reel engaging and beautiful. So, as you order a reel:
-   - **Longer (`+`), about a third of the photos:** the photo you open on, the emotional peaks (a kiss, a laugh, a tender moment), a wide frame with a lot to take in, and the closer.
-   - **Quicker (`-`), about a quarter:** details (shoes, hands), quick fun bursts (a peace sign, a spin), and the middle of a fast run.
-   - **The rest plain.** Spread the marks so the reel breathes: never three Longers or three Quickers in a row, and a Longer comes after a few quick ones.
-   - **When the photos are much alike, keep it fast.** One person, one spot, one look: fewer photos holding for a long time, and a first photo that is not long. Then leave the opener plain, give Longer to only one or two true peaks and the closer, and lean on Quicker. The third and the quarter above are for a shoot with variety in it.
-   - The vibe then shapes it. In every vibe the cuts land on beats you can hear in the song. On every beat: a Longer photo aims for about three beats, a Quicker one a single beat, and plain photos one beat or two in a mix that is the reel's own; those are aims, and the song's hits still decide, so now and then a Longer photo lands shorter. Calm and Build stretch everything. The photographer can change any mark on the reel page, and theirs win.
+7. **Never add Longer or Quicker yourself, in any pick, draft or idea.** Every photo goes in plain and the song sets the rhythm: marks you add throw the whole beat off. Longer and Quicker are the photographer's own buttons.
 
-   A carousel has no marks.
 8. **Check the order as it will play.** Read your order as a strip, left to right; `reel.py strip` draws it. Fix any jolt.
 9. **Tell them in a few words** how it flows and what was left out and why (below).
 

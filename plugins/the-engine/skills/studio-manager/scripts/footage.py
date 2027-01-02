@@ -52,7 +52,9 @@ RULES = """How to choose (the full rules are in the reel skill's footage section
   PHOTOS FIRST. The photos are the point of the reel; the footage only adds behind-the-scenes moments between them.
   The photos are the same with footage or without: the reel's photo pick, chosen on its own merit (the most
   beautiful and engaging, the ones that tell the best story, with variety and emotion). Never choose, leave out or
-  move a photo because of a clip, and never limit the photos to the setting the footage shows.
+  move a photo because of a clip, and never limit the photos to the setting the footage shows. (In the whole edit,
+  "Edit my reel for <shoot>", you do pick the photos, on their own merit, and WHERE each one goes follows
+  edit-my-reel.md, step 3: after the clip of its look. This rule is only about which photos are good enough.)
   MOMENTS: find the best moments, as many as are genuinely good, up to 30 at most (fewer is fine): engaging,
   interesting, real reactions, the photographer and clients looking good. Judge each clip on how it looks; there
   are no banned kinds of moment. Loudness is a hint for where to look, never a reason to pick.
@@ -338,8 +340,11 @@ def cmd_scan(kit, every=None, reel=None):
     ask, feel = their_notes(kit, reel)
     if ask:
         say("Their notes for this reel (follow them: find these moments first, keep them in the order they describe): " + ask)
-    else:
-        say("Their notes for this reel: none (they wrote nothing in \"Want to direct the reel?\").")
+    want = reel_page.direct_note(reel_page.as_reel(reel_page.load(kit), reel).get("saved"))
+    if want:
+        say("What they want this reel to be, word for word (find what it asks for first; the whole edit follows it, edit-my-reel.md): " + want)
+    elif not ask:
+        say("Their notes for this reel: none (they wrote nothing in the page's box).")
     if feel:
         say(f"They want it to feel {feel}. Choose the moments that bring that out, and order them to build it; "
             "the photos stay the reel's photo pick below (the reel skill's footage rules 1 and 5), not chosen again for this.")
@@ -600,7 +605,7 @@ def check_moments(d, vids, on_sheet, pick):
     order = d.get("order")
     if order not in (None, ""):
         if not isinstance(order, str):
-            raise Wrong("order is the photos as reel.py reads them, like \"41,10,14-,6\".")
+            raise Wrong("order is the photos as reel.py reads them, like \"41,10,14,6\".")
         toks = [x.strip() for x in order.split(",") if x.strip()]
         bts, nums = [], []
         for x in toks:

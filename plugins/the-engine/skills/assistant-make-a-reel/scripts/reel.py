@@ -311,8 +311,8 @@ def read_picks(a, n_clips=0):
             continue
         m = re.fullmatch(r"(\d+)([+-]?)", tok)
         if not m:
-            say("STOP: --picks is the photo numbers in order, like 7+,2,11-,4 (+ to linger, - to pass quickly)"
-                + (", with the clips where they play: c1,7+,2,c2,11-,4" if n_clips else ""))
+            say("STOP: --picks is the photo numbers in order, like 7,2,11,4 (a + or - after one is taken: the photographer's own Longer or Quicker, never yours)"
+                + (", with the clips where they play: c1,7,2,c2,11,4" if n_clips else ""))
             sys.exit(2)
         order.append(("photo", len(picks)))
         picks.append(int(m.group(1)))
@@ -329,7 +329,7 @@ def read_picks(a, n_clips=0):
             say(f"STOP: clip c{twice[0]} is in --picks more than once. Each clip plays once.")
             sys.exit(2)
         if unused:
-            say(f"STOP: clip c{unused[0]} isn't in --picks. Put each clip where it plays, like c1,7+,2,c2,11-,4.")
+            say(f"STOP: clip c{unused[0]} isn't in --picks. Put each clip where it plays, like c1,7,2,c2,11,4.")
             sys.exit(2)
     return by_n, picks, hints, order
 
@@ -612,6 +612,7 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
                            f"{song_length or 0:.1f} seconds. A longer song, or fewer photos, fits them all.") if left_out
                           else timing.kind_note(items, vibe, song, song_length) if got["squeezed"] else None,
              "left_out": left_out,
+             **({"clips_free": True} if got.get("clips_free") else {}),
              "own": sum(1 for x in items if (x.get("own") or {}).get("d")),
              "beat_times": [round(t - song_from, 3) for t in list(grid.T)[0::2] if -0.01 <= t - song_from <= cut_f[-1] / FPS + 12],
              "kept": got.get("kept")}
@@ -784,6 +785,10 @@ def cmd_make(a):
             own = lens.get(("p:%d" % picks[k]) if kind == "photo" else ("c:%d" % (k + 1)))
             if isinstance(own, dict):
                 pieces_in[at] = dict(pieces_in[at], own=own)
+                if kind == "clip" and own.get("s") is not None:
+                    pieces_in[at]["src"] = float(own["s"])
+                if kind == "clip" and own.get("b") and not own.get("d"):
+                    pieces_in[at]["keep"] = float(own["b"])
     picked = None
     if a.capcut_song:
         store = Path(a.store).expanduser() if a.store else capcut.default_store()
@@ -826,10 +831,18 @@ def cmd_make(a):
                       "capcut_beats": picked["beats"] if picked else None} if song else None),
             "hook": ({"text": a.hook, "dur": facts["length"], "dur_f": pieces[-1]["start_f"] + pieces[-1]["dur_f"]} if a.hook_whole
                      else {"text": a.hook, "dur": pieces[0]["dur"], "dur_f": pieces[0]["dur_f"]}) if a.hook else None}
+    if plan["hook"] and a.hook_look:
+        try:
+            look = json.loads(a.hook_look)
+        except ValueError:
+            look = None
+        if isinstance(look, dict):
+            plan["hook"]["look"] = {k: look[k] for k in ("font", "style", "x", "y", "size") if k in look}
     wd = work_of(a)
     (wd / "reel.json").write_text(json.dumps({"plan": plan, "facts": facts}, indent=1), encoding="utf-8")
     plan_facts = {"clips": len(facts["clips"]), "photos": facts["photo_count"], "length": facts["length"],
-                  "tempo": facts["tempo"], "song": bool(song), "song_from": facts["song_from"], "own": facts["own"], "beats": facts["beat_times"]}
+                  "tempo": facts["tempo"], "song": bool(song), "song_from": facts["song_from"], "own": facts["own"], "beats": facts["beat_times"],
+                  **({"clips_free": True} if facts.get("clips_free") else {})}
     shown = [order[k] for k in facts["kept"]] if facts["kept"] is not None else order
     if getattr(a, "texts", None):
         try:
@@ -993,6 +1006,7 @@ def main():
     m.add_argument("--name")
     m.add_argument("--hook")
     m.add_argument("--hook-whole", action="store_true", help="the words stay on the whole reel (B-roll's words on screen), not only the first piece")
+    m.add_argument("--hook-look", help="how those words look on the page, as JSON: font, style, x, y, size (without it, CapCut's plain text in the middle)")
     m.add_argument("--texts", help="the reel's text on screen (the reel page's texts.json): each line on the photos or clips it sits on")
     m.add_argument("--clips", help="a JSON file of video clips (path, src, seconds, w, h, length), placed in --picks as c1, c2...")
     m.add_argument("--pace", "--vibe", dest="pace", choices=list(timing.VIBES) + list(timing.OLD_NAMES), default=timing.DEFAULT_PACE,

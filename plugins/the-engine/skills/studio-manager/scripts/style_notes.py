@@ -18,6 +18,19 @@ def then(fmt, reel, kit=None):
         import single_posts
         if single_posts.is_standing_name(kit.name):
             fmt = "single"
+    if fmt == "reel" and kit is not None:
+        import reel_page
+        vid, _why = reel_page.which_reel(kit, reel)
+        kind = reel_page.kinds_of(reel_page.load(kit)).get(vid) if vid else None
+        name = f" --reel \"{reel}\"" if reel else ""
+        end = ", and tell them in one line what changed. From now on their words are weighed in every pick, never applied as a rule."
+        if kind == reel_page.BROLL_STYLE:
+            return (f"This is a B-roll reel: clips only, no photos to pick. Choose its clips again with their words in mind (the reel skill's "
+                    f"edit-my-reel.md, \"The whole edit\", steps 1 to 3), set them with reel_page.py direct \"{kit.name}\"{name} --clips <ids, in play order>" + end)
+        if kind == "bts":
+            return (f"Now change this one reel{' (' + reel + ')' if reel else ''} with their words in mind. About the photos only: pick them again, the way \"{NEXT[fmt]}\" "
+                    f"is picked. About the clips, or what comes when: reel_page.py direct \"{kit.name}\"{name} --plays <clip ids and photo numbers, in play order> "
+                    "(the reel skill's edit-my-reel.md, \"The whole edit\")" + end)
     layout = "" if fmt not in ("carousel", "stories") else (
         f"If their words are about the layouts, lay it out again: design.py {'story-fill' if fmt == 'stories' else 'fill'} \"<shoot>\" "
         "--layouts <file> --design <id> --replace (the words on it and their logo stay). ")
@@ -25,6 +38,9 @@ def then(fmt, reel, kit=None):
             f"the way \"{NEXT[fmt]}\" is picked, with their words in mind; save it the same way, and tell them in one line what changed. "
             + layout + "From now on their words are weighed in every pick, never applied as a rule.")
 NOTES = Path(os.environ.get("STUDIO_HOME", Path.home() / ".studio")) / "style-notes.json"
+
+
+NEWEST = 20
 
 
 def load():
@@ -105,7 +121,9 @@ def cmd_show(_a):
         print("No style notes yet.")
         return 2
     print(f"Their style notes ({len(notes)}), newest first. Their own words: weigh them with the shoot in front of you; they are not rules.")
-    for n in reversed(notes):
+    if len(notes) > NEWEST:
+        print(f"(The newest {NEWEST}; the older ones are kept, and newer words win.)")
+    for n in list(reversed(notes))[:NEWEST]:
         where = n.get("reel") or n.get("design")
         print(f"- {n.get('date')} · {n.get('shoot')} · {n.get('format')}{' (' + where + ')' if where else ''}: {n['words']}")
     return 0

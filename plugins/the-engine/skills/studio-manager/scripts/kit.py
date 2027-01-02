@@ -685,6 +685,11 @@ def _pc_both_ways(text):
 
 
 REEL_EARLIER_KEPT = 12
+MARKS_THEIRS = "reel_marks_theirs"
+
+
+def theirs_from_now(known, marks, old_marks, earlier):
+    return not known and bool(marks or old_marks or any(isinstance(t, str) and re.search(r"[+-]", t) for t in earlier or []))
 
 
 def note_earlier_reel(rec, new_nums, new_marks):
@@ -723,6 +728,8 @@ def set_picks(kit, singles, stories, carousel, reel, cover=None):
                 say(f"STOP: Instagram allows up to {CAROUSEL_MOST} photos in a carousel, and this pick has {len(ns)}. Nothing was changed.")
                 sys.exit(1)
             if key == "reel":
+                if theirs_from_now(rec.get(MARKS_THEIRS), marks, rec.get("reel_marks"), rec.get("reel_earlier")):
+                    rec[MARKS_THEIRS] = True
                 note_earlier_reel(rec, ns, marks)
             picks[key] = ns
             if marks is not None:
@@ -757,6 +764,9 @@ def cmd_picks(kit, a):
             if len(ns) > reel_page.MAX_PICKS:
                 say("STOP: " + reel_page.OUR_WORDS["too_many"] + " Nothing was changed."); return 1
             reel, later = None, vid
+        else:
+            reel = reel_page.with_their_marks(kit, reel)
+            before = reel_page.assistants_orders(kit, vid)
     p = set_picks(kit, a.singles, a.stories, a.carousel, reel, a.cover) if any(
         v is not None for v in (a.singles, a.stories, a.carousel, reel, a.cover)) else load_rec(kit).get("picks", {})
     shown = {k: len(v) for k, v in p.items() if v and not (later and k == "reel")}
@@ -764,7 +774,7 @@ def cmd_picks(kit, a):
     if a.reel is not None and not later:
         try:
             import reel_page
-            reel_page.assistant_picked(kit, "v1")
+            reel_page.assistant_picked(kit, "v1", before)
         except (Exception, SystemExit) as e:
             say(f"  (The reel page could not be set to the Assistant's pick just now: {e.__class__.__name__}. "
                 "Pressing \"Let the Assistant choose\" on the page shows it.)")

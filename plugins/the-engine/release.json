@@ -1,12 +1,12 @@
 {
-  "number": 33,
-  "date": "Dec 31, 2026",
+  "number": 34,
+  "date": "Jan 1, 2027",
   "new": [
-    "Behind the scenes and B-roll reels have a simpler page: set it up, then watch it and make it yours. The Assistant can put the whole reel together for you to change.",
-    "Below that reel is one timeline. Drag a photo or video to move it, drag its edge to change how long it stays, and it stays where you put it.",
-    "Post kits show a cover for every reel, carousel and set of stories you start, with a calendar button on each. You can archive the ones you're done with; nothing is deleted.",
-    "Trending ideas: from a shoot's ideas page, ask the Assistant to look up what's trending and turn it into ideas for that shoot.",
-    "Talking reels are easier to edit: highlight words in your script to cut them, fix them, zoom in, or show photos and video over them.",
-    "One look and the same bar at the top of every page. Getting a newer version takes a few clicks in the Claude app; the update page shows where."
+    "Just photos reels have the simple page too. Photos, behind the scenes and B-roll reels all work the same way now: set it up, then watch it and make it yours.",
+    "The timeline stays at the bottom while you work, and the video plays straight through with no black gaps.",
+    "Type your words right on the video. Nine fonts to choose from, and the font goes to CapCut with your reel.",
+    "Undo and Redo cover everything you change on a reel.",
+    "Longer and Quicker change the photo you pressed and leave the rest of your reel alone. A reel you started before this version may be timed a little differently, so play it once before you make it.",
+    "The Assistant learns from the photos you keep, add and take out. Getting a newer version takes a few clicks in the Claude app; the update page shows where."
   ]
 }

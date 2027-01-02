@@ -11,7 +11,7 @@ free add-ons it asks about first. It never posts anything and never changes an o
 | **hi** | It says where things stand and opens its home page beside the chat. |
 | **backup now** | Copies a memory card to your drive, checks every file, sorts and names the shoots, pulls six photos per shoot as a first look, and leaves a report. |
 | **make my posts** | Turns a folder of finished photos into a post kit, where you make reels, carousels and stories, with ideas for what to post. |
-| **make a reel** | Picks the photos and opens the reel page beside the chat: add your song, pick the vibe, press Make my reel, and the photos land on the beat as a CapCut project for you to style and export. |
+| **make a reel** | Opens the reel page beside the chat: choose your photos or ask the Assistant to, add your song, pick the pace, press Make it in CapCut, and the photos land on the beat as a CapCut project for you to style and export. |
 | **make my stories** | Opens the stories designer: your photos in layouts, your own words, saved as Instagram stories. |
 | **show my posting queue** | What's ready to post and how your grid will look. |
 

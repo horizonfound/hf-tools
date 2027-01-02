@@ -7,7 +7,7 @@ When they ask what something on the reel page, the vault's or a single post's re
 **The photographer chooses; you pick only when they ask.** These pages are where they choose, and every change is saved to the kit as they make it, so nothing is lost if a page is closed. When they do ask, choosing and ordering the photos is your job, done the way `shared/curating.md` says. A shoot with no post kit has no page: make the kit first (`parts/post-kit.md`, or the reel skill's Step 1 for a reel on its own).
 
 **Each piece has its own page.**
-- **The reel: the reel page** (`reel_page.py`). The reel's photos in the order it plays (their own, or your pick once they have asked for one), the song, the vibe, and **Make my reel**, which makes the CapCut project there and then. Read `parts/reel-page.md`; for the vault's or a single post's reel page, `parts/reel-page-vault-and-single.md`.
+- **The reel: the reel page** (`reel_page.py`). The reel's photos in the order it plays (their own, or your pick once they have asked for one), the song, the vibe, and **Make it in CapCut** (**Make my reel** on the longer page), which makes the CapCut project there and then. Read `parts/reel-page.md`; for the vault's or a single post's reel page, `parts/reel-page-vault-and-single.md`.
 - **The carousel: the carousel's picker** (`arrange.py --piece carousel`). The carousel's photos in the order people swipe (theirs, or your pick when they asked for one); "I'm happy with this order" makes the slides. Read `parts/carousel-picker.md`, "The carousel's page".
 - **The carousel's designer**, where they lay the slides out by hand and add their own words ("lay out my carousel", "design my carousel", "add text to my slides"): read `parts/designer.md`, "Laying out the slides: the designer". A single post is one slide made there ("make a single post").
 - **The stories designer**, the same page made for Instagram stories ("make my stories", "lay out my stories", "design my stories", "add text to my stories", and the line its page gives them, "pick my story photos for <shoot>"): read `parts/stories-designer.md`.
@@ -18,7 +18,7 @@ They can also get to the reel page without you: the kit page's **+ New reel** op
 
 ## A line ARRANGED from `home.py pending`
 
-**A line `ARRANGED: <kit folder> | reel | 12 photos`** from `home.py pending` comes only from the older reel picker, opened by name. Run `arrange.py apply "<kit folder>" --piece reel` (it puts their order into the kit as the reel's pick and clears the line), then `reel_page.py open "<kit folder>"`, load it in the pane, and say: "Your order is on the reel page beside us. Add your song, pick the vibe, and press Make my reel."
+**A line `ARRANGED: <kit folder> | reel | 12 photos`** from `home.py pending` comes only from the older reel picker, opened by name. Run `arrange.py apply "<kit folder>" --piece reel` (it puts their order into the kit as the reel's pick and clears the line), then `reel_page.py open "<kit folder>"`, load it in the pane, and say: "Your order is on the reel page beside us. Add your song, pick the pace, and press Make it in CapCut."
 
 **A line `ARRANGED: <kit folder> | carousel | 7 photos`** from `home.py pending`: read `parts/carousel-picker.md`, "The carousel's page", and do what it says for that line (`arrange.py apply`, the `Canva:` and `Page:` lines, and what to do if apply stops).
 

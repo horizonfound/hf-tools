@@ -364,7 +364,7 @@ def _segment(P, mats, material_id, target, source, scale=1.0):
     return seg
 
 
-def _text(P, mats, text, target):
+def _text(P, mats, text, target, font=None, size=1.0, color=None):
     tm = copy.deepcopy(P["text_material"])
     tm["id"] = uid()
     if os.name == "nt" and str(tm.get("font_path", "")).startswith("/Applications/"):
@@ -372,6 +372,13 @@ def _text(P, mats, text, target):
     content = json.loads(tm["content"])
     style = content["styles"][0]
     style["range"] = [0, len(text)]
+    if font:
+        tm["font_path"] = font
+        style["font"] = {"id": "", "path": font}
+    if font or size != 1.0:
+        style["size"] = round(float(style.get("size") or 12.0) * size, 3)
+    if color:
+        style["fill"]["content"]["solid"]["color"] = list(color)
     content["styles"] = [style]
     content["text"] = text
     tm["content"] = json.dumps(content, ensure_ascii=False)
@@ -397,6 +404,10 @@ def _finish_meta(meta, draft_id, name, duration, meta_items):
                 "roughcut_time_range": {"duration": -1, "start": -1},
                 "sub_time_range": {"duration": -1, "start": -1}, "type": 0, "width": it["width"]})
     return m
+
+
+WORDS_SIZE = round(6.1 / (4.6 * 16 / 9), 3)
+WORDS_BLACK = (0.078, 0.078, 0.078)
 
 
 def build(plan, parts, platform):
@@ -451,7 +462,16 @@ def build(plan, parts, platform):
     hook = plan.get("hook")
     if hook and hook.get("text"):
         hook_us = us_f(hook["dur_f"], fps) if hook.get("dur_f") else int(round(hook.get("dur", 2.5) * US))
-        ts = _text(P, mats, hook["text"], {"start": 0, "duration": min(hook_us, end_us)})
+        look = hook.get("look") if isinstance(hook.get("look"), dict) else None
+        if look is None:
+            ts = _text(P, mats, hook["text"], {"start": 0, "duration": min(hook_us, end_us)})
+        else:
+            hx, hy = _held(look.get("x"), CAP_LIMITS[0], CAP_LIMITS[1], 0.5), _held(look.get("y"), CAP_LIMITS[0], CAP_LIMITS[1], 0.24)
+            hs = _held(look.get("size"), SIZE_LIMITS[0], SIZE_LIMITS[1], 1.0)
+            ts = _text(P, mats, hook["text"], {"start": 0, "duration": min(hook_us, end_us)}, hook.get("font_file"), WORDS_SIZE,
+                       WORDS_BLACK if str(look.get("style")).startswith("black") else None)
+            ts["clip"]["transform"] = {"x": round((hx - 0.5) * 2, 6), "y": round((0.5 - hy) * 2, 6)}
+            ts["clip"]["scale"] = {"x": hs, "y": hs}
         tt = copy.deepcopy(P["text_track"])
         tt.update({"id": uid(), "segments": [ts]})
         d["tracks"].append(tt)
@@ -475,7 +495,7 @@ def build(plan, parts, platform):
                     d_f = min(d_f, max(0, end_f - a_f))
                 if d_f <= 0:
                     continue
-                ts = _text(P, mats, str(t["text"]), tr_f(a_f, d_f, fps))
+                ts = _text(P, mats, str(t["text"]), tr_f(a_f, d_f, fps), t.get("font_file"), t.get("font_size") or 1.0)
                 if ts.get("clip"):
                     ts["clip"]["transform"] = {"x": where["x"], "y": round(where["y"] - r * 0.12 * tsz, 6)}
                     ts["clip"]["scale"] = {"x": tsz, "y": tsz}
@@ -1198,6 +1218,8 @@ def _write(plan, store, ignore_open, builder, making):
     first = plan.get("cover") or next((p["path"] for p in plan["photos"] if not p.get("clip")), None)
     plan = _pc_iphone_photos(plan, part, dest)
     try:
+        import text_fonts
+        plan = text_fonts.carry(plan, part, dest, native)
         draft, meta = (builder or build)(plan, load_parts(), their_platform(store))
         draft["name"] = meta["draft_name"] = fold
         t = now_us()

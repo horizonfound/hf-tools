@@ -613,7 +613,7 @@ def _plan_for(kit, run, done, nums, kind):
                       for w in (plan.get("words") or []) if isinstance(w, dict)]
     order = [n for k_, n in enumerate(order) if n in nums and n not in order[:k_]]
     nums = order + [n for n in nums if n not in order]
-    marks = {num_of[i]: v for i, v in (plan.get("marks") or {}).items() if i in num_of and v in ("+", "-")}
+    marks = {}
     layout = None
     if kind in ("carousel", "stories"):
         layout = "auto"

@@ -578,7 +578,7 @@ def check_idea(x, rows, given_titles, seen_titles):
 def _photos_and_marks(ph, kind):
     plain = "photos is a list of the photos' numbers on the kit's sheet, like [2, 12, 17]"
     if kind in MARK_KINDS:
-        plain += ", with the reel's marks: [\"12+\", 13, \"14-\", ...]"
+        plain += ": [12, 13, 14, ...]"
     if not isinstance(ph, list) or not ph:
         raise ValueError(plain)
     nums, marks = [], []
@@ -657,15 +657,9 @@ def check_design(kind, parts, rows, photos):
 
 def idea_order(idea, rows):
     want = [n for n in (idea.get("photos") or []) if type(n) is int]
-    marks = {}
-    if isinstance(idea.get("marks"), str):
-        for p in re.split(r"[,\s]+", idea["marks"].strip()):
-            g = re.fullmatch(r"(\d{1,5})([+-]?)", p)
-            if g:
-                marks[int(g.group(1))] = g.group(2)
     nums = [n for n in want if n in rows]
     gone = [n for n in want if n not in rows]
-    return nums, ",".join(f"{n}{marks.get(n, '')}" for n in nums), gone
+    return nums, ",".join(str(n) for n in nums), gone
 
 
 def check_file(kit, data):
@@ -3192,7 +3186,7 @@ def parse_order(text, rows):
     for p in parts:
         m = re.fullmatch(r"(\d{1,5})([+-]?)", p)
         if not m:
-            raise ValueError(f"\"{p}\" isn't a photo's number (with + for Longer or - for Quicker)")
+            raise ValueError(f"\"{p}\" isn't a photo's number")
         n = int(m.group(1))
         if n not in rows:
             raise ValueError(f"there's no photo numbered {n} on this shoot's sheet.")
@@ -3200,8 +3194,8 @@ def parse_order(text, rows):
             raise ValueError(f"photo {n} is in the order twice")
         nums.append(n)
     if not nums:
-        raise ValueError("give the photos' numbers, like 7+,2,11-,4")
-    return nums, ",".join(parts)
+        raise ValueError("give the photos' numbers, like 7,2,11,4")
+    return nums, ",".join(str(n) for n in nums)
 
 
 def _layouts_of(kind):
@@ -4675,9 +4669,8 @@ def cmd_look(kit, notes=False):
             " photo first, a story that flows, variety), the reel too; each opens on a DIFFERENT photo. Then the detail and side ideas.")
         say("WORDS: never assume anyone's gender: \"her little one\", \"her baby\", \"their kids\", unless the photographer has said who's who.")
         say("READY TO BE THE DRAFT (a tap on the calendar makes the draft from the idea alone, so write it finished):")
-        say("  PHOTO REEL (and a behind the scenes reel's photos): the photos in the reel's order with the reel skill's marks,"
-            " + Longer on about a third, - Quicker on about a quarter, never three of one in a row, quicker when the photos"
-            " are alike: \"photos\": [\"12+\", 13, \"14-\", ...]")
+        say("  PHOTO REEL (and a behind the scenes reel's photos): the photos in the reel's order, plain numbers,"
+            " never Longer or Quicker marks (those are the photographer's own): \"photos\": [12, 13, 14, ...]")
         say("  CAROUSEL / STORIES: a \"design\" too, chosen now. Run ideas.py layouts --kind carousel and ideas.py layouts --kind"
             " stories once; fit a wide photo to a wide frame and a tall one to a tall frame; the design is made of the idea's"
             " photos, every one once: \"design\": " + CAROUSEL_EXAMPLE + ". " + CAROUSEL_MAY +
@@ -4754,15 +4747,15 @@ def cmd_drafts(kit):
     for x, c in need:
         k = KINDS.get(x["kind"], {}).get("tag", x["kind"])
         say(f"  {x['id']}  {c['date']}  {k}: {x['title']}" + (f"  · feeling: {x['feel']}" if x.get("feel") else ""))
-        say(f"        example photos: {x.get('marks') or ','.join(str(n) for n in x.get('photos') or [])}"
+        say(f"        example photos: {','.join(str(n) for n in x.get('photos') or [])}"
             + (f"  · layouts chosen with the idea: {', '.join(p_['layout'] for p_ in x['design'])}" if isinstance(x.get("design"), list) and x["design"] else ""))
     say("FOR EACH, by its kind (good enough to keep, never basic):")
-    say("  PHOTO REEL: pick and order the photos (read the sheets; the reel skill's marks, + Longer, - Quicker), then")
-    say(f"     ideas.py draft \"{kit.name}\" --idea <id> --photos \"7+,2,11-,4\"")
+    say("  PHOTO REEL: pick and order the photos (read the sheets; never Longer or Quicker marks), then")
+    say(f"     ideas.py draft \"{kit.name}\" --idea <id> --photos \"7,2,11,4\"")
     say("  BEHIND THE SCENES / B-ROLL: no footage look: an idea saved with its own clips is made with them; one with none is made"
         " with its photos and waits at \"Draft · add your"
         " video\"; the reel page's own \"Look through my footage\" line is how they ask for one, when they open it.")
-    say(f"     ideas.py draft \"{kit.name}\" --idea <id> --photos \"7+,2,11-\"   (B-roll: no photos; its clips come later)")
+    say(f"     ideas.py draft \"{kit.name}\" --idea <id> --photos \"7,2,11\"   (B-roll: no photos; its clips come later)")
     say("  CAROUSEL / STORIES: designed with the designer's own layouts (ideas.py layouts --kind carousel|stories): choose the"
         " layouts that fit the idea and the photos, a wide photo in a wide frame, an opener that stops the scroll, variety, a closer, then")
     say(f"     ideas.py draft \"{kit.name}\" --idea <id> --design <file>   (UTF-8 JSON: {CAROUSEL_EXAMPLE})")

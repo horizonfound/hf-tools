@@ -49,7 +49,7 @@ JOB_BOOT = 20.0
 
 REEL_FIRST = "Reel 1"
 REEL_WORD = "Reel"
-REEL_KEYS = ("saved", "moments", "moments_at", "claude_bts", "removed", "claude", "claude_earlier", "claude_at")
+REEL_KEYS = ("saved", "moments", "moments_at", "claude_bts", "removed", "claude", "claude_earlier", "claude_marks_theirs", "claude_at")
 REEL_LIVE = lambda rec: REEL_KEYS
 CLAUDE_EARLIER_KEPT = 12
 RECORD = "reel-page.json"
@@ -106,7 +106,7 @@ TRIM_PANEL = False
 MAX_CLIPS = 30
 PREVIEW_LIMIT = 30
 PREVIEW_WORK = "reel-preview"
-PREVIEW_AFTER_MS = 700
+PREVIEW_AFTER_MS = 250
 VIDEO_WORK = "reel-video"
 VIDEO_LIMIT = 900
 REELS = "Reels"
@@ -193,7 +193,7 @@ WORDS = {
     "moments_tail": "Press ▶ to preview one, use − and + to make it shorter or longer, or Remove it.",
     "pick_first": "Select the clip that opens your reel.",
     "pick_reveal": "Select the moments where you took one of your photos; each one is followed by that photo.",
-    "pick_backforth": "Select the clips to go between your photos, a couple of photos after each. Two is usually plenty. They play in the order shown.",
+    "pick_backforth": "Select the clips to go between your photos. Two or three is usually plenty. They play in the order shown.",
     "pick_bookends": "Select two clips: the first one shown opens your reel and the second closes it.",
     "style_full": "This style uses {max} clips. Unselect one first, then select the one you want.",
     "badge_opens": "Opens",
@@ -327,7 +327,7 @@ WORDS = {
     "style_reveal_b": "The reveal",
     "style_reveal_s": "The moment the photo was taken, then the finished photo. A few times through.",
     "style_backforth_b": "Back and forth",
-    "style_backforth_s": "A clip, then a couple of photos, then the next clip, so it feels like being there.",
+    "style_backforth_s": "Your clips spread out between your photos, so it feels like being there.",
     "style_bookends_b": "Bookends",
     "style_bookends_s": "Footage opens and closes the reel, with your photos in the middle. Works with any footage.",
 
@@ -1067,9 +1067,30 @@ def assistant_pick(kit, rec, rec_kit=None, on_sheet=None):
 
 
 def assistant_earlier(rec, rec_kit, on_sheet=None):
-    if reels.current(rec, REEL_FIRST) == reels.FIRST_ID:
-        return earlier_orders(rec_kit, on_sheet)
-    return _lines_as_orders(rec.get("claude_earlier"), on_sheet)
+    first = reels.current(rec, REEL_FIRST) == reels.FIRST_ID
+    if (rec_kit or {}).get(kit_mod.MARKS_THEIRS) if first else rec.get("claude_marks_theirs"):
+        return []
+    return earlier_orders(rec_kit, on_sheet) if first else _lines_as_orders(rec.get("claude_earlier"), on_sheet)
+
+
+def assistants_orders(kit, vid, rec=None, rec_kit=None):
+    rec = rec if rec is not None else as_reel(load(kit), vid)
+    rec_kit = rec_kit if rec_kit is not None else kit_mod.load_rec(kit)
+    if (rec_kit or {}).get(kit_mod.MARKS_THEIRS) if vid == reels.FIRST_ID else rec.get("claude_marks_theirs"):
+        return []
+    got = earlier_orders(rec_kit) if vid == reels.FIRST_ID else _lines_as_orders(rec.get("claude_earlier"))
+    now = claude_order(kit, rec_kit) if vid == reels.FIRST_ID else _clean_order(rec.get("claude"))
+    return got + ([now] if now else [])
+
+
+def with_their_marks(kit, text):
+    rec_kit = kit_mod.load_rec(kit)
+    saved = as_reel(load(kit), reels.FIRST_ID).get("saved")
+    if not (rec_kit or {}).get(kit_mod.MARKS_THEIRS) or isinstance(saved, dict) and isinstance(saved.get("picks"), list):
+        return text
+    nums, marks = kit_mod.parse_reel(text)
+    had = {x["n"]: x["h"] for x in claude_order(kit, rec_kit)}
+    return ",".join(f"{n}{marks.get(str(n)) or had.get(n, '')}" for n in nums) or text
 
 
 def _order_text(lst):
@@ -1086,18 +1107,24 @@ def _pick_into_layout(layout, nums):
     return out + todo
 
 
+MINE_BEFORE_KEPT = 5
+
+
 def to_assistant_pick(saved, order, earlier=None):
     order = [{"n": x["n"], "h": x.get("h") or ""} for x in order or [] if isinstance(x, dict) and type(x.get("n")) is int]
     if not order:
         return False
     before = copy.deepcopy(saved)
+    back = any(x["h"] for x in order) and any(_marked(order) == _marked(x) for x in (saved.get("mine_before") if isinstance(saved.get("mine_before"), list) else []) if isinstance(x, list))
     if saved.get("mine") and saved.get("picks"):
         saved["mine_picks"] = copy.deepcopy(saved["picks"])
-    mine = saved.get("picks") if earlier is not None and not saved.get("mine") and isinstance(saved.get("picks"), list) else None
-    theirs = bool(mine) and [x.get("n") for x in mine] == [x["n"] for x in order] and not any(_marked(mine) == _marked(e) for e in earlier)
+        kept = [x for x in (saved.get("mine_before") if isinstance(saved.get("mine_before"), list) else []) if x != saved["picks"]]
+        saved["mine_before"] = (kept + [copy.deepcopy(saved["picks"])])[-MINE_BEFORE_KEPT:]
+    page = [x for x in (saved.get("picks") if isinstance(saved.get("picks"), list) else []) if isinstance(x, dict)]
+    given = {m for e in earlier or [] for m in _marked(e) if m[1]}
+    theirs = {n: h for n, h in _marked(page) if h and (n, h) not in given} if earlier is not None and not back else {}
     saved["mine"] = False
-    if not theirs:
-        saved["picks"] = copy.deepcopy(order)
+    saved["picks"] = [{"n": x["n"], "h": x["h"] or theirs.get(x["n"], "")} for x in order]
     if isinstance(saved.get("layout"), list) and saved["layout"]:
         saved["layout"] = _pick_into_layout(saved["layout"], [x["n"] for x in order])
     if saved != before:
@@ -1106,7 +1133,7 @@ def to_assistant_pick(saved, order, earlier=None):
     return False
 
 
-def assistant_picked(kit, vid):
+def assistant_picked(kit, vid, before=()):
     st = state(kit, vid)
     claude = [{"n": x["n"], "h": x.get("h") or ""} for x in (st or {}).get("claude") or []]
     if not claude or not isinstance(st.get("saved"), dict):
@@ -1117,7 +1144,7 @@ def assistant_picked(kit, vid):
             return False
         with reels.turned(rec, vid, REEL_LIVE, REEL_FIRST):
             sv = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
-            changed = to_assistant_pick(sv, claude, st.get("claude_earlier") or [])
+            changed = to_assistant_pick(sv, claude, before)
             if changed:
                 rec["saved"] = sv
         if not changed:
@@ -1151,11 +1178,12 @@ def set_assistant_pick(kit, vid, text):
             with reels.turned(rec, vid, REEL_LIVE, REEL_FIRST):
                 old = _clean_order(rec.get("claude"))
                 sv = rec.get("saved") if isinstance(rec.get("saved"), dict) else {}
-                before = _lines_as_orders(rec.get("claude_earlier")) + ([old] if old else [])
+                before = assistants_orders(kit, vid, rec, {})
                 chose = to_assistant_pick(sv, new, before)
                 if chose:
                     rec["saved"] = sv
-                if old == new and not chose:
+                word = kit_mod.theirs_from_now(rec.get("claude_marks_theirs"), marks, any(x["h"] for x in old), rec.get("claude_earlier"))
+                if old == new and not chose and not (word and marks):
                     return len(new), name
                 if old and old != new:
                     line = _order_text(old)
@@ -1163,6 +1191,8 @@ def set_assistant_pick(kit, vid, text):
                             if isinstance(t, str) and t != line]
                     rec["claude_earlier"] = (kept + [line])[-CLAUDE_EARLIER_KEPT:]
                 rec["claude"] = new
+                if word:
+                    rec["claude_marks_theirs"] = True
                 rec["claude_at"] = time.time()
         except reels.Wrong as e:
             raise ValueError(str(e))
@@ -1200,6 +1230,8 @@ def _numbers_in(saved, rec=None):
         for x in (saved or {}).get(key) or []:
             if isinstance(x, dict) and type(x.get("n")) is int:
                 out.add(x["n"])
+    for one in (saved or {}).get("mine_before") if isinstance((saved or {}).get("mine_before"), list) else []:
+        out.update(x["n"] for x in _clean_order(one))
     for x in (rec or {}).get("claude_bts") or []:
         if isinstance(x, dict) and type(x.get("n")) is int:
             out.add(x["n"])
@@ -1256,6 +1288,8 @@ def sync(kit):
             for key in ("picks", "mine_picks"):
                 if isinstance(s, dict) and isinstance(s.get(key), list):
                     s[key] = _refind(s[key], old, n_of)
+            if isinstance(s, dict) and isinstance(s.get("mine_before"), list):
+                s["mine_before"] = [x for x in (_refind(x, old, n_of) for x in s["mine_before"] if isinstance(x, list)) if x]
             for key in ("claude_bts", "claude"):
                 if isinstance(d.get(key), list):
                     d[key] = _refind(d[key], old, n_of)
@@ -1786,7 +1820,7 @@ def _picks(v, on_sheet):
 def _text(v, cap):
     if not isinstance(v, str) or len(v) > cap or "\x00" in v:
         raise Refused("text")
-    return v
+    return re.sub("[\ud800-\udfff]", "", v)
 
 
 def _song(v, kit):
@@ -3848,9 +3882,9 @@ def _lens(v):
     out = {}
     for k, x in v.items():
         clip = isinstance(k, str) and k.startswith("c:") and MOMENT_ID.fullmatch(k[2:])
-        if not (clip or (isinstance(k, str) and re.fullmatch(r"p:[0-9]{1,5}", k))) or not isinstance(x, dict) or not x or set(x) - ({"d", "s"} if clip else {"d"}):
+        if not (clip or (isinstance(k, str) and re.fullmatch(r"p:[0-9]{1,5}", k))) or not isinstance(x, dict) or not x or set(x) - ({"d", "s", "b"} if clip else {"d"}):
             raise Refused("lens")
-        for name, lo, hi in (("d", OWN_LEAST, OWN_MOST), ("s", 0.0, 36000.0)):
+        for name, lo, hi in (("d", OWN_LEAST, OWN_MOST), ("b", OWN_LEAST, OWN_MOST), ("s", 0.0, 36000.0)):
             n = x.get(name)
             if name in x and (type(n) not in (int, float) or n != n or not lo - 1e-6 <= n <= hi):
                 raise Refused("lens")
@@ -3924,13 +3958,10 @@ def footage_order(kit, rec, style, clips, order, on_sheet, vids=None, kept=False
             clip(m)
     elif style == "backforth":
         rest = list(order)
-        for m in kept:
+        for m, many in zip(kept, between(len(kept), len(rest))):
             clip(m)
-            for _ in range(2):
-                if rest:
-                    photo(*rest.pop(0))
-        for n, h in rest:
-            photo(n, h)
+            for _ in range(many):
+                photo(*rest.pop(0))
     else:
         clip(kept[0])
         for n, h in order:
@@ -3973,6 +4004,36 @@ TEXT_FONTS = ("clean", "bold", "type", "hand")
 TEXT_LINES_MOST = 40
 
 
+def between(clips, photos):
+    if clips < 1:
+        return []
+    w = [8 if i % 2 == 0 else 13 for i in range(clips)]
+    w[-1] = 15
+    got, so_far, done = [], 0, 0
+    for x in w:
+        so_far += x
+        to = (2 * photos * so_far + sum(w)) // (2 * sum(w))
+        got.append(to - done)
+        done = to
+    while photos >= clips and 0 in got:
+        got[got.index(0)] += 1
+        got[got.index(max(got))] -= 1
+    return got
+
+
+TEXT_FACES = (("Serif", (("Cormorant Garamond", "CormorantGaramond-Regular"), ("Fraunces", "Fraunces-Regular"))),
+              ("Sans", (("DM Sans", "DMSans-Regular"), ("Inter", "Inter-Regular"), ("Montserrat", "Montserrat-Regular"))))
+TEXT_FILES = tuple(f for _, fs in TEXT_FACES for _n, f in fs)
+
+
+def _named_font(v):
+    return any(v == n for _, fs in TEXT_FACES for n, _f in fs)
+
+
+def text_fonts():
+    return {"groups": [{"name": g, "fonts": [{"name": n, "file": f} for n, f in fs if (FONT_DIR / f"{f}.ttf").is_file()]} for g, fs in TEXT_FACES]}
+
+
 def _texts(v):
     if not isinstance(v, dict) or set(v) - {"lines", "x", "y", "size", "font"}:
         raise Refused("texts")
@@ -3991,8 +4052,10 @@ def _texts(v):
             raise Refused("texts")
         out.append({"t": t[:80], "from": a, "to": b, "r": r})
     font = v.get("font", TEXT_FONTS[0])
-    if font not in TEXT_FONTS:
+    if not isinstance(font, str):
         raise Refused("texts")
+    if font not in TEXT_FONTS and not _named_font(font):
+        font = TEXT_FONTS[0]
 
     def num(k, lo, hi, d):
         n = v.get(k, d)
@@ -4568,7 +4631,10 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
         arrange.log(f"reel page: photo placement skipped: {e.__class__.__name__}")
     tx = (page_rec.get("saved") or {}).get("texts") if isinstance(page_rec.get("saved"), dict) else None
     if not preview and isinstance(tx, dict) and tx.get("lines"):
-        place = {str(c.get("moment")): i + 1 for i, c in enumerate(clip_list or []) if c.get("moment")}
+        place = {}
+        for i, c in enumerate(clip_list or []):
+            if c.get("moment"):
+                place.setdefault(str(c["moment"]), i + 1)
         def k2(k):
             if isinstance(k, str) and k.startswith("c:"):
                 return f"c:{place[k[2:]]}" if k[2:] in place else None
@@ -4584,19 +4650,19 @@ def _make(kit, ask, jid, t0, preview=False, work=None, limit=None):
             arrange.write_whole(work / "texts.json", dict(tx, lines=lines))
             cmd += ["--texts", str(work / "texts.json")]
     if ask.get("hook"):
-        cmd += ["--hook", ask["hook"]]
+        cmd += ["--hook=" + ask["hook"]]
     elif style == BROLL_STYLE and not preview:
         ons = (page_rec.get("saved") or {}).get("onscreen") if isinstance(page_rec.get("saved"), dict) else None
         text = " ".join(str(ons.get("text") or "").split()) if isinstance(ons, dict) else ""
         if text:
-            cmd += ["--hook", text, "--hook-whole"]
+            cmd += ["--hook=" + text, "--hook-whole", "--hook-look", json.dumps({k: ons[k] for k in ("font", "style", "x", "y", "size") if k in ons})]
     start = None
     if song:
         length = capcut.song_length(str(song))
         if ask.get("song_start") is not None:
             start = float(ask["song_start"])
             if length and start > max(0.0, length - PART_END):
-                return {"state": "problem", "problem": OUR_WORDS["song_start_past"]}
+                return {"state": "problem", "problem": OUR_WORDS["song_start_past"], "past": True}
             cmd += ["--song-start", "%.3f" % (math.floor(start * 1000) / 1000)]
         else:
             start = 0.0
@@ -5096,7 +5162,8 @@ def preview_from_page(body):
     finally:
         lock.release()
     if res.get("state") != "done":
-        return 200, {"ok": False, "problem": res.get("problem") or WATCH_WORDS["pv_cant"], "short_song": bool(res.get("short_song"))}
+        return 200, {"ok": False, "problem": res.get("problem") or WATCH_WORDS["pv_cant"], "short_song": bool(res.get("short_song")),
+                     **({"past": True} if res.get("past") else {})}
     return 200, {"ok": True, "pieces": res["pieces"], "length": res["length"], "song": res["song"], "words": res["words"],
                  "variation": res["variation"], "beats": res.get("beats") or []}
 
@@ -5728,7 +5795,7 @@ def _get_song(handler, q):
 
 def _get_font(handler, q):
     key = _one(q, "f")
-    if key not in FACE_FILES:
+    if key not in FACE_FILES and key not in TEXT_FILES:
         return handler.send_error(404)
     try:
         data = (FONT_DIR / f"{key}.ttf").read_bytes()
@@ -6246,7 +6313,7 @@ WATCH_CSS = r"""
 @media (max-width:720px){.watch .wgrid{grid-template-columns:1fr}}
 .pvphone{position:relative;width:270px;aspect-ratio:9/16;border-radius:22px;overflow:hidden;background:#111;box-shadow:0 10px 30px rgba(31,36,48,.18)}
 .pvphone img,.pvphone video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
-.pvphone img.fit,.pvphone video.fit{object-fit:contain}
+.pvphone img.fit,.pvphone video.fit{object-fit:contain}.pvphone video.pvwait{opacity:0;pointer-events:none}
 .pvphone video[hidden],.pvphone img[hidden],.pvempty[hidden]{display:none!important}
 .pvempty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:1.4rem;color:#ddd;font-size:14px;line-height:1.4}
 .pvplay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;border-radius:50%;border:0;background:rgba(255,255,255,.88);color:#1F2430;font-size:24px;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.25)}
@@ -7011,7 +7078,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
         steps = reel_simple.wrap(steps, w, kind)
         idea_css += first_time.CSS
     css = look.head_css() + idea_css + STYLE + REELS_CSS + PICK_CSS + SELECT_CSS + (TRIM_CSS if TRIM_PANEL else "") + OUR_CSS + V27_CSS + EDITOR_CSS + WATCH_CSS + TEXT_CSS \
-        + (VAULT_CSS + VAULT_PHOTOS_CSS + _away()[0] if vault else "") + (reel_simple.CSS if simple else "")
+        + (VAULT_CSS + VAULT_PHOTOS_CSS + _away()[0] if vault else "") + (reel_simple.CSS + reel_simple.STAY_CSS if simple else "")
     head = _head(w, title, e(w["lede_vault"] if vault else w["lede_" + kind]), back_href, back_words, kit_name, css, w["all_reels"], kind)
     if TRIM_PANEL:
         head = head.replace("<div class='wrap'>", trim_panel(w) + "<div class='wrap'>", 1)
@@ -7031,7 +7098,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
         "<script>" + DRAG_JS + "</script><script>" + MODEL_JS + "</script><script>" + REELS_JS + "</script><script>" + CORE_JS + "</script>"
         "<script>" + (vault_order_js() if vault else ORDER_JS) + "</script><script>" + PHOTOS_JS + "</script><script>" + SONG_JS + "</script><script>" + VIBE_JS + "</script>"
         "<script>" + foot_js + "</script>" + ("<script>" + VAULT_JS + "</script><script>" + _away()[1] + "</script><script>" + VAULT_PHOTOS_JS + "</script>" if vault else "") + ("<script>" + TRIM_JS + "</script>" if TRIM_PANEL else "")
-        + "<script>" + DIRECT_JS + "</script><script>" + MAKE_JS + "</script><script>" + WATCH_JS + "</script><script>" + TEXT_JS + "</script>" + ("<script>" + reel_simple.PAGE_JS + "</script>" if simple else "") + "<script>" + FEEDBACK_JS + "</script><script>" + QUEUE_JS + "</script><script>" + START_JS + "</script>"
+        + "<script>" + DIRECT_JS + "</script><script>" + MAKE_JS + "</script><script>" + WATCH_JS + "</script><script>window.REEL_FONTS = " + _json_for_script(text_fonts()) + ";" + TEXT_JS + "</script>" + ("<script>" + reel_simple.PAGE_JS + "</script><script>" + reel_simple.STAY_JS + "</script>" if simple else "") + "<script>" + FEEDBACK_JS + "</script><script>" + QUEUE_JS + "</script><script>" + START_JS + "</script>"
         + _putday()
         + "</body></html>")
 
@@ -7994,18 +8061,18 @@ ORDER_JS = r"""
   }
   function refresh(){ limit(false); renderReel(); renderAll(); R.save(); track(); }
 
-  function followClaude(){
+  function followClaude(asPicked){
     if (mine) return;
     var c = claudeOrder();
     if (!c.length) return;
     if (M.sameNums(c, reel)) {
-      if (marked(c) !== marked(reel) && untouched(reel)) {
-        reel = M.copy(c); renderReel(); renderAll(); track();
+      if (marked(c) !== marked(reel) && (asPicked || untouched(reel))) {
+        reel = M.copy(c); renderReel(); renderAll(); track(); if (R.pvAgain) R.pvAgain();
       }
       return;
     }
     reel = c.map(function(r){ return {n: r.n, h: marks[r.n] !== undefined ? marks[r.n] : (r.h || '')}; });
-    renderReel(); renderAll(); track();
+    renderReel(); renderAll(); track(); if (R.pvAgain) R.pvAgain();
   }
   function setFootage(v){
     footage = v;
@@ -8222,14 +8289,15 @@ ORDER_JS = r"""
     follow: function(st){
       var c = known(st.claude);
       if (JSON.stringify(c) !== JSON.stringify(claude)) {
-        claude = c;
+        var was = claude; claude = c;
+        c.forEach(function(r){ if (r.h) delete marks[r.n]; });
         earlier = (st.claude_earlier || []).map(known);
         $('claudeWords').textContent = footage === true ? W.claude_words_bts : W.claude_words;
         if (!claudeOrder().length) notPicked();
         if (!(st.saved && Array.isArray(st.saved.picks)) && mine && !reel.length && claudeOrder().length) {
-          reel = M.copy(claudeOrder()); setMode(false); renderReel(); renderAll(); track();
+          reel = M.copy(claudeOrder()); setMode(false); renderReel(); renderAll(); track(); if (R.pvAgain) R.pvAgain();
         }
-        followClaude();
+        followClaude(!(st.saved && Array.isArray(st.saved.picks)) && marked(was) === marked(reel));
       }
       R.setClaudeBts(st.claude_bts);
     },
@@ -9235,34 +9303,54 @@ WATCH_JS = r"""
   function songKey(){ var s = R.song(), tr = s && R.trimOf ? R.trimOf(s) : null; return (s || '') + '|' + (tr ? tr[0] + '-' + tr[1] : ''); }
   function startNow(){ if (PV.songStart != null && PV.startOf !== songKey()) PV.songStart = null; return PV.songStart; }
   function pvSoon(){ clearTimeout(PV.t); PV.t = setTimeout(pvLoad, D.previewAfter); }
-  R.pvAgain = pvSoon;
-  R.save = function(){ _save.apply(this, arguments); pvSoon(); };
+  var HEARD = {};
+  R.pvAgain = function(){ HEARD = {}; PV.ask++; pvSoon(); };
+  R.save = function(){ _save.apply(this, arguments); if (R.state() && HEARD[askNow().k]) { clearTimeout(PV.t); PV.t = setTimeout(pvLoad, 0); } else pvSoon(); };
+  R.saveOnly = function(){ _save(); };
+  function cutOf(j){ return JSON.stringify([(j.pieces || []).map(function(p){ var f = p.frame; return [p.kind, p.n || p.id || '', Math.round(p.start * 1000), Math.round(p.dur * 1000), Math.round((p.src || 0) * 1000), p.fill !== false, f ? [Math.round(f.x * 1e3), Math.round(f.y * 1e3), Math.round((f.zoom || 1) * 1e3)] : 0]; }), j.song ? [j.song.id, Math.round((j.song.from || 0) * 1000)] : 0]); }
+  function askNow(){
+    var body = {kit: R.kit, picks: R.order ? R.order() : [], song: R.song(), vibe: R.vibe(), variation: PV.variation}, extra = R.makeExtra ? R.makeExtra() : {};
+    for (var k in extra) body[k] = extra[k];
+    if (startNow() != null) body.song_start = PV.songStart;
+    var key = JSON.stringify(body) + songKey(); body.stamp = (R.state() || {}).stamp; return {body: body, k: key};
+  }
+  function keptKey(){ return 'pvkept:' + R.kit + ':' + KIND + ':' + ((R.state() || {}).current || ''); }
+  function keep(){ try { sessionStorage.setItem(keptKey(), JSON.stringify([PV.variation, startNow(), PV.startOf])); } catch (e) {} }
+  function kept(){
+    var k = null; try { k = JSON.parse(sessionStorage.getItem(keptKey())); } catch (e) {}
+    if (!Array.isArray(k)) return;
+    if (k[0] > 0 && k[0] < 1e6 && k[0] % 1 === 0) PV.variation = k[0];
+    if (typeof k[1] === 'number' && k[1] >= 0) { PV.songStart = k[1]; PV.startOf = String(k[2]); }
+    mixSay();
+  }
   function pvLoad(){
-    clearTimeout(PV.t); PV.t = null;
+    clearTimeout(PV.t); PV.t = null; if (PV.back) keep();
     chips(); songOptions();
     var st = R.state(); if (!st) return;
     var picks = R.order ? R.order() : [], clips = R.chosen ? R.chosen() : [];
     if (BROLL ? !clips.length : !picks.length) { pvStop(); PV.plan = null; empty(BROLL ? W.os_clips_first : W.pv_empty); $('pvWords').textContent = ''; return; }
-    var ask = ++PV.ask;
+    var ask = ++PV.ask, sk = songKey();
     $('pvWords').textContent = W.pv_working;
-    var body = {kit: R.kit, stamp: st.stamp, picks: picks, song: R.song(), vibe: R.vibe(), variation: PV.variation};
-    var extra = R.makeExtra ? R.makeExtra() : {};
-    for (var k in extra) body[k] = extra[k];
-    if (startNow() != null) body.song_start = PV.songStart;
-    R.post('/reel-preview', R.withReel(body)).then(function(res){
+    var now_ = askNow(), had = HEARD[now_.k];
+    if (had) { got(JSON.parse(had)); PV.t = setTimeout(hear, D.previewAfter); return; }
+    hear();
+    function hear(){ R.post('/reel-preview', R.withReel(now_.body)).then(function(res){
       if (ask !== PV.ask) return;
-      var j = res.j || {};
+      var j = res.j || {}; if (j.ok) HEARD[now_.k] = JSON.stringify(j);
+      if (had && j.ok && PV.plan && cutOf(j) === cutOf(PV.plan)) return;
+      got(j);
+    }).catch(function(){ if (ask === PV.ask && !had) $('pvWords').textContent = W.pv_couldnt; }); }
+    function got(j){
+      if (!j.ok && j.past && now_.body.song_start != null) { PV.songStart = null; pvLoad(); return; }
       if (!j.ok) { pvStop(); PV.plan = null; empty(j.problem || j.words || W.pv_cant); $('pvWords').textContent = ''; return; }
       var wasPlaying = PV.playing; pvStop();
-      PV.plan = j; PV.seen = true; $('pvEmpty').hidden = true; R.framesOf(j);
+      PV.plan = j; PV.planOf = sk; PV.seen = true; $('pvEmpty').hidden = true; R.framesOf(j);
       var at = R.txPlan ? (R.txPlan(j) || 0) : 0;
       words(j);
       j.pieces.forEach(function(p){ if (p.kind === 'photo' && byN[p.n]) { var im = new Image(); im.src = photoSrc(p.n); } });
-      var first = j.pieces.filter(function(p){ return p.kind === 'clip' && p.key; })[0];
-      if (first) setClip(first.key);
       pvShow(wasPlaying ? 0 : at, true);
       if (wasPlaying) pvPlay();
-    }).catch(function(){ if (ask === PV.ask) $('pvWords').textContent = W.pv_couldnt; });
+    }
   }
   function words(j){
     var vibe = R.vibe(), len = (j.length || 0).toFixed(1), out = $('pvWords');
@@ -9282,7 +9370,27 @@ WATCH_JS = r"""
     if (lo) out.innerHTML += ' <span class="pvleft">' + esc(lo) + '</span>';
     PV.lastLen = j.length; PV.lastVibe = vibe;
   }
-  function setClip(key){ var v = $('pvVid'); if (v.dataset.key !== key) { v.dataset.key = key; v.src = videoUrl(key); } }
+  var POOL = null, TURN = 0;
+  function pool(){ if (!POOL) { POOL = [$('pvVid')]; for (var i = 0; i < 3; i++) { var v = document.createElement('video'); v.playsInline = true; v.muted = true; v.preload = 'auto'; v.className = 'pvwait'; $('pvVid').after(v); POOL.push(v); }
+    POOL.forEach(function(v){ v.addEventListener('seeked', function(){ if (v === $('pvVid') && seekTo != null) { var s = seekTo; seekTo = null; try { v.currentTime = s; } catch (e) {} } }); }); } return POOL; }
+  function setVid(v, key, t, run){
+    var n = ++TURN; v.pvTurn = n; v.pvAt = t; v.pvOk = false;
+    function ok(){ if (v.pvTurn !== n || v.pvOk) return; v.pvOk = true; if (v.pvRun) { var f = v.pvRun; v.pvRun = null; f(); } }
+    v.pvRun = run || null;
+    function go(){ if (v.pvTurn !== n) return; if (Math.abs(v.currentTime - t) < 0.02 && v.readyState >= 2 && !v.seeking) { ok(); return; } v.addEventListener('seeked', ok, {once: true}); try { v.currentTime = t; } catch (e) { ok(); } }
+    if (v.dataset.key !== key || v.error) { v.dataset.key = key; v.src = videoUrl(key); }
+    if (v.readyState >= 1) go(); else v.addEventListener('loadedmetadata', function(){ if (Math.abs(t) < 0.02) { if (v.readyState >= 2) ok(); else v.addEventListener('loadeddata', ok, {once: true}); } else go(); }, {once: true});
+    v.addEventListener('error', ok, {once: true});
+  }
+  function aside(key, t, keep){
+    var live = $('pvVid'), vs = pool(), hit = vs.filter(function(v){ return (v !== live || live.hidden || live.classList.contains('pvwait')) && v.dataset.key === key && Math.abs((v.pvAt || 0) - t) < 0.02 && !v.error && (v.pvOk === false || Math.abs(v.currentTime - t) < 0.05); })[0];
+    if (hit) return [hit, true];
+    var free = vs.filter(function(v){ return v !== live && (keep || []).indexOf(v) < 0; }); return [free.filter(function(v){ return v.dataset.key === key; })[0] || free.sort(function(a, b){ return (a.pvTurn || 0) - (b.pvTurn || 0); })[0], false];
+  }
+  function front(v){ var live = $('pvVid'); if (live !== v) { live.pause(); live.removeAttribute('id'); live.classList.add('pvwait'); v.id = 'pvVid'; } v.hidden = false; v.classList.remove('pvwait'); $('pvImg').hidden = true; pvImg2().hidden = true; }
+  function ahead(i){ var ps = PV.plan && PV.plan.pieces, used = [], k, n = 0; if (!ps || !ps.length) return;
+    for (k = 1; k <= ps.length && n < 2; k++) { var p = ps[(i + k) % ps.length]; if (p.kind !== 'clip' || !p.key) continue; n++; var a = aside(p.key, p.src || 0, used); if (!a[0]) continue; used.push(a[0]); if (!a[1]) { a[0].muted = true; a[0].classList.toggle('fit', p.fill === false); setVid(a[0], p.key, p.src || 0); } } }
+  PV.show = 0;
   function pvPiece(t){ var ps = PV.plan.pieces; for (var i = ps.length - 1; i >= 0; i--) if (t >= ps[i].start - 0.001) return i; return 0; }
   function pvShow(i, force){
     var p = PV.plan.pieces[i]; if (!p) return;
@@ -9291,20 +9399,20 @@ WATCH_JS = r"""
     PV.cur = i;
     if (R.txPiece && !PV.playing) R.txPiece(i);
     if (p.kind === 'clip' && p.key) {
-      setClip(p.key);
-      v.muted = !!R.song(); v.classList.toggle('fit', p.fill === false);
-      try { v.currentTime = (p.src || 0) + (PV.off || 0); } catch (e) {}
-      PV.off = 0;
-      if (PV.playing) v.play().catch(function(){});
-      v.hidden = false; img.hidden = true; pvImg2().hidden = true;
+      var at_ = (p.src || 0) + (PV.off || 0), none = img.hidden && pvImg2().hidden && (v.hidden || v.classList.contains('pvwait')), got_ = aside(p.key, at_), nv = got_[0]; PV.off = 0;
+      if (force && !PV.playing && !v.hidden && !v.classList.contains('pvwait') && v.dataset.key === p.key && img.hidden && pvImg2().hidden) { nv = v; got_ = [v, Math.abs(v.currentTime - at_) < 0.02 && v.readyState >= 2]; }
+      nv.muted = !!R.song(); nv.classList.toggle('fit', p.fill === false); nv.poster = p.id ? '/reel-moment-still?' + R.q + '&id=' + encodeURIComponent(p.id) : '';
+      var turn_ = ++PV.show, come = function(){ if (PV.show !== turn_ || PV.cur !== i) return; front(nv); if (PV.playing) nv.play().catch(function(){}); ahead(i); };
+      if (none) front(nv);
+      if (got_[1] && nv.pvOk !== false) come(); else if (got_[1]) nv.pvRun = come; else setVid(nv, p.key, at_, come);
     } else {
-      v.pause(); v.hidden = true;
+      v.pause(); PV.show++;
       var a = img, b = pvImg2(), shown = !a.hidden ? a : !b.hidden ? b : null, nxt = shown === a ? b : a;
       var fr = p.frame && p.fill !== false ? p.frame : null, fpos = fr ? ((+fr.x * 100).toFixed(2) + '% ' + (+fr.y * 100).toFixed(2) + '%') : '';
       nxt.classList.toggle('fit', p.fill === false);
       nxt.style.objectPosition = fpos; nxt.style.transformOrigin = fpos; nxt.style.transform = fr && fr.zoom > 1 ? 'scale(' + fr.zoom + ')' : '';
       var want = i, u = photoSrc(p.n);
-      function swap(){ if (PV.cur !== want) return; nxt.hidden = false; if (shown && shown !== nxt) shown.hidden = true; }
+      function swap(){ if (PV.cur !== want) return; nxt.hidden = false; if (shown && shown !== nxt) shown.hidden = true; $('pvVid').classList.add('pvwait'); ahead(want); }
       if (nxt.getAttribute('src') === u && nxt.complete && nxt.naturalWidth) swap();
       else { nxt.onload = swap; nxt.onerror = swap; nxt.src = u; if (nxt.complete && nxt.naturalWidth) swap(); }
     }
@@ -9346,22 +9454,21 @@ WATCH_JS = r"""
   function pvStop(){
     PV.playing = false; cancelAnimationFrame(PV.raf);
     try { $('pvAudio').pause(); } catch (e) {}
-    $('pvVid').pause();
+    (POOL || [$('pvVid')]).forEach(function(v){ v.pause(); });
     $('pvPlay').classList.remove('playing'); $('pvPlay').innerHTML = '&#9654;';
     try { osDraw(); } catch (e) {}
     if (R.txStop) R.txStop();
   }
   $('pvPlay').onclick = function(){ if (PV.playing) pvStop(); else pvPlay(); };
   var seekTo = null;
-  function pvFrame(key, t){ var v = $('pvVid'); setClip(key); v.pause(); v.hidden = false; $('pvImg').hidden = true; pvImg2().hidden = true; if (v.seeking) { seekTo = t; return; } seekTo = null; try { v.currentTime = t; } catch (e) {} }
-  $('pvVid').addEventListener('seeked', function(){ if (seekTo != null) { var t = seekTo; seekTo = null; try { $('pvVid').currentTime = t; } catch (e) {} } });
+  function pvFrame(key, t){ var v = $('pvVid'); PV.show++; if (v.dataset.key !== key) { var g = aside(key, t); v = g[0]; if (!g[1]) { setVid(v, key, t, function(){ front(v); }); return; } } front(v); v.pvAt = t; v.pause(); if (v.seeking) { seekTo = t; return; } seekTo = null; try { v.currentTime = t; } catch (e) {} }
   R.pv = {playing: function(){ return PV.playing; }, play: pvPlay, stop: pvStop, plan: function(){ return PV.plan; },
           show: function(i){ if (PV.plan) pvShow(i, true); }, photoSrc: photoSrc, frame: pvFrame,
           showAt: function(t){ if (!PV.plan) return; var i = pvPiece(t); PV.off = Math.max(0, t - PV.plan.pieces[i].start); pvShow(i, true); PV.off = 0; }, put: function(j){ PV.plan = j; }};
   R.framesOf = function(j){ if (R.framed) (j && j.pieces || []).forEach(function(p){ if (p.kind === 'photo' && p.frame) R.framed(p.n, p.frame); }); };
   var PVH = {back: [], fwd: []};
   function now(){ return {variation: PV.variation, songStart: PV.songStart, startOf: PV.startOf, vibe: R.vibe(), style: R.style ? R.style() : null, song: R.song()}; }
-  function record(){ PVH.back.push(now()); if (PVH.back.length > D.pvUndo) PVH.back.shift(); PVH.fwd = []; histUi(); }
+  function record(){ PVH.back.push(now()); if (PVH.back.length > D.pvUndo) PVH.back.shift(); PVH.fwd = []; histUi(); if (R.step) R.step('pv'); }
   function histUi(){ $('pvUndo').disabled = !PVH.back.length; $('pvRedo').disabled = !PVH.fwd.length; }
   function mixSay(){ $('pvMixSay').textContent = PV.variation ? fill(W.pv_mix_n, {n: PV.variation + 1}) : ''; }
   function apply(st){
@@ -9371,6 +9478,9 @@ WATCH_JS = r"""
     if (st.song !== R.song() && R.setSong) R.setSong(st.song);
     pvLoad();
   }
+  R.pvBack = function(){ if (!PVH.back.length) return false; $('pvUndo').onclick(); return true; }; R.pvFwd = function(){ if (!PVH.fwd.length) return false; $('pvRedo').onclick(); return true; };
+  R.pvForget = function(){ PVH.back = []; PVH.fwd = []; histUi(); };
+  R.timing = {now: function(){ return PV.variation; }, go: function(n){ if (n === PV.variation) return; record(); PV.variation = n; mixSay(); pvLoad(); }};
   $('pvUndo').onclick = function(){ if (!PVH.back.length) return; PVH.fwd.push(now()); apply(PVH.back.pop()); histUi(); };
   $('pvRedo').onclick = function(){ if (!PVH.fwd.length) return; PVH.back.push(now()); apply(PVH.fwd.pop()); histUi(); };
   $('pvSong').onchange = function(){ record(); PV.songStart = null; if (R.setSong) R.setSong($('pvSong').value); };
@@ -9390,8 +9500,9 @@ WATCH_JS = r"""
   $('pvMake').onclick = function(){ pvStop(); $('makeBtn').click(); };
   R.watchExtra = function(){
     var o = {};
-    if (PV.seen) o.variation = PV.variation;
-    if (PV.plan && PV.plan.song && typeof PV.plan.song.from === 'number' && R.song()) o.song_start = PV.plan.song.from;
+    if (PV.seen || PV.variation) o.variation = PV.variation;
+    if (PV.plan && PV.plan.song && typeof PV.plan.song.from === 'number' && R.song() && PV.plan.song.id === R.song() && PV.planOf === songKey()) o.song_start = PV.plan.song.from;
+    else if (startNow() != null && R.song()) o.song_start = PV.songStart;
     return o;
   };
 
@@ -9498,10 +9609,17 @@ WATCH_JS = r"""
       }).catch(function(){ $('pvSaveVid').disabled = false; $('pvSaved').textContent = W.no_server; });
     };
   }
+  var spans0 = {}, chg0 = R.changed;
+  if (R.clipsNow) R.changed = function(){
+    if (chg0) chg0.apply(this, arguments);
+    var ids = R.chosen ? R.chosen() : [], s = {}, other = false;
+    R.clipsNow.all().forEach(function(m){ if (ids.indexOf(m.id) < 0) return; s[m.id] = m.start + '-' + m.end; if (spans0[m.id] && spans0[m.id] !== s[m.id]) other = true; });
+    spans0 = s; if (other && R.state()) R.pvAgain();
+  };
   R.part({
     fields: function(){ return BROLL ? {onscreen: onscreen} : {}; },
     adopt: function(st, first){
-      byN = {}; (st.photos || []).forEach(function(p){ byN[p.n] = p; });
+      byN = {}; (st.photos || []).forEach(function(p){ byN[p.n] = p; }); HEARD = {};
       if (BROLL && first && R.videoJob && st.job && st.job.kind === 'video' && (st.job.state === 'queued' || st.job.state === 'running')) R.videoJob(st.job);
       if (BROLL) {
         var o = (st.saved || {}).onscreen;
@@ -9512,6 +9630,7 @@ WATCH_JS = r"""
         }
         osDraw();
       }
+      if (first && !PV.back) { kept(); PV.back = true; }
       chips(); songOptions();
       if (first) setTimeout(pvLoad, 300); else pvSoon();
     },
@@ -9525,6 +9644,9 @@ TEXT_CSS = r"""
   border:1.5px dashed transparent;border-radius:6px;touch-action:none;user-select:none;display:flex;flex-direction:column;gap:.15em;color:#fff}
 .pvphone .txw:hover,.pvphone .txw.held{border-color:rgba(255,255,255,.85)}
 .pvphone .txw:empty{display:none}
+.pvphone .txw.typing{border-color:#fff;cursor:text}.pvphone .txw.typing .on{user-select:text;-webkit-user-select:text;cursor:text;outline:none;min-width:.5em;min-height:1.1em;caret-color:#F07F5A}.pvphone .txw .on::selection{background:rgba(240,127,90,.75)}.pvphone .txw .sel{outline:1.5px solid rgba(240,127,90,.95);outline-offset:3px;border-radius:4px}
+.pvphone.txsel .txknob.has{display:block}.txdock .tb .tbx{display:none;position:absolute;right:11px;top:50%;transform:translateY(-50%);width:18px;height:18px;border:0;border-radius:50%;background:#fff;color:#1F2430;font:700 13px/17px Helvetica,Arial,sans-serif;padding:0;cursor:pointer;z-index:4}.txdock .tb.sel .tbx{display:block}.txdock .tb .tbx:hover{background:#D9603A;color:#fff}
+.lk-named{font-weight:400;font-size:1em;line-height:1.2;text-shadow:0 1px 9px rgba(0,0,0,.5)}
 .pvphone .txknob{position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;border:2px solid #D4643F;z-index:7;cursor:nwse-resize;transform:translate(-50%,-50%);touch-action:none;display:none}
 .pvphone:hover .txknob.has,.pvphone .txknob.held{display:block}
 .pvphone .txguide{position:absolute;top:0;bottom:0;left:50%;width:0;border-left:1.5px dashed rgba(255,255,255,.9);z-index:5;display:none}.pvphone .txguide.on{display:block}
@@ -9593,14 +9715,14 @@ TEXT_JS = r"""
   var snap = function(){ return JSON.stringify(R.txMin ? TX : {tx: TX, ln: LEN, fr: FRS}); };
   function unsnap(s){ s = JSON.parse(s); if (s.tx) { TX = s.tx; putLens(s.ln); Object.keys(FRS).forEach(function(n){ var f = (s.fr || {})[n]; if (f && JSON.stringify(f) !== JSON.stringify(FRS[n])) setFrame(+n, f); }); } else TX = s; }
   function putLens(o){ LEN = JSON.parse(JSON.stringify(o || {})); if (Object.keys(LEN).length) hadLen = true; marks0 = moms0 = null; }
-  function setLen(k, o){ var x = Object.assign({}, LEN[k], o); Object.keys(x).forEach(function(n){ if (x[n] == null) delete x[n]; else x[n] = Math.round(x[n] * 1000) / 1000; }); if (Object.keys(x).length) { LEN[k] = x; hadLen = true; } else delete LEN[k]; }
+  function setLen(k, o){ var x = Object.assign({}, LEN[k], o); if (o.d) x.b = null; Object.keys(x).forEach(function(n){ if (x[n] == null) delete x[n]; else x[n] = Math.round(x[n] * 1000) / 1000; }); if (Object.keys(x).length) { LEN[k] = x; hadLen = true; } else delete LEN[k]; }
   function lensNow(){
     var m = {}, c = {}; (R.order ? R.order() : []).forEach(function(p){ m['p:' + p.n] = p.h || ''; }); (R.clipsNow ? R.clipsNow.all() : []).forEach(function(x){ c['c:' + x.id] = x.start + '-' + x.end; });
     [[m, marks0], [c, moms0]].forEach(function(w){ if (w[1]) for (var k in w[0]) if (k in w[1] && w[1][k] !== w[0][k]) delete LEN[k]; });
     marks0 = Object.assign({}, marks0, m); moms0 = Object.assign({}, moms0, c); return LEN;
   }
   function relen(){
-    if (!plan) return; var t = 0, ps = plan.pieces.map(function(p, i){ var o = LEN[keys[i]] || {}, x = Object.assign({}, p, {start: t}); if (o.d) x.dur = o.d; if (o.s != null) x.src = o.s; t += x.dur; return x; });
+    if (!plan || !plan.pieces.length) return; var t = 0, ps = plan.pieces.map(function(p, i){ var o = LEN[keys[i]] || {}, x = Object.assign({}, p, {start: t}); if (o.d) x.dur = o.d; if (o.s != null) x.src = o.s; t += x.dur; return x; });
     var j = Object.assign({}, plan, {pieces: ps, length: t}); R.pv.put(j); R.pv.show(R.txPlan(j) || 0);
   }
   var frPill = document.createElement('div'), frSent = Promise.resolve(); frPill.className = 'frpill'; frPill.hidden = true;
@@ -9617,7 +9739,7 @@ TEXT_JS = r"""
     if (plan) { plan.pieces.forEach(function(p){ if (p.kind === 'photo' && p.n === n) p.frame = f; }); var p = plan.pieces[showing]; if (p && p.kind === 'photo' && p.n === n) frPaint(f); draw(); }
     frSent = frSent.then(function(){ return R.post('/reel-frame', {kit: R.kit, n: n, x: f.x, y: f.y, zoom: f.zoom}); }).then(function(){ if (FRS[n] === f && R.pvAgain) R.pvAgain(); }).catch(function(){ frPill.firstChild.textContent = W.no_server_short || ''; });
   }
-  function frKeep(p, was, f){ if (JSON.stringify(was) === JSON.stringify(f)) return; FRS[p.n] = was; var before = snap(); setFrame(p.n, f); if (R.frDid) R.frDid(function(){ setFrame(p.n, was); }); else changed(before); frShow(); }
+  function frKeep(p, was, f){ if (JSON.stringify(was) === JSON.stringify(f)) return; FRS[p.n] = was; var before = snap(); setFrame(p.n, f); if (R.frDid) R.frDid(function(){ setFrame(p.n, was); }, function(){ setFrame(p.n, f); }); else changed(before); frShow(); }
   frPill.onclick = function(e){ var z = +(e.target.dataset || {}).z, p = frPiece(); if (!z || !p) return; var was = frOf(p), f = frOf(p); f.zoom = Math.max(1, Math.min(2.5, was.zoom + z * 0.15)); frKeep(p, was, f); };
   function frDown(ev){
     var p = frPiece(); if (!p || ev.button || ev.target.closest('.txw,.txknob,.frpill,#pvText,#pvKnob')) return;
@@ -9633,10 +9755,11 @@ TEXT_JS = r"""
             only: function(ks){ Object.keys(LEN).forEach(function(k){ if (ks.indexOf(k) < 0) delete LEN[k]; }); }};
   var extra0 = R.makeExtra; R.makeExtra = function(){ var o = extra0 ? extra0() : {}, l = lensNow(); if (Object.keys(l).length) o.lens = JSON.parse(JSON.stringify(l)); return o; };
   function kept(){ return {lines: TX.lines.filter(function(l){ return /\S/.test(l.t || '') && typeof l.from === 'string' && !!l.from; }), x: TX.x, y: TX.y, size: TX.size, font: TX.font}; }
-  function taken(t){ return {lines: (t.lines || []).map(function(l){ return {t: l.t, from: l.from, to: l.to || l.from, r: l.r || 0}; }), x: +t.x || 0.5, y: +t.y || 0.16, size: +t.size || 1, font: t.font || 'clean'}; }
+  function taken(t){ return {lines: (t.lines || []).map(function(l){ return {t: l.t, from: l.from, to: l.to || l.from, r: l.r || 0}; }), x: +t.x || 0.5, y: +t.y || 0.16, size: +t.size || 1, font: known(t.font)}; }
+  function known(f){ return /^(clean|bold|type|hand)$/.test(f) || ((window.REEL_FONTS || {}).groups || []).some(function(g){ return g.fonts.some(function(x){ return x.name === f; }); }) ? f : 'clean'; }
   var MOST = 40;
-  function changed(before){ if (before !== snap()) { past.push(before); future.length = 0; } after(); R.save(); }
-  function after(){ $('txUndo').disabled = !past.length; $('txRedo').disabled = !future.length; $('txFont').value = TX.font; draw(); showAt(cur); }
+  function changed(before){ if (before !== snap()) { past.push(before); future.length = 0; if (R.step) R.step('tx'); } after(); R.save(); }
+  function after(){ $('txUndo').disabled = !past.length; $('txRedo').disabled = !future.length; if ($('txFont')) { if (![].some.call($('txFont').options, function(o){ return o.value === TX.font; })) $('txFont').add(new Option(TX.font, TX.font)); $('txFont').value = TX.font; } if (R.fontNow) R.fontNow(TX.font); draw(); showAt(cur); }
   function room(){ $('txAdd').disabled = TX.lines.length >= MOST; }
   var phone = $('pvPhone'); phone.appendChild(frPill); phone.addEventListener('pointerdown', frDown); phone.addEventListener('dragstart', function(e){ e.preventDefault(); }); phone.addEventListener('load', function(){ frShow(); }, true);
   R.frPoint = function(){ phone.scrollIntoView({behavior: 'smooth', block: 'center'}); frPill.classList.remove('look'); void frPill.offsetWidth; frPill.classList.add('look'); };
@@ -9664,7 +9787,7 @@ TEXT_JS = r"""
     + '<div class="hint">' + esc(W.tx_hint) + '</div></div>';
   document.body.appendChild(dock);
   function placeDock(){
-    if (dock.classList.contains('siminline')) { document.body.style.paddingBottom = ''; return; }
+    if (dock.classList.contains('siminline')) { if (!document.documentElement.classList.contains('stay')) document.body.style.paddingBottom = ''; return; }
     var b = 0; document.querySelectorAll('body > *').forEach(function(e){ if (e === dock) return; var cs = getComputedStyle(e); if (cs.position === 'fixed') { var r = e.getBoundingClientRect(); if (r.bottom >= innerHeight - 2 && r.height < 140 && r.width > innerWidth / 2) b = Math.max(b, r.height); } });
     dock.style.bottom = b + 'px';
     document.body.style.paddingBottom = dock.classList.contains('on') ? (dock.offsetHeight + b + 24) + 'px' : '';
@@ -9688,10 +9811,13 @@ TEXT_JS = r"""
   function fits(a, b, r, skip){ return TX.lines.every(function(l){ if (l === skip || l.r !== r) return true; var s2 = span(l); return !s2 || s2[1] < a || s2[0] > b; }); }
   function freeRow(a, b, skip){ var r = 0; while (!fits(a, b, r, skip)) r++; return r; }
   function closeRows(){ var used = []; TX.lines.forEach(function(l){ if (used.indexOf(l.r) < 0) used.push(l.r); }); used.sort(function(p, q){ return p - q; }); TX.lines.forEach(function(l){ l.r = used.indexOf(l.r); }); }
-  var inHand = false, drawLater = false;
+  var inHand = false, drawLater = false, press_ = false;
+  function texts(){ if (R.txTexts) R.txTexts(TX.lines.map(function(l){ return l.t; }), sel); }
+  R.txPickText = function(i, only){ if (only) { texts(); return; } var s2 = TX.lines[i] && span(TX.lines[i]); if (!s2) { if (TX.lines[i]) { sel = i; draw(); } return; } sel = i;
+    R.pv.stop(); var t = starts[s2[0]] + 0.01; if (R.playAt) R.pv.showAt(t); else R.pv.show(s2[0]); seek(t); typeOn(i, true); };
   function draw(){
     if (!plan) return;
-    if (inHand) { drawLater = true; return; }
+    if (inHand || press_) { drawLater = true; return; }
     lay(); var Wd = wide, lastX = -99;
     $('txInner').style.width = (Wd + 20) + 'px';
     var r = '', st = PX < 22 ? 5 : PX < 44 ? 2 : PX < 96 ? 1 : 0.5; for (var t = 0; t <= tot + 0.001; t += st) if (!R.txMin || (X(t) - lastX >= 52 && (lastX = X(t)))) r += '<span style="left:' + X(t) + 'px">' + fmt(t).replace(/\.0$/, '') + '</span>';
@@ -9705,16 +9831,17 @@ TEXT_JS = r"""
     for (var rr = 0; rr < rows; rr++) {
       h += '<div class="trow">';
       TX.lines.forEach(function(l, i){ if (l.r !== rr) return; var s2 = span(l); if (!s2) return;
-        h += '<div class="tb' + (i === sel ? ' sel' : '') + '" data-i="' + i + '" style="left:' + L0(s2[0]) + 'px;width:' + (R0(s2[1]) - L0(s2[0]) - 3) + 'px"><span class="h l"></span>' + esc(l.t) + '<span class="h r"></span></div>'; });
+        h += '<div class="tb' + (i === sel ? ' sel' : '') + '" data-i="' + i + '" style="left:' + L0(s2[0]) + 'px;width:' + (R0(s2[1]) - L0(s2[0]) - 3) + 'px"><span class="h l"></span>' + esc(l.t) + '<span class="h r"></span><button type="button" class="tbx" title="' + esc(W.tx_del) + '" aria-label="' + esc(W.tx_del) + '">×</button></div>'; });
       h += '</div>';
     }
     $('txRows').innerHTML = h;
-    $('txPcs').querySelectorAll('.pc').forEach(function(e){ e.addEventListener('click', function(ev){ ev.stopPropagation(); if (Date.now() - skipClick < 600) return; picked = +e.dataset.i; R.pv.stop();
+    $('txPcs').querySelectorAll('.pc').forEach(function(e){ e.addEventListener('click', function(ev){ ev.stopPropagation(); if (Date.now() - skipClick < 600) return; sel = -1; picked = +e.dataset.i; R.pv.stop();
       if (R.playAt) { var ct = starts[picked] + 0.01; if (ev.detail) ct = Math.max(ct, Math.min(starts[picked] + plan.pieces[picked].dur - 0.05, T(ev.clientX - $('txInner').getBoundingClientRect().left))); R.pv.showAt(ct); seek(ct); draw(); return; }
       R.pv.show(picked); seek(starts[picked] + 0.01); draw(); }); });
+    $('txRows').querySelectorAll('.tbx').forEach(function(b){ b.onclick = function(ev){ ev.stopPropagation(); if (ED) typeDone(); sel = +b.parentNode.dataset.i; dropText(); }; });
     $('txRows').querySelectorAll('.tb').forEach(function(e){ e.addEventListener('pointerdown', function(ev){ grab(ev, +e.dataset.i, ev.target.classList.contains('l') ? 'l' : ev.target.classList.contains('r') ? 'r' : 'move'); }); });
     if (R.txDrawn) R.txDrawn(plan, PX, starts, picked);
-    $('txTf').classList.toggle('on', sel >= 0 && !!TX.lines[sel]);
+    $('txTf').classList.toggle('on', sel >= 0 && !!TX.lines[sel]); texts();
     if (sel >= 0 && TX.lines[sel] && document.activeElement !== $('txIn')) $('txIn').value = TX.lines[sel].t;
     $('txHead').style.left = X(cur) + 'px';
     room();
@@ -9748,11 +9875,12 @@ TEXT_JS = r"""
     addEventListener('pointermove', go); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   }
   function grab(ev, i, how){
-    ev.preventDefault(); ev.stopPropagation();
+    ev.preventDefault(); ev.stopPropagation(); if (ev.target.closest && ev.target.closest('.tbx')) return;
+    if (ED) { var l9 = TX.lines[i]; typeDone(); i = TX.lines.indexOf(l9); if (i < 0) return; } var a9 = document.activeElement; if (a9 && a9 !== document.body && a9.blur) a9.blur(); R.pv.stop();
     var x0 = ev.clientX, y0 = ev.clientY, before = snap(), L = TX.lines[i], s0 = span(L), len = s0[1] - s0[0], last = keys.length - 1;
-    sel = i;
+    sel = i; if (R.txTextOn) R.txTextOn();
     $('txRows').querySelectorAll('.tb').forEach(function(b){ b.classList.toggle('sel', +b.dataset.i === i); });
-    $('txTf').classList.add('on'); $('txIn').value = L.t;
+    $('txTf').classList.add('on'); $('txIn').value = L.t; texts();
     var el = $('txRows').querySelector('.tb[data-i="' + i + '"]'); el.classList.add('drag');
     try { el.setPointerCapture(ev.pointerId); } catch (e) {}
     inHand = true; drawLater = false;
@@ -9817,16 +9945,18 @@ TEXT_JS = r"""
   var typing = false;
   $('txIn').addEventListener('focus', function(){ $('txIn').dataset.before = snap(); typing = false; });
   $('txIn').addEventListener('input', function(){ if (sel < 0 || !TX.lines[sel]) return; TX.lines[sel].t = $('txIn').value; typing = true; draw(); showAt(cur); });
-  $('txIn').addEventListener('change', function(){ typing = false; var b = $('txIn').dataset.before; if (b && b !== snap()) { past.push(b); future.length = 0; after(); R.save(); } $('txIn').dataset.before = snap(); });
-  $('txDel').onclick = function(){ if (sel < 0) return; var b = snap(); TX.lines.splice(sel, 1); sel = -1; closeRows(); changed(b); };
+  $('txIn').addEventListener('change', function(){ typing = false; if (sel >= 0 && TX.lines[sel] && !TX.lines[sel].t.trim()) { TX.lines.splice(sel, 1); sel = -1; closeRows(); } var b = $('txIn').dataset.before; if (b && b !== snap()) { past.push(b); future.length = 0; if (R.step) R.step('tx'); after(); R.save(); } $('txIn').dataset.before = snap(); });
+  $('txDel').onclick = dropText;
   $('txAdd').onclick = function(){
     if (!plan || TX.lines.length >= MOST) return;
     var i = picked >= 0 && picked < keys.length ? picked : pieceAtT(cur), b = snap();
     if (typeof keys[i] !== 'string') return;
     var l = {t: W.tx_new, from: keys[i], to: keys[i], r: 0}; TX.lines.push(l); l.r = freeRow(i, i, l);
     TX.lines.sort(function(p, q){ return p.r - q.r || (idx(p.from) - idx(q.from)); }); sel = TX.lines.indexOf(l);
-    changed(b); $('txIn').focus(); $('txIn').select();
+    changed(b); typeOn(TX.lines.indexOf(l), true); if (ED) ED.fresh = true;
   };
+  R.txPast = function(){ return past.length; };
+  R.txBack = function(){ if (ED) typeDone(); if (!past.length) return false; $('txUndo').onclick(); return true; }; R.txFwd = function(){ if (!future.length) return false; $('txRedo').onclick(); return true; };
   $('txUndo').onclick = function(){ if (!past.length) return; future.push(snap()); unsnap(past.pop()); sel = -1; after(); relen(); R.save(); };
   $('txRedo').onclick = function(){ if (!future.length) return; past.push(snap()); unsnap(future.pop()); sel = -1; after(); relen(); R.save(); };
   if ($('txFont')) $('txFont').onchange = function(e){ var b = snap(); TX.font = e.target.value; changed(b); };
@@ -9853,14 +9983,56 @@ TEXT_JS = r"""
     function up(){ if (done) return; done = true; el.classList.remove('held'); guide.classList.remove('on'); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); if (before !== snap()) changed(before); }
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   }
-  w.addEventListener('pointerdown', function(ev){ hold(ev, 'move'); }); w.addEventListener('click', function(ev){ ev.stopPropagation(); });
+  w.addEventListener('pointerdown', function(ev){
+    var d = ev.target.closest ? ev.target.closest('[data-i]') : null; if (ED && d === ED.d) { ev.stopPropagation(); return; } if (ED) typeDone();
+    var n = d ? +d.dataset.i : w.children.length === 1 ? +w.firstChild.dataset.i : -1, x = ev.clientX, y = ev.clientY, two = Date.now() - (w.last || 0) < 400; w.last = Date.now(); hold(ev, 'move');
+    addEventListener('pointerup', function(u){ if (n >= 0 && Math.abs(u.clientX - x) + Math.abs(u.clientY - y) < 4) setTimeout(function(){ typeOn(n, two, x, y); }, 0); }, {once: true}); });
+  w.addEventListener('dblclick', function(ev){ ev.stopPropagation(); ev.preventDefault(); if (ED) pickAll(); }); w.addEventListener('click', function(ev){ ev.stopPropagation(); });
   knob.addEventListener('pointerdown', function(ev){ hold(ev, 'size'); }); knob.addEventListener('click', function(ev){ ev.stopPropagation(); });
   $('txBack').onclick = function(e){ e.preventDefault(); var b = snap(); TX.x = 0.5; TX.y = 0.16; TX.size = 1; changed(b); };
   function linesAt(i){ return TX.lines.filter(function(l){ var s2 = span(l); return s2 && i >= s2[0] && i <= s2[1]; }).sort(function(p, q){ return p.r - q.r; }); }
+  var ED = null;
+  function look(){ phone.classList.toggle('txsel', sel >= 0); var own = /^(clean|bold|type|hand)$/.test(TX.font); w.className = 'txw lk-' + (own ? TX.font : 'named') + (w.classList.contains('held') ? ' held' : '') + (ED ? ' typing' : ''); w.style.fontFamily = own ? '' : '"' + TX.font + '","Helvetica Neue",Helvetica,Arial,sans-serif'; if (!own && R.useFont) R.useFont(TX.font); }
+  function typeOn(n, all, x, y){
+    if (ED) { if (ED.n === n) { if (all) pickAll(); return; } typeDone(); }
+    var l = TX.lines[n]; if (!l) return; var s2 = span(l); if (s2 && (showing < s2[0] || showing > s2[1])) { R.pv.showAt ? R.pv.showAt(starts[s2[0]] + 0.01) : 0; showAt(starts[s2[0]] + 0.01); }
+    R.pv.stop(); sel = n; draw(); showPiece(showing); var d = w.querySelector('[data-i="' + n + '"]'); if (!d) return;
+    ED = {n: n, d: d, before: snap(), l: l}; w.classList.add('typing'); d.className = 'on'; d.contentEditable = 'plaintext-only'; if (d.contentEditable !== 'plaintext-only') d.contentEditable = 'true'; d.spellcheck = false; d.focus();
+    var r = null; if (!all && x != null && document.caretRangeFromPoint) r = document.caretRangeFromPoint(x, y); if (r && d.contains(r.startContainer)) { var s = getSelection(); s.removeAllRanges(); s.addRange(r); } else pickAll();
+    function roomFor(){ var s = getSelection(), r = s.rangeCount ? s.getRangeAt(0) : null; return 80 - d.textContent.length + (r && d.contains(r.commonAncestorContainer) ? r.toString().length : 0); }
+    function whole(t, n){ return t.slice(0, n).replace(/[\ud800-\udbff]$/, ''); }
+    function putIn(t){ t = whole(t, Math.max(0, roomFor())); if (t) document.execCommand('insertText', false, t); }
+    d.addEventListener('paste', function(e){ e.preventDefault(); e.stopPropagation(); putIn((e.clipboardData ? e.clipboardData.getData('text/plain') : '').replace(/\s+/g, ' ')); });
+    d.addEventListener('beforeinput', function(e){
+      if (e.isComposing || !/^insert/.test(e.inputType || '') || !e.cancelable) return;
+      var t = e.data != null ? e.data : e.dataTransfer ? e.dataTransfer.getData('text/plain') : '', c = t.replace(/\s+/g, ' ');
+      if (c === t && t.length <= roomFor()) return; e.preventDefault(); putIn(c); });
+    function tidy(){ var v = (d.firstElementChild ? d.innerText : d.textContent).replace(/\s+/g, ' '); v = whole(v, 80); if (d.firstElementChild || d.textContent.length > 80) {
+        var s = getSelection(), at = v.length; if (s.rangeCount && d.contains(s.getRangeAt(0).endContainer)) { var q = s.getRangeAt(0).cloneRange(); q.setStart(d, 0); at = Math.min(at, q.toString().length + (d.firstElementChild ? 1 : 0)); }
+        d.textContent = v; if (d.firstChild) s.collapse(d.firstChild, Math.min(at, v.length)); } return v; }
+    d.addEventListener('compositionend', function(){ if (ED && ED.d === d) d.oninput({}); });
+    d.oninput = function(e){ if (!ED || ED.d !== d) return; var v = e && e.isComposing ? whole(d.textContent.replace(/\s+/g, ' '), 80) : tidy(), l = ED.l, n = ED.n; l.t = v; if (/\S/.test(v)) R.saveOnly(); $('txIn').value = v; var b = $('txRows').querySelector('.tb[data-i="' + n + '"]'); if (b) { if (b.childNodes[1] && b.childNodes[1].nodeType === 3) b.childNodes[1].nodeValue = v; else b.insertBefore(document.createTextNode(v), b.childNodes[1]); } texts(); place(); };
+    d.onkeydown = function(e){ e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); d.blur(); } };
+    d.onblur = typeDone; if (R.txTextOn) R.txTextOn();
+  }
+  function pickAll(){ var r = document.createRange(), s = getSelection(); r.selectNodeContents(ED.d); s.removeAllRanges(); s.addRange(r); }
+  function typeDone(){ if (!ED) return; var e = ED; ED = null; e.d.onblur = null; var i = TX.lines.indexOf(e.l); if (i >= 0) { e.l.t = e.l.t.trim(); if (!e.l.t) { TX.lines.splice(i, 1); sel = -1; closeRows(); } }
+    if (e.fresh && past.length) { if (past[past.length - 1] === snap()) { past.pop(); if (R.unstep) R.unstep('tx'); } after(); R.save(); return; }
+    if (e.before !== snap()) changed(e.before); else { draw(); showPiece(showing); } }
+  function dropText(){ if (sel < 0 || !TX.lines[sel]) return false; var b = snap(); TX.lines.splice(sel, 1); sel = -1; closeRows(); changed(b); return true; }
+  document.addEventListener('keydown', function(e){ if ((e.key !== 'Delete' && e.key !== 'Backspace') || sel < 0 || ED) return; var a = document.activeElement || {}; if (/INPUT|TEXTAREA|SELECT/.test(a.tagName || '') && a.type !== 'range' || a.isContentEditable) return; if (dropText()) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  document.addEventListener('pointerdown', function(e){ press_ = !e.button && !!(e.target.closest && e.target.closest('#txPcs')); }, true);
+  function letGo(e){ if (!press_ || e.type === 'pointermove' && e.buttons) return; setTimeout(function(){ if (!press_) return; press_ = false; if (drawLater && !inHand) { drawLater = false; draw(); } }, 0); }
+  ['pointerup', 'pointercancel', 'pointermove'].forEach(function(k){ addEventListener(k, letGo, true); });
+  document.addEventListener('pointerdown', function(e){ var near = e.target.closest && e.target.closest('.txw [data-i],.txknob,.tb,#simText,#txTf,.txfont,#fontPick'); 
+    var inRow = !near && e.target.closest && e.target.closest('.txdock button,.txdock input,.txdock select');
+    if (ED && !(near && ED.d.contains(e.target))) { var l0 = ED.l; if (!near || !near.matches('.tb,.txw [data-i]')) { typeDone(); sel = near || inRow ? TX.lines.indexOf(l0) : -1; draw(); showPiece(showing); } } if (sel < 0 || near) return; var a = document.activeElement; if (a && a.id === 'txIn') a.blur();
+    if (inRow && sel >= 0) { var held = TX.lines[sel], over = false, done = function(){ if (over) return; over = true; setTimeout(function(){ if (ED || sel < 0 || TX.lines[sel] !== held) return; sel = -1; draw(); if (R.pv.playing()) { look(); w.querySelectorAll('.sel').forEach(function(x){ x.classList.remove('sel'); }); place(); } else showPiece(showing); }, 60); }; addEventListener('pointerup', done, {once: true}); addEventListener('pointercancel', done, {once: true}); return; }
+    sel = -1; draw(); showPiece(showing); }, true);
   function showPiece(i){
     showing = i;
-    w.className = 'txw lk-' + TX.font + (w.classList.contains('held') ? ' held' : '');
-    w.innerHTML = linesAt(i).map(function(l){ return '<div>' + esc(l.t) + '</div>'; }).join('');
+    look();
+    if (!ED) w.innerHTML = linesAt(i).map(function(l){ var n = TX.lines.indexOf(l); return '<div data-i="' + n + '"' + (n === sel ? ' class="sel"' : '') + '>' + esc(l.t) + '</div>'; }).join('');
     place(); frShow(); setTimeout(frShow, 60);
   }
   function showAt(t){ cur = t; if (plan) showPiece(pieceAtT(t)); $('txHead').style.left = X(t) + 'px'; $('txTime').textContent = fmt(t) + ' / ' + fmt(tot); }
@@ -9890,17 +10062,21 @@ TEXT_JS = r"""
       var t = (st.saved || {}).texts;
       var theirs = t && typeof t === 'object' ? taken(t) : null;
       var newer = !first && !!theirs && JSON.stringify(theirs) !== JSON.stringify(kept());
-      var mine = newer && typing && document.activeElement === $('txIn') && sel >= 0 && TX.lines[sel] && /\S/.test(TX.lines[sel].t || '') && typeof TX.lines[sel].from === 'string' ? TX.lines[sel] : null, keep = -1, added = false;
+      var onVid = !first && ED ? ED.l : null;
+      var mine = onVid ? (typeof onVid.from === 'string' ? onVid : null) : newer && typing && document.activeElement === $('txIn') && sel >= 0 && TX.lines[sel] && /\S/.test(TX.lines[sel].t || '') && typeof TX.lines[sel].from === 'string' ? TX.lines[sel] : null, keep = -1, added = false;
       if (mine) {
         for (var k = 0; k < theirs.lines.length && keep < 0; k++) { var tl = theirs.lines[k]; if (tl.from === mine.from && tl.to === (mine.to || mine.from) && tl.r === (mine.r || 0)) keep = k; }
-        if (keep >= 0) theirs.lines[keep].t = mine.t;
+        if (keep >= 0) { if (onVid && newer) { var w0 = TX; TX = theirs; ED.before = snap(); TX = w0; } theirs.lines[keep].t = mine.t; }
         else if (theirs.lines.length < MOST) { theirs.lines.push({t: mine.t, from: mine.from, to: mine.to || mine.from, r: 0}); keep = theirs.lines.length - 1; added = true; }
       }
       if (theirs && (first || !past.length || newer)) {
         TX = theirs;
         if (keep >= 0 && added) { var ml = TX.lines[keep], ms = span(ml); ml.r = ms ? freeRow(ms[0], ms[1], ml) : 0; }
         if (newer) { past.length = 0; future.length = 0; sel = keep; }
-        if (keep >= 0) { $('txIn').dataset.before = snap(); R.save(); }
+        if (onVid && ED) {
+          if (keep < 0) { ED.d.onblur = null; ED = null; }
+          else { if (added && newer) { var t9 = TX.lines.pop(); ED.before = snap(); TX.lines.push(t9); } if (newer) ED.fresh = false; ED.l = TX.lines[keep]; ED.n = sel = keep; ED.d.dataset.i = keep; if (newer) R.saveOnly(); }
+        } else if (keep >= 0) { $('txIn').dataset.before = snap(); R.save(); }
         if ($('txFont')) $('txFont').value = TX.font;
         if (newer) { $('txUndo').disabled = true; $('txRedo').disabled = true; }
       }
@@ -10228,7 +10404,7 @@ def _start_like(kit, like, new):
         old = as_reel(rec, like).get("saved")
         if not stamp or not isinstance(old, dict) or reels.current(rec, REEL_FIRST) != new or not isinstance(rec.get("saved"), dict):
             return
-        rec["saved"].update({k: copy.deepcopy(old[k]) for k in ("song", "vibe", "direct", "ask", "feel") if k in old})
+        rec["saved"].update({k: copy.deepcopy(old[k]) for k in ("song", "vibe", "direct", "ask", "feel", "photo_ask") if k in old})
         rec["rev"] = int(rec.get("rev") or 0) + 1
         rec.pop("from", None)
         save(kit, rec)
@@ -10242,6 +10418,19 @@ def photo_note(saved):
 def direct_note(saved):
     v = (saved or {}).get("direct")
     return v.strip() if isinstance(v, str) else ""
+
+
+def _mine_before(kit, vid):
+    saved = as_reel(load(kit), vid).get("saved")
+    on_sheet = {x["n"] for x in arrange.sheet_rows(kit)}
+    kept = (saved or {}).get("mine_before") if isinstance(saved, dict) else None
+    return [y for y in ([p for p in x if isinstance(p, dict) and p.get("n") in on_sheet] for x in kept or [] if isinstance(x, list)) if y]
+
+
+def _old_direction(kit, kind):
+    if kind != "photos" or not reel_simple.on(kind, is_vault_kit(kit) or is_single_kit(kit) or _standing(kit.name), pc_footage()):
+        return ""
+    return " (written before this page changed: they can't see or change it there now, so ask before you follow it)"
 
 
 def no_photos_here(kit, vid):
@@ -10319,12 +10508,13 @@ def cmd_note(kit, reel=None):
             say(f"  No note for this reel's photos: choose from the whole vault, the way curating.md says. Tell them first how many "
                 f"photos you are about to look through ({n:,}), then vault.py relist --sheets draws them all, 48 to a sheet.")
     if direct_note(st["saved"]):
-        say("  Their direction for how this reel should go (\"Edit my reel ... and follow my direction\" is reel_page.py direct):")
+        say("  Their direction for how this reel should go (\"Edit my reel ... and follow my direction\" is reel_page.py direct):"
+            + _old_direction(kit, st.get("kind")))
         for ln in direct_note(st["saved"]).splitlines():
             say("    " + ln)
     have = ",".join(str(x["n"]) + x["h"] for x in st["claude"])
     say(f"  Your pick for this reel so far: {have or '(none yet)'}")
-    say(f"  Save the pick, for this reel only: kit.py picks \"{kit.name}\" --reel <numbers, in play order, marked>{for_reel}")
+    say(f"  Save the pick, for this reel only: kit.py picks \"{kit.name}\" --reel <numbers, in play order, no Longer or Quicker marks>{for_reel}")
     return 0
 
 
@@ -10350,7 +10540,12 @@ def cmd_show(kit, reel=None):
     say(f"  Claude's order: {','.join(str(x['n']) + x['h'] for x in st['claude']) or '(none yet)'}")
     if saved:
         whose = "their own order" if saved.get("mine") else "the assistant's order"
+        if saved.get("mine") and not saved.get("picks"):
+            whose = "clips only, no photos" if kind == BROLL_STYLE else "nothing put in yet"
         say(f"  On the page: {whose}")
+        for x in reversed([x for x in _mine_before(kit, vid) if _marked(x) != _marked(saved.get("picks"))]):
+            say(f"  An order of their own from before, kept: {_order_text(x)}"
+                " (if they want it back: kit.py picks with this line, exactly as printed)")
     else:
         say("  On the page: nothing saved yet")
     say(f"  The order Make my reel uses: {current_picks(kit, vid) or '(none yet)'}")
@@ -10397,7 +10592,8 @@ def cmd_show(kit, reel=None):
     if saved.get("ask") or saved.get("feel"):
         say(f"  Their notes for the footage look: {saved.get('ask') or '(none)'}; the feel: {saved.get('feel') or '(none)'}")
     if direct_note(saved):
-        say(f"  Their direction for how this reel should go (reel_page.py direct sets it up): {' / '.join(direct_note(saved).splitlines())}")
+        say(f"  Their direction for how this reel should go (reel_page.py direct sets it up): {' / '.join(direct_note(saved).splitlines())}"
+            + _old_direction(kit, kind))
     for k, what in (("timing_ask", "Their timing note (timing_fix.py)"), ("likes_ask", "What they'd change about the photos (style_notes.py add keeps it)")):
         v = saved.get(k)
         if isinstance(v, str) and v.strip():
@@ -10590,7 +10786,7 @@ def cmd_direct(kit, a):
     if a.order is not None:
         nums, marks = kit_mod.parse_reel(a.order)
         if not nums:
-            say("STOP: --order is the photo numbers in play order, like 7+,2,11-,4. Nothing was changed.")
+            say("STOP: --order is the photo numbers in play order, like 7,2,11,4. Nothing was changed.")
             return 1
         on_sheet = {p["n"] for p in st["photos"]}
         bad = [n for n in nums if n not in on_sheet]
@@ -10605,7 +10801,11 @@ def cmd_direct(kit, a):
             return 1
         order_text = ",".join(f"{n}{marks.get(str(n), '')}" for n in nums)
     have = ",".join(str(x["n"]) + x["h"] for x in st["claude"])
-    if order_text is not None and order_text != have:
+    sv_now = copy.deepcopy(rec_now.get("saved"))
+    pick = order_text is not None and (order_text != have or (isinstance(sv_now, dict) and to_assistant_pick(
+        sv_now, [{"n": n, "h": marks.get(str(n), "")} for n in nums], assistants_orders(kit, which, rec_now)))
+        or bool(marks) and bool(assistants_orders(kit, which, rec_now)))
+    if pick:
         cmd = [sys.executable, str(HERE / "kit.py"), "picks", kit.name, "--reel", order_text, "--for-reel", which]
         r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=120)
         if r.returncode != 0:
@@ -10650,7 +10850,7 @@ def cmd_direct(kit, a):
     what = (f"{KIND_WORDS['kind_broll_b'] if broll else WORDS['style_' + style + '_b']}, {len(used)} clip{'s' if len(used) != 1 else ''}"
             + (f" ({', '.join(used)})" if used else "")) if with_clips else KIND_WORDS["kind_photos_b"]
     say(f"Set up \"{name}\": {what}" + (f", the photos {order_text}" if order_text is not None else "")
-        + ("" if changed or (order_text is not None and order_text != have) else " (as it was already; nothing written)")
+        + ("" if changed or pick else " (as it was already; nothing written)")
         + ". The page shows it by itself.")
     loved = reel_simple.finished(kit, which, getattr(a, "why", None))
     if loved and with_clips and not broll:
@@ -11062,8 +11262,8 @@ def main():
     dr.add_argument("--reel", help="the reel the line they pasted names (without it: the one being worked on)")
     dr.add_argument("--style", help="first (Moment first), reveal (The reveal), backforth (Back and forth) or bookends")
     dr.add_argument("--clips", nargs="*", help="the clips' ids, in the order they play (reel_page.py show lists them)")
-    dr.add_argument("--order", help="the photos in play order, like 7+,2,11-,4 (+ Longer, - Quicker)")
-    dr.add_argument("--plays", nargs="*", help="the whole reel in play order, clips and photos together, like m8-dc4548 m7-c81b1a 68- m1-b70573 1+ 7- (in place of --style, --clips and --order)")
+    dr.add_argument("--order", help="the photos in play order, like 7,2,11,4 (plain numbers; a + or - after one is taken, and is only ever the photographer's own Longer or Quicker)")
+    dr.add_argument("--plays", nargs="*", help="the whole reel in play order, clips and photos together, like m8-dc4548 m7-c81b1a 68 m1-b70573 1 7 (in place of --style, --clips and --order)")
     dr.add_argument("--why", help="one or two plain sentences on how it was put together; the page shows them")
     ed = sub.add_parser("editing", help="tell the page where the whole edit is, while they wait")
     ed.add_argument("words")
