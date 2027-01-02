@@ -50,6 +50,8 @@ KICK_TOP, HIT_MERGE, ONE_NEAR, AIM_COST = 0.25, 0.08, 0.09, 1.0
 BEAT_NEAR, COUNTIN_LEAST, COUNTIN_SPAN, COUNTIN_JUMP, COUNTIN_WITHIN = 0.06, 3, 4, 2.0, 0.4
 W_ONE, W_THREE = 0.5, 0.3
 W_SILENT, COUNTIN_START = 0.9, 4.0
+LATE, FIRM = 1.05, 0.1
+LONGEST_PHOTO = 6.0
 AIM_STRETCH = 1.6
 GAP_MOST = 8.0
 OPENER_RULES = {"beat_opener": (4, [2, 4, 6], 0.6), "mixed_first": 4, "felt_first_last": 4}
@@ -591,7 +593,10 @@ def candidates(items, grid, vibe, seed, j0=None):
                 at += 2 * kmax
             continue
         if x.get("near"):
-            c = _whole_beats(_costs(x["near"], [max(1, x["near"] - 2), x["near"] + 2], 2.0), period, flash=vibe in ("beat", "mixed"))
+            c = _costs(x["near"], [max(1, x["near"] - 2), x["near"] + 2], 2.0)
+            if x.get("firm"):
+                c = [(h, 0.0 if h == x["near"] else FIRM) for h, _ in c]
+            c = _whole_beats(c, period, flash=vibe in ("beat", "mixed"))
             out.append(c)
             pk += 1
             if at is not None:
@@ -666,9 +671,9 @@ def plan_holds(items, grid, vibe, seed, j0, j_end):
         for j, (c0, _, _) in best.items():
             for h, hc in cand[i]:
                 e = j + h
-                if e > j_end:
+                if e > j_end or not _within(x, grid.T[j], grid.T[e], grid.period):
                     continue
-                c = c0 + hc - W_HIT * HIT[e] + (0 if ON[e] else W_EMPTY)
+                c = c0 + hc + _late(x, grid.T[e], grid.period) - W_HIT * HIT[e] + (0 if ON[e] else W_EMPTY)
                 if h == 1 and not _flash_ok(grid, e):
                     continue
                 if P[e] == 1 and (h >= 4 or x["kind"] == "clip"):
@@ -728,8 +733,8 @@ def _times_of(got, grid):
 
 
 def _next_beat(grid, a, b):
-    lo, hi = a + max(MIN_SHOW, 0.7 * grid.period), min(b - MIN_SHOW, a + 1.35 * grid.period)
-    want = a + grid.period
+    want = a + grid.period * max(1, math.ceil(MIN_SHOW / grid.period - 1e-6))
+    lo, hi = max(a + MIN_SHOW, want - 0.3 * grid.period), min(b - 0.5 * grid.period, want + 0.35 * grid.period)
     hits = [h[0] for h in (getattr(grid, "cut_hits", None) or []) if h[1] > 0 and lo - 1e-6 <= h[0] <= hi + 1e-6]
     beats = [t for t, q in zip(grid.T, grid.P) if q and lo - 1e-6 <= t <= hi + 1e-6]
     near = hits or beats
@@ -754,7 +759,17 @@ def _clips_fit(items, times, whole=False):
                for x, a, b in zip(items, at, at[1:]))
 
 
-def _rest(items, want, c, start, extra, grid, vibe, song_start, variation, song_length, seed):
+def _within(x, a, b, period):
+    w = x.get("within")
+    return w is None or (w[0] - 1e-6 <= b <= w[1] + 1e-6 and
+                         (not x.get("firm") or -x["less"] * period <= b - a - x["firm"] <= 1.05 * period))
+
+
+def _late(x, t, period, silent=False):
+    return LATE * abs(t - x["due"]) / period + (0.6 if silent else 0.0) if x.get("within") else 0.0
+
+
+def _rest(items, want, c, start, extra, grid, vibe, song_start, variation, song_length, seed, ends=None):
     at = min((j for j in range(len(grid.T)) if grid.P[j]), key=lambda j: abs(grid.T[j] - start), default=None)
     if at is None or abs(grid.T[at] - start) > 0.12:
         return None
@@ -763,10 +778,15 @@ def _rest(items, want, c, start, extra, grid, vibe, song_start, variation, song_
         if x["kind"] == "photo":
             todo.append(dict(x, mark="", near=max(1, int(round(secs / grid.half)))))
         elif x.get("keep_by"):
-            todo.append(x)
+            todo.append(dict(x, keep=secs) if ends else x)
         else:
             card = min(float(x["seconds"]), _footage(x))
             todo.append(dict(x, seconds=card, length=float(x.get("src") or 0.0) + card, keep=secs, keep_by=0.55))
+    if ends:
+        todo = [dict(x, within=w, due=w[2], **({"firm": secs, "less": 1.05} if x["kind"] == "photo" else {}))
+                for x, w, secs in zip(todo, ends, want[c:])]
+        if "less" in todo[-1]:
+            todo[-1]["less"] = 0.55
     for loose in (None, 1.1):
         if loose:
             todo = [dict(x, keep_by=max(loose, x["keep_by"])) if x.get("keep_by") else x for x in todo]
@@ -779,7 +799,7 @@ def _rest(items, want, c, start, extra, grid, vibe, song_start, variation, song_
 
 
 def _longer_by_clips(items, cuts, want, longer, grid, vibe, song_start, variation, song_length, seed):
-    end = len(items) - 1
+    end, own = len(items) - 1, {}
     for k in longer:
         c = next((j for j in range(k + 1, len(items)) if items[j]["kind"] == "clip" or j == end), len(items))
         turn = k - 1 if k == end and k and items[k - 1]["kind"] == "photo" else c - 1
@@ -788,10 +808,77 @@ def _longer_by_clips(items, cuts, want, longer, grid, vibe, song_start, variatio
         new = _rest(items, want, c, cuts[c], [more], grid, vibe, song_start, variation, song_length, seed)
         if new is None:
             return None, None
+        own[k] = cuts[k + 1] - cuts[k]
         turns = want[:c] + [secs]
         want = turns[:k] + [turns[k] + turns[k + 1]] + turns[k + 2:] + want[c:]
         cuts = cuts[:k + 1] + cuts[k + 2:c + 1] + new[1:]
-    return cuts, want
+    return cuts, own
+
+
+def _frame(t):
+    return int(round(t, 4) * 30 + 1e-6)
+
+
+def _tail(grid, t, song_length):
+    left = float(song_length or 0.0) - t if grid.song else 0.0
+    return left if 0 < left <= 3 else 0.0
+
+
+def _too_long(a, b):
+    return _frame(b) - _frame(a) > int(LONGEST_PHOTO * 30)
+
+
+def _beats(grid):
+    return [h[0] for h in (getattr(grid, "cut_hits", None) or [])] or [t for t, q in zip(grid.T, grid.P) if q]
+
+
+def _longest_end(grid, a, least, by=1e9):
+    return max((t for t in _beats(grid) if t - a >= least and t <= by and not _too_long(a, t)), default=None)
+
+
+def _sooner(items, was, own, grid, vibe, song_start, variation, song_length, seed):
+    want, last = [b - a for a, b in zip(was, was[1:])], len(items) - 1
+    beats = _beats(grid)
+    cuts, gave = list(was), 0.0
+    for k, x in enumerate(items):
+        if x["kind"] != "photo" or not (k in own or (x.get("mark") == "-" and k < last)):
+            continue
+        if k in own:
+            if not _too_long(cuts[k], cuts[k + 1]):
+                continue
+            q = (_longest_end(grid, cuts[k], own[k] + 0.5 * grid.period, cuts[k + 1] + 0.001)
+                 or _longest_end(grid, cuts[k], own[k] + 0.5 * grid.period)
+                 or _longest_end(grid, cuts[k], max(MIN_SHOW, own[k] - 1.05 * grid.period)))
+            if q is None:
+                continue
+        else:
+            q = _next_beat(grid, cuts[k], cuts[k + 1])
+        if q is None:
+            q = cuts[k + 1]
+            if want[k] - (q - cuts[k]) < 0.3 * grid.period:
+                continue
+        gave += max(0.0, want[k] - (q - cuts[k]))
+        c, aim = k + 1, [t - gave for t in was[k + 2:]]
+        loose = [1.05] * (len(aim) - 1) + [0.55]
+        ends = [(t - by * grid.period, min(t + by * grid.period, old + 0.001), t) for t, by, old in zip(aim, loose, cuts[c + 1:])]
+        new = _rest(items, want, c, q, [], grid, vibe, song_start, variation, song_length, seed, ends)
+        cuts[c:] = [q] + (new[1:] if new and _clips_fit(items[c:], [q] + new[1:], whole=True) else
+                          _one_by_one(items[c:], want[c:], q, aim, cuts[c + 1:], beats, grid))
+    return cuts
+
+
+def _one_by_one(items, want, at, aim, old, beats, grid):
+    out = []
+    for x, secs, t, was in zip(items, want, aim, old):
+        least, most = max(MIN_SHOW - 0.05, secs - 1.05 * grid.period), secs + 1.05 * grid.period
+        if x["kind"] == "clip":
+            least, most = MIN_SHOW, max(secs, min(float(x["seconds"]), _footage(x))) + 0.01
+        ok = [b for b in beats if least <= b - at <= most and b <= was + 0.001 and _clips_fit([x], [at, b], whole=True)]
+        if not ok and x["kind"] == "clip":
+            ok = [b for b in beats if most < b - at <= secs + 1.05 * grid.period and b <= was + 0.001 and _clips_fit([x], [at, b], whole=True)][:1]
+        at = min(ok, key=lambda b: (abs(b - t), b)) if ok else min(at + secs - (1 / 30 if x["kind"] == "clip" else 0.0), was)
+        out.append(at)
+    return out
 
 
 def _footage(x):
@@ -807,11 +894,11 @@ def _plan_marks(items, grid, vibe, song_start=None, variation=0, song_length=0.0
         return base
     longer = [k for k in marked if items[k]["mark"] == "+"]
     got, held, slots = base, [], None
-    times = want = None
+    times, own = None, {}
     if longer and any(x["kind"] == "clip" for x in items):
         now = _times_of(base, grid)
-        times, want = _longer_by_clips(items, now, [b - a for a, b in zip(now, now[1:])], longer, grid, vibe, song_start, variation,
-                                       song_length, seed)
+        times, own = _longer_by_clips(items, now, [b - a for a, b in zip(now, now[1:])], longer, grid, vibe, song_start, variation,
+                                      song_length, seed)
         if times is not None:
             longer = []
     elif longer and all(x["kind"] == "photo" for x in items):
@@ -833,30 +920,40 @@ def _plan_marks(items, grid, vibe, song_start=None, variation=0, song_length=0.0
         longer = longer[:-1]
     if times is None:
         slots = slots or _times_of(got, grid)
-        times, at = [slots[0]], 0
+        times, at, own = [slots[0]], 0, {}
         for k in range(len(items)):
+            if k in held:
+                own[k] = slots[at + 1] - slots[at]
             at += 2 if k in held else 1
             times.append(slots[at])
-    cuts = list(times)
-    want = want or [b - a for a, b in zip(cuts, cuts[1:])]
-    for k, x in enumerate(items[:-1]):
-        if x["kind"] != "photo" or x.get("mark") != "-":
+    last = len(items) - 1
+    bare = _times_of(base, grid)
+    last_alone = bare[-1] - bare[-2] + _tail(grid, bare[-1], song_length) if last in own else None
+    own.pop(last, None)
+    for k in sorted(own):
+        alone = bare[k + 1] - bare[k]
+        if not _too_long(times[k], times[k + 1]):
             continue
-        q = _next_beat(grid, cuts[k], cuts[k + 1])
-        if q is None:
-            continue
-        then = items[k + 1]
-        if then["kind"] == "clip":
-            room = min(_footage(then), float(then["keep"]) + then["keep_by"] * grid.period if then.get("keep_by")
-                       else float(then["seconds"]))
-            if cuts[k + 2] - q > room:
-                new = _rest(items, want, k + 1, q, [], grid, vibe, song_start, variation, song_length, seed)
-                if new is not None:
-                    cuts[k + 1:] = new
-                continue
-        cuts[k + 1] = q
+        for least in sorted({own[k], alone}, reverse=True):
+            own[k] = least
+            if _longest_end(grid, times[k], least + 0.5 * grid.period) is not None:
+                break
+        else:
+            return _plan_marks([dict(x, mark="") if j == k else x for j, x in enumerate(items)], grid, vibe, song_start,
+                               variation, song_length, _j0)
+    cuts = _sooner(items, times, own, grid, vibe, song_start, variation, song_length, seed)
+    gave = times[-1] - cuts[-1]
     holds = [max(1, int(round((b - a) / grid.half))) for a, b in zip(cuts, cuts[1:])]
-    return {"ok": True, "holds": holds, "times": [round(t, 4) for t in cuts], "j0": got["j0"], "squeezed": got["squeezed"]}
+    return {"ok": True, "holds": holds, "times": [round(t, 4) for t in cuts], "j0": got["j0"], "squeezed": got["squeezed"],
+            "gave": round(gave, 4), "last_alone": last_alone}
+
+
+def last_end(grid, start_f, end_f, alone, song_from, fps):
+    most, alone_f = int(LONGEST_PHOTO * fps), int(round(alone * fps))
+    if end_f - start_f <= most:
+        return end_f
+    on = [f for f in (int((t - song_from) * fps + 1e-6) for t in _beats(grid)) if start_f < f <= start_f + most]
+    return min(end_f, max(max(on, default=start_f + most), start_f + alone_f))
 
 
 def _plan(items, grid, vibe, song_start=None, variation=0, song_length=0.0, _j0=None, seed=0):
@@ -1029,6 +1126,8 @@ def plan_on_hits_once(items, grid, vibe, seed, j0, t_end, gaps=False):
                     break
                 if end_ok[b] and not last:
                     continue
+                if not _within(x, T[a], T[b], period):
+                    continue
                 counting = (ci is not None and not clip and vibe in ("beat", "mixed") and ci[0] - 0.08 <= T[a] < ci[1] - 0.05
                             and T[b] <= ci[1] + 0.08)
                 if clip:
@@ -1041,9 +1140,11 @@ def plan_on_hits_once(items, grid, vibe, seed, j0, t_end, gaps=False):
                     aim = AIM_COST * abs(math.log2(max(d, 1e-3) / period))
                 else:
                     aim = min(hc + AIM_COST * abs(math.log2(max(d, 1e-3) / max(h * half, 1e-6))) for h, hc in aims)
-                if x.get("near"):
+                if x.get("firm"):
+                    aim = FIRM * abs(d - x["firm"]) / period
+                elif x.get("near"):
                     aim += min(0.4, aim)
-                c = c0 + aim - W_HIT * S[b] - ST[b]
+                c = c0 + aim + _late(x, T[b], period, ST[b] <= W_ONE - W_SILENT) - W_HIT * S[b] - ST[b]
                 if c < nxt.get(b, (INF,))[0]:
                     nxt[b] = (c, a)
         if not nxt:

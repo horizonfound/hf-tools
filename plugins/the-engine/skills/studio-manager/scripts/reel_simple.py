@@ -1072,6 +1072,7 @@ STAY_JS = r"""
   rt.onclick = function(){ R.resetTiming(); };
   $('pvMix').onclick = function(){ trail.push(R.timing.now()); mixed.call(this); back_(); }; bk.onclick = function(){ if (!trail.length) return; var was = trail[trail.length - 1]; if (R.lastStep() === 'pv') $('simUndo').click(); if (R.timing.now() !== was) R.timing.go(was); back_(); };
   function back_(){ while (trail.length && trail[trail.length - 1] === R.timing.now()) trail.pop(); bk.hidden = !trail.length; }
+  R.tmForget = function(){ trail = []; back_(); };
   new MutationObserver(back_).observe($('pvMixSay'), {childList: true, characterData: true, subtree: true});
   function size(){
     var bar = $('mkb'), under = bar ? bar.offsetHeight : 0, top = parseFloat(getComputedStyle(H).paddingTop) || 0, dh = dock.offsetHeight || 226, lay = H.dataset.lay;

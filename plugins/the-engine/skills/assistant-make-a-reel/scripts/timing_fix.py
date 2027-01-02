@@ -137,7 +137,9 @@ def _ask(kit, vid, st, saved, a):
     if not picks and not broll:
         return None, "this reel has no photos in it yet."
     vibe = a.vibe or (saved.get("vibe") if saved.get("vibe") in rp.VIBES else rp.default_vibe())
-    ask = {"picks": picks, "vibe": vibe, "stamp": st["stamp"], "song": saved["song"], "variation": a.variation}
+    ask = {"picks": picks, "vibe": vibe, "stamp": st["stamp"], "song": saved["song"]}
+    mix = rp.settled(saved)
+    ask["variation"] = a.variation if a.variation is not None else mix["v"] if mix else 0
     if len(st["versions"]) > 1:
         ask["reel"] = st["current"]
     if footage:
@@ -151,8 +153,9 @@ def _ask(kit, vid, st, saved, a):
             ask["layout"] = saved["layout"]
     if isinstance(saved.get("lens"), dict) and saved["lens"]:
         ask["lens"] = saved["lens"]
-    if a.song_start is not None:
-        ask["song_start"] = a.song_start
+    start = a.song_start if a.song_start is not None else rp.settled_start(kit, saved)
+    if start is not None:
+        ask["song_start"] = start
     return ask, None
 
 
@@ -276,6 +279,10 @@ def cmd_try(a):
         if why:
             sys.exit(f"STOP: {why} Nothing was changed.")
     res = rp._make(kit, dict(ask, beats=beats), "timing" + os.urandom(4).hex(), time.time(), preview=True, work=WORK, limit=PLAN_LIMIT)
+    if a.song_start is None and "song_start" in ask and res.get("past"):
+        print("(The part of the song saved with this reel is past the song's end now, so the song plays from its start.)")
+        del ask["song_start"]
+        res = rp._make(kit, dict(ask, beats=beats), "timing" + os.urandom(4).hex(), time.time(), preview=True, work=WORK, limit=PLAN_LIMIT)
     if res.get("state") != "done" or not res.get("pieces"):
         sys.exit(f"STOP: {res.get('problem') or 'the reel could not be planned on that beat.'} Nothing was changed.")
     rp.arrange.write_whole(folder / (a.name + ".json"), beats)
@@ -322,8 +329,8 @@ def main(argv=None):
             s.add_argument("--one", type=float, required=True, help="seconds into the song where a bar's beat 1 falls")
             s.add_argument("--meter", type=int, default=4, choices=(2, 3, 4, 6))
             s.add_argument("--vibe", choices=list(timing.VIBES))
-            s.add_argument("--variation", type=int, default=0, help="which mix (0, the first, is the one the page plays)")
-            s.add_argument("--song-start", type=float, help="the part of the song they watched, when it was not the start")
+            s.add_argument("--variation", type=int, help="which mix (without it, the one saved with the reel, which is the one the page plays)")
+            s.add_argument("--song-start", type=float, help="where the song starts (without it, the part saved with the reel)")
         if c == "keep":
             s.add_argument("--name", choices=list("ABC"))
             s.add_argument("--undo", action="store_true")

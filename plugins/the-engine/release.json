@@ -1,12 +1,12 @@
 {
-  "number": 34,
+  "number": 35,
   "date": "Jan 1, 2027",
   "new": [
-    "Just photos reels have the simple page too. Photos, behind the scenes and B-roll reels all work the same way now: set it up, then watch it and make it yours.",
-    "The timeline stays at the bottom while you work, and the video plays straight through with no black gaps.",
-    "Type your words right on the video. Nine fonts to choose from, and the font goes to CapCut with your reel.",
-    "Undo and Redo cover everything you change on a reel.",
-    "Longer and Quicker change the photo you pressed and leave the rest of your reel alone. A reel you started before this version may be timed a little differently, so play it once before you make it.",
-    "The Assistant learns from the photos you keep, add and take out. Getting a newer version takes a few clicks in the Claude app; the update page shows where."
+    "Quicker changes the photo you pressed on the very next beat, and no other photo gets the time it gave up. The rest just comes a little sooner. Longer never holds a photo past 6 seconds.",
+    "Your reel remembers the timing and the part of the song you settled on, even after you close the window.",
+    "B-roll words with a box behind them keep the box in CapCut.",
+    "Photos, behind the scenes and B-roll reels all work the same way: set it up, then watch it and make it yours. Type your words right on the video, in nine fonts.",
+    "Undo and Redo cover everything you change on a reel. The Assistant learns from the photos you keep, add and take out.",
+    "A reel you started before this version may be timed a little differently, so play it once before you make it. Getting a newer version takes a few clicks; the update page shows where."
   ]
 }

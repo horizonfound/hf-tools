@@ -1635,6 +1635,10 @@ def _for_page(saved, on_sheet):
     if not saved:
         return None
     out = {k: saved.get(k) for k in SAVE_FIELDS if k in saved}
+    if "mix" in out:
+        out["mix"] = settled(out)
+        if out["mix"] is None:
+            del out["mix"]
     for key in ("picks", "mine_picks"):
         if isinstance(out.get(key), list):
             out[key] = [x for x in out[key] if x.get("n") in on_sheet]
@@ -4065,6 +4069,40 @@ def _texts(v):
     return {"lines": out, "x": num("x", 0.05, 0.95, 0.5), "y": num("y", 0.05, 0.95, 0.16), "size": num("size", 0.4, 3.0, 1.0), "font": font}
 
 
+MIX_OF = re.compile(r"[0-9a-f]{12}\|(?:\d{1,6}(?:\.\d{1,6})?-\d{1,6}(?:\.\d{1,6})?)?")
+
+
+def _settled(v):
+    if not isinstance(v, dict) or set(v) - {"v", "start", "of"} or v.get("v") is None:
+        raise Refused("mix")
+    n, start, of = _mix(v["v"]), _song_start(v.get("start")), v.get("of", "")
+    if start is None:
+        return {"v": n, "start": None, "of": ""}
+    if not isinstance(of, str) or not MIX_OF.fullmatch(of):
+        raise Refused("mix")
+    return {"v": n, "start": round(start, 3), "of": of}
+
+
+def settled(saved):
+    v = saved.get("mix") if isinstance(saved, dict) else None
+    for x in (v, {"v": v.get("v")} if isinstance(v, dict) else None):
+        try:
+            return _settled(x)
+        except Refused:
+            pass
+    return None
+
+
+def settled_start(kit, saved):
+    mix, sid = settled(saved), (saved or {}).get("song")
+    if not mix or mix["start"] is None or not isinstance(sid, str) or not mix["of"].startswith(sid + "|"):
+        return None
+    cut = mix["of"].partition("|")[2]
+    tr = song_trim(kit, sid)
+    same = [round(float(x), 2) for x in cut.split("-")] == [round(x, 2) for x in tr] if cut and tr else not cut and not tr
+    return mix["start"] if same else None
+
+
 def _feel(v):
     v = re.sub(r"\s+", " ", _text(v, 200)).strip()
     if len(v) > 40:
@@ -4089,6 +4127,7 @@ SAVE_FIELDS = {
     "layout": lambda v, kit, ons: _layout(v),
     "lens": lambda v, kit, ons: _lens(v),
     "inorder": lambda v, kit, ons: v if isinstance(v, bool) else _no("inorder"),
+    "mix": lambda v, kit, ons: _settled(v),
     "direct": lambda v, kit, ons: _text(v, DIRECT_MAX),
     "timing_ask": lambda v, kit, ons: _text(v, FEEDBACK_MAX),
     "likes_ask": lambda v, kit, ons: _text(v, FEEDBACK_MAX),
@@ -7034,7 +7073,7 @@ def page_html(kit_name, short, kit_page=False, kind="photos", vault=False, away=
             "trimMin": MOMENT_MIN, "trimMax": MOMENT_MAX, "trimWindow": TRIM_WINDOW, "trimSpanMin": TRIM_SPAN_MIN,
             "trimNudge": TRIM_NUDGE, "trimGrid": TRIM_GRID, "trimPanel": TRIM_PANEL, "rhythms": list(_rhythms()),
             "addMax": ADD_MAX, "zoomOver": ZOOM_OVER, "zoomWindow": ZOOM_WINDOW, "tapPx": TAP_PX,
-            "previewAfter": PREVIEW_AFTER_MS, "pvUndo": PV_UNDO, "partMin": PART_MIN, "partShare": PART_SHARE, "partEnd": PART_END,
+            "previewAfter": PREVIEW_AFTER_MS, "pvUndo": PV_UNDO, "mixMost": MIX_MOST, "partMin": PART_MIN, "partShare": PART_SHARE, "partEnd": PART_END,
             "osX": list(OS_X), "osY": list(OS_Y), "osSize": list(OS_SIZE), "vibes": list(VIBES),
             "photosAway": bool(away)}
     simple = reel_simple.on(kind, vault or single, pc_footage())
@@ -7706,7 +7745,7 @@ CORE_JS = r"""
       .catch(function(){ saving = false; dirty = true; notice(W.retry); retryT = setTimeout(send, 2000); });
   }
   window.addEventListener('pagehide', function(){
-    if (!dirty || blocked || !S || saving) return;
+    if (!dirty || blocked || !S) return;
     try { fetch('/reel-save', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: body(), keepalive: true}); } catch (e) {}
   });
   function getState(){ return fetch('/reel-state?' + Q, {cache: 'no-store'}).then(function(r){ return r.json(); }); }
@@ -9301,7 +9340,7 @@ WATCH_JS = r"""
     var a = $('pvImg'); a.parentNode.insertBefore(b, a.nextSibling); return b;
   }
   function songKey(){ var s = R.song(), tr = s && R.trimOf ? R.trimOf(s) : null; return (s || '') + '|' + (tr ? tr[0] + '-' + tr[1] : ''); }
-  function startNow(){ if (PV.songStart != null && PV.startOf !== songKey()) PV.songStart = null; return PV.songStart; }
+  function startNow(){ if (R.song() === null) return null; if (PV.songStart != null && PV.startOf !== songKey()) PV.songStart = null; return PV.songStart; }
   function pvSoon(){ clearTimeout(PV.t); PV.t = setTimeout(pvLoad, D.previewAfter); }
   var HEARD = {};
   R.pvAgain = function(){ HEARD = {}; PV.ask++; pvSoon(); };
@@ -9314,14 +9353,25 @@ WATCH_JS = r"""
     if (startNow() != null) body.song_start = PV.songStart;
     var key = JSON.stringify(body) + songKey(); body.stamp = (R.state() || {}).stamp; return {body: body, k: key};
   }
-  function keptKey(){ return 'pvkept:' + R.kit + ':' + KIND + ':' + ((R.state() || {}).current || ''); }
-  function keep(){ try { sessionStorage.setItem(keptKey(), JSON.stringify([PV.variation, startNow(), PV.startOf])); } catch (e) {} }
-  function kept(){
-    var k = null; try { k = JSON.parse(sessionStorage.getItem(keptKey())); } catch (e) {}
-    if (!Array.isArray(k)) return;
-    if (k[0] > 0 && k[0] < 1e6 && k[0] % 1 === 0) PV.variation = k[0];
-    if (typeof k[1] === 'number' && k[1] >= 0) { PV.songStart = k[1]; PV.startOf = String(k[2]); }
+  function mixNow(){ startNow(); var s = PV.songStart; return {v: PV.variation, start: s == null ? null : s, of: s == null ? '' : PV.startOf}; }
+  function keep(){ var m = JSON.stringify(mixNow()); if (m === PV.mixWas) return; PV.mixWas = m; PV.had = true; _save(); }
+  function fromWindow(){
+    var key = 'pvkept:' + R.kit + ':' + KIND + ':' + ((R.state() || {}).current || ''), k = null;
+    try { k = JSON.parse(sessionStorage.getItem(key)); sessionStorage.removeItem(key); } catch (e) {}
+    if (!Array.isArray(k)) return null;
+    var m = {v: k[0] > 0 && k[0] <= D.mixMost && k[0] % 1 === 0 ? k[0] : 0, start: typeof k[1] === 'number' && k[1] >= 0 && k[1] <= 36000 && k[2] === songKey() && R.song() ? k[1] : null, of: String(k[2])};
+    return m.v || m.start != null ? m : null;
+  }
+  function takeMix(st, first){
+    var cur = st.current || '', theirs = (st.saved || {}).mix || null, old = first ? fromWindow() : null, other = !first && PV.reel !== cur;
+    var m = theirs || old || {v: 0, start: null, of: ''}, was = JSON.stringify(mixNow()), rec = JSON.stringify([m.v, m.start, m.of]);
+    PV.reel = cur;
+    if (!first && !other && rec === PV.rec && was !== PV.saved) { _save(); return; }
+    PV.rec = rec; PV.had = !!theirs;
+    PV.variation = m.v; PV.songStart = m.start; PV.startOf = m.of || ''; PV.saved = PV.mixWas = JSON.stringify(mixNow());
+    if (other || !first && PV.mixWas !== was) { R.pvForget(); if (R.tmForget) R.tmForget(); }
     mixSay();
+    if (old && !theirs) { PV.had = true; _save(); }
   }
   function pvLoad(){
     clearTimeout(PV.t); PV.t = null; if (PV.back) keep();
@@ -9496,11 +9546,12 @@ WATCH_JS = r"""
     if (next === 0 && pl.song.from < 2) { $('pvWords').textContent = fill(W.pv_one_part, {len: Math.round(len), n: Math.round(pl.length || 0)}); return; }
     PV.songStart = Math.round(next * 100) / 100; PV.startOf = songKey(); pvLoad();
   };
-  $('pvMix').onclick = function(){ record(); PV.variation += 1; mixSay(); pvLoad(); };
+  function nextMix(){ record(); PV.variation = PV.variation < D.mixMost ? PV.variation + 1 : 0; mixSay(); pvLoad(); }
+  $('pvMix').onclick = function(){ if (PV.back) nextMix(); else PV.early = (PV.early || 0) + 1; };
   $('pvMake').onclick = function(){ pvStop(); $('makeBtn').click(); };
   R.watchExtra = function(){
     var o = {};
-    if (PV.seen || PV.variation) o.variation = PV.variation;
+    if (PV.seen || PV.variation || PV.had) o.variation = PV.variation;
     if (PV.plan && PV.plan.song && typeof PV.plan.song.from === 'number' && R.song() && PV.plan.song.id === R.song() && PV.planOf === songKey()) o.song_start = PV.plan.song.from;
     else if (startNow() != null && R.song()) o.song_start = PV.songStart;
     return o;
@@ -9617,7 +9668,7 @@ WATCH_JS = r"""
     spans0 = s; if (other && R.state()) R.pvAgain();
   };
   R.part({
-    fields: function(){ return BROLL ? {onscreen: onscreen} : {}; },
+    fields: function(){ var o = BROLL ? {onscreen: onscreen} : {}, m = mixNow(); if (PV.had || m.v || m.start != null) { PV.had = true; o.mix = m; } return o; },
     adopt: function(st, first){
       byN = {}; (st.photos || []).forEach(function(p){ byN[p.n] = p; }); HEARD = {};
       if (BROLL && first && R.videoJob && st.job && st.job.kind === 'video' && (st.job.state === 'queued' || st.job.state === 'running')) R.videoJob(st.job);
@@ -9630,10 +9681,12 @@ WATCH_JS = r"""
         }
         osDraw();
       }
-      if (first && !PV.back) { kept(); PV.back = true; }
+      takeMix(st, first && !PV.back); PV.back = true;
+      if (PV.early) setTimeout(function(){ for (var n = PV.early || 0; n > 0; n--) nextMix(); PV.early = 0; }, 0);
       chips(); songOptions();
       if (first) setTimeout(pvLoad, 300); else pvSoon();
     },
+    kept: function(){ if (!PV.back) return; var m = mixNow(); PV.saved = JSON.stringify(m); if (PV.had) PV.rec = JSON.stringify([m.v, m.start, m.of]); },
     follow: function(st){ byN = {}; (st.photos || []).forEach(function(p){ byN[p.n] = p; }); }
   });
 })();
@@ -10404,7 +10457,7 @@ def _start_like(kit, like, new):
         old = as_reel(rec, like).get("saved")
         if not stamp or not isinstance(old, dict) or reels.current(rec, REEL_FIRST) != new or not isinstance(rec.get("saved"), dict):
             return
-        rec["saved"].update({k: copy.deepcopy(old[k]) for k in ("song", "vibe", "direct", "ask", "feel", "photo_ask") if k in old})
+        rec["saved"].update({k: copy.deepcopy(old[k]) for k in ("song", "vibe", "direct", "ask", "feel", "photo_ask", "mix") if k in old})
         rec["rev"] = int(rec.get("rev") or 0) + 1
         rec.pop("from", None)
         save(kit, rec)
@@ -10565,6 +10618,11 @@ def cmd_show(kit, reel=None):
     vibe = saved.get("vibe")
     say(f"  Vibe: {WORDS['vibe_' + vibe + '_b'] if vibe in VIBES else 'not picked on the page yet'}"
         + ("" if vibe in VIBES else f" (Make my reel would use {WORDS['vibe_' + default_vibe() + '_b']})"))
+    mix = settled(saved)
+    if mix:
+        at = settled_start(kit, saved)
+        say(f"  The timing and the part of the song saved with it (make uses them): timing {mix['v'] + 1} (--variation {mix['v']}), "
+            + (f"the song from {at:.1f} s" if at is not None else "the song from its start"))
     rec = as_reel(load(kit), vid)
     ms = moments_of(rec)
     foot = saved.get("footage")
@@ -10669,6 +10727,9 @@ def cmd_make(kit, a):
             ask["layout"] = saved["layout"]
     if isinstance(saved.get("lens"), dict) and saved["lens"]:
         ask["lens"] = saved["lens"]
+    mix, own_start = settled(saved), False
+    if mix:
+        ask["variation"] = mix["v"]
     if getattr(a, "variation", None) is not None:
         if a.variation < 0 or a.variation > MIX_MOST:
             say(f"STOP: --variation is a mix number from 0 to {MIX_MOST}. Nothing was made.")
@@ -10691,6 +10752,8 @@ def cmd_make(kit, a):
     else:
         say("STOP: no song is picked on the page yet. The song is theirs to pick there (Add my music, or No song); pass --no-song only when they have said no song.")
         return 1
+    if ask.get("song") and "song_start" not in ask and settled_start(kit, saved) is not None:
+        ask["song_start"], own_start = settled_start(kit, saved), True
     if a.hook:
         ask["hook"] = a.hook
     if a.name:
@@ -10702,6 +10765,10 @@ def cmd_make(kit, a):
         return 2
     try:
         res = _make(kit, ask, "chat" + os.urandom(4).hex(), t0)
+        if own_start and res.get("past"):
+            say("(The part of the song saved with this reel is past the song's end now, so the song plays from its start.)")
+            del ask["song_start"]
+            res = _make(kit, ask, "chat" + os.urandom(4).hex(), t0)
     finally:
         if g != "none":
             this_computer.unlock(g)
@@ -11255,8 +11322,8 @@ def main():
     m.add_argument("--name", help="another name for the CapCut project (a second take)")
     m.add_argument("--no-song", action="store_true", help="no song, whatever the page has")
     m.add_argument("--dry-run", action="store_true")
-    m.add_argument("--variation", type=int, help="which mix (0 is the first; the watch step's \"Mix 2\" is 1); without it, the next one")
-    m.add_argument("--song-start", type=float, help="where the song starts, in seconds (the watch step's Another part of this song)")
+    m.add_argument("--variation", type=int, help="which mix (0 is the first; the watch step's \"Mix 2\" is 1); without it, the one saved with the reel, or the next one when none is")
+    m.add_argument("--song-start", type=float, help="where the song starts, in seconds (the watch step's Another part of this song); without it, the part saved with the reel")
     dr = sub.add_parser("direct", help="Edit my reel ... and follow my direction: the style, the clips and the order for a reel, in one go")
     dr.add_argument("words")
     dr.add_argument("--reel", help="the reel the line they pasted names (without it: the one being worked on)")

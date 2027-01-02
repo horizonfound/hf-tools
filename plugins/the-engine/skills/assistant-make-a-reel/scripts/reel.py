@@ -543,12 +543,15 @@ def plan_reel(photos, song, feel="beat", song_start=None, fit=False, hints=None,
     cut_f[0] = 0
     if song and song_length and len(cut_f) > 1:
         end_f = int((float(song_length) - song_from) * FPS + 1e-6)
+        end_f -= int(round(float(got.get("gave") or 0.0) * FPS))
         if end_f > cut_f[-1] and end_f - cut_f[-1] <= 3 * FPS:
             last = items[-1]
             if last["kind"] == "clip":
                 room = min(float(last["seconds"]) + timing.CLIP_OVERSHOOT, float(last["length"]) - float(last["src"]))
                 end_f = min(end_f, cut_f[-2] + int(room * FPS + 1e-6))
             cut_f[-1] = max(cut_f[-1], end_f)
+    if got.get("last_alone") is not None and len(cut_f) == len(items) + 1:
+        cut_f[-1] = timing.last_end(grid, cut_f[-2], cut_f[-1], got["last_alone"], song_from, FPS)
     natural_f = cut_f
     if any((x.get("own") or {}).get("d") for x in items) and len(cut_f) == len(items) + 1:
         end_f = int((float(song_length) - song_from) * FPS + 1e-6) if song and song_length else None

@@ -364,9 +364,11 @@ def _segment(P, mats, material_id, target, source, scale=1.0):
     return seg
 
 
-def _text(P, mats, text, target, font=None, size=1.0, color=None):
+def _text(P, mats, text, target, font=None, size=1.0, color=None, box=None):
     tm = copy.deepcopy(P["text_material"])
     tm["id"] = uid()
+    if box:
+        tm.update(background_style=BOX_EACH_LINE, background_color=box, check_flag=int(tm.get("check_flag") or 0) | BOX_ON)
     if os.name == "nt" and str(tm.get("font_path", "")).startswith("/Applications/"):
         tm["font_path"] = _windows_default_font()
     content = json.loads(tm["content"])
@@ -408,6 +410,9 @@ def _finish_meta(meta, draft_id, name, duration, meta_items):
 
 WORDS_SIZE = round(6.1 / (4.6 * 16 / 9), 3)
 WORDS_BLACK = (0.078, 0.078, 0.078)
+BOX_EACH_LINE = 2
+BOX_ON = 16
+WORDS_BOX = {"whitebox": "#000000", "blackbox": "#FFFFFF"}
 
 
 def build(plan, parts, platform):
@@ -469,7 +474,7 @@ def build(plan, parts, platform):
             hx, hy = _held(look.get("x"), CAP_LIMITS[0], CAP_LIMITS[1], 0.5), _held(look.get("y"), CAP_LIMITS[0], CAP_LIMITS[1], 0.24)
             hs = _held(look.get("size"), SIZE_LIMITS[0], SIZE_LIMITS[1], 1.0)
             ts = _text(P, mats, hook["text"], {"start": 0, "duration": min(hook_us, end_us)}, hook.get("font_file"), WORDS_SIZE,
-                       WORDS_BLACK if str(look.get("style")).startswith("black") else None)
+                       WORDS_BLACK if str(look.get("style")).startswith("black") else None, WORDS_BOX.get(str(look.get("style"))))
             ts["clip"]["transform"] = {"x": round((hx - 0.5) * 2, 6), "y": round((0.5 - hy) * 2, 6)}
             ts["clip"]["scale"] = {"x": hs, "y": hs}
         tt = copy.deepcopy(P["text_track"])
